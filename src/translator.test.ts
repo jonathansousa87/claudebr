@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  Translator,
+  protectTechnicalText,
+  restoreTechnicalText,
+  splitForTranslation,
+  utf8ByteLength,
+} from './translator.js'
+
+describe('technical text protection', () => {
+  test('preserves code, paths, flags, URLs and identifiers', () => {
+    const source =
+      'rode `npm test` em src/fooBar.ts com --watch, mcp__shell__read_file e feature-dev:code-reviewer'
+    const protectedText = protectTechnicalText(source)
+    assert.equal(restoreTechnicalText(protectedText.text, protectedText.values), source)
+    for (const value of [
+      '`npm test`',
+      'src/fooBar.ts',
+      '--watch',
+      'mcp__shell__read_file',
+      'feature-dev:code-reviewer',
+    ]) {
+      assert.ok(protectedText.values.includes(value))
+    }
+  })
+
+  test('preserves Markdown prefixes so headings remain valid', () => {
+    const source = '### Skills\n- First item\n> Important'
+    const protectedText = protectTechnicalText(source)
+    assert.equal(restoreTechnicalText(protectedText.text, protectedText.values), source)
+    assert.ok(protectedText.values.includes('### '))
+    assert.ok(protectedText.values.includes('- '))
+    assert.ok(protectedText.values.includes('> '))
+  })
+
+  test('restores markers even if the translator changes casing or spacing', () => {
+    assert.equal(restoreTechnicalText('zxqph 0 qxz', ['keepMe']), 'keepMe')
+  })
+})
+
+describe('translation chunking', () => {
+  test('does not lose text', () => {
+    const source = `${'a'.repeat(2500)}\n\n${'b'.repeat(2500)}`
+    assert.equal(splitForTranslation(source).join(''), source)
+  })
+
+  test('limits chunks by UTF-8 bytes without splitting surrogate pairs', () => {
+    const source = `${'ação 🚀 '.repeat(1_500)}fim`
+    const chunks = splitForTranslation(source, 200)
+    assert.equal(chunks.join(''), source)
+    assert.ok(chunks.length > 1)
+    assert.ok(chunks.every(chunk => utf8ByteLength(chunk) <= 200))
+    assert.ok(chunks.every(chunk => !chunk.includes('\uFFFD')))
+  })
+
+  test('rejects a limit too small for one Unicode code point', () => {
+    assert.throws(() => splitForTranslation('🚀', 3), /at least 4 bytes/)
+  })
+})
+
+describe('Translator', () => {
+  test('translates and restores protected values', async () => {
+    const fakeFetch = (async (
+      _url: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      assert.equal(_url, 'https://translate.googleapis.com/translate_a/single')
+      assert.equal(init?.method, 'POST')
+      const body = init?.body as URLSearchParams
+      assert.equal(body.get('q'), 'rode ZXQPH0QXZ agora')
+      return new Response(JSON.stringify([[['run ZXQPH0QXZ now']]]))
+    }) as unknown as typeof fetch
+    const translator = new Translator(fakeFetch)
+    assert.equal(
+      await translator.translate('rode `bun test` agora', 'pt', 'en'),
+      'run `bun test` now',
+    )
+  })
+
+  test('falls back to the original text on network errors', async () => {
+    const fakeFetch = (async () => {
+      throw new Error('offline')
+    }) as unknown as typeof fetch
+    const translator = new Translator(fakeFetch)
+    assert.equal(await translator.translate('olá', 'pt', 'en'), 'olá')
+  })
+
+  test('disabled translation is an identity operation', async () => {
+    const translator = new Translator(fetch, false)
+    assert.equal(await translator.translate('olá', 'pt', 'en'), 'olá')
+  })
+})

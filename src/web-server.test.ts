@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type { PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
+import {
+  editPreview,
+  parseImageAttachments,
+  permissionRules,
+  promptWithImages,
+  sessionMessageText,
+  webPermissionMode,
+} from './web-server.js'
+
+describe('code change previews', () => {
+  test('builds a removal and addition preview for Edit', () => {
+    assert.deepEqual(
+      editPreview('Edit', {
+        file_path: 'C:\\projeto\\app.ts',
+        old_string: 'const enabled = false\nrun(enabled)',
+        new_string: 'const enabled = true\nrun(enabled)',
+      }),
+      {
+        path: 'C:\\projeto\\app.ts',
+        operation: 'edit',
+        removed: ['const enabled = false', 'run(enabled)'],
+        added: ['const enabled = true', 'run(enabled)'],
+        truncated: false,
+      },
+    )
+  })
+
+  test('renders a new file as additions', () => {
+    assert.deepEqual(editPreview('Write', { file_path: '/tmp/new.ts', content: 'one\ntwo' }), {
+      path: '/tmp/new.ts',
+      operation: 'write',
+      removed: [],
+      added: ['one', 'two'],
+      truncated: false,
+    })
+  })
+})
+
+describe('image attachments', () => {
+  const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+  test('validates an image and builds a multimodal SDK user message', async () => {
+    const images = parseImageAttachments([
+      { name: 'captura.png', mediaType: 'image/png', data: pngSignature.toString('base64') },
+    ])
+    const prepared = promptWithImages('Inspect this screenshot.', images)
+    assert.notEqual(typeof prepared, 'string')
+
+    const messages = []
+    for await (const message of prepared as Exclude<typeof prepared, string>) messages.push(message)
+    assert.equal(messages.length, 1)
+    assert.deepEqual(messages[0]?.message.content, [
+      {
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: 'image/png',
+          data: pngSignature.toString('base64'),
+        },
+      },
+      { type: 'text', text: 'Inspect this screenshot.' },
+    ])
+  })
+
+  test('rejects content that does not match the declared image format', () => {
+    assert.throws(
+      () =>
+        parseImageAttachments([
+          {
+            name: 'fake.png',
+            mediaType: 'image/png',
+            data: Buffer.from('not an image').toString('base64'),
+          },
+        ]),
+      /does not match/,
+    )
+  })
+})
+
+describe('web permission modes', () => {
+  test('accepts the four safe modes exposed by the interface', () => {
+    assert.equal(webPermissionMode('default'), 'default')
+    assert.equal(webPermissionMode('acceptEdits'), 'acceptEdits')
+    assert.equal(webPermissionMode('plan'), 'plan')
+    assert.equal(webPermissionMode('auto'), 'auto')
+  })
+
+  test('does not expose modes that bypass or suppress permission prompts', () => {
+    assert.equal(webPermissionMode('bypassPermissions'), undefined)
+    assert.equal(webPermissionMode('dontAsk'), undefined)
+  })
+})
+
+describe('web permission scopes', () => {
+  test('separates session rules from project-local persistent rules', () => {
+    const base = {
+      type: 'addRules' as const,
+      rules: [{ toolName: 'Read' }],
+      behavior: 'allow' as const,
+    }
+    const suggestions: PermissionUpdate[] = [
+      { ...base, destination: 'session' },
+      { ...base, destination: 'localSettings' },
+      { ...base, destination: 'userSettings' },
+    ]
+
+    const result = permissionRules(suggestions)
+    assert.deepEqual(result.session, [suggestions[0]])
+    assert.deepEqual(result.persistent, [suggestions[1]])
+  })
+})
+
+describe('session history', () => {
+  test('keeps only visible text blocks from transcript messages', () => {
+    const entry = {
+      message: {
+        content: [
+          { type: 'thinking', thinking: 'hidden' },
+          { type: 'text', text: 'Visible answer' },
+          { type: 'tool_use', name: 'Read' },
+          { type: 'text', text: 'Second paragraph' },
+        ],
+      },
+    } as SessionMessage
+
+    assert.equal(sessionMessageText(entry), 'Visible answer\n\nSecond paragraph')
+  })
+})

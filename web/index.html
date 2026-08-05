@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>claudebr</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand">
+          <div class="brand-mark">C</div>
+          <div>
+            <strong>claudebr</strong>
+            <span>Claude Code em português</span>
+          </div>
+        </div>
+
+        <section class="side-section commands-section">
+          <div class="section-heading">
+            <div class="section-label">Comandos do Claude</div>
+            <span class="count" id="command-count">0</span>
+          </div>
+          <input
+            class="command-search"
+            id="command-search"
+            type="search"
+            placeholder="Buscar /comando"
+            autocomplete="off"
+          />
+          <div class="command-list" id="command-list">
+            <p class="empty-note">Os comandos aparecem ao iniciar a primeira conversa.</p>
+          </div>
+        </section>
+
+        <div class="privacy-note">
+          <span class="status-dot"></span>
+          Servidor local · tradução PT ↔ EN
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <button class="icon-button mobile-only" id="menu-button" aria-label="Abrir menu">☰</button>
+          <div class="topbar-title">
+            <h1>Conversa</h1>
+            <p id="session-status">Pronto para começar</p>
+          </div>
+          <div class="session-context">
+            <button class="sessions-button" id="sessions-button" type="button">
+              <span>Sessão</span>
+              <strong id="active-session">Nova conversa</strong>
+            </button>
+            <div class="context-item model-context">
+              <span>Modelo reportado</span>
+              <strong id="active-model">Inicializando…</strong>
+            </div>
+            <div class="context-item mode-context">
+              <span>Modo ativo</span>
+              <strong id="active-mode">⏵ Manual</strong>
+            </div>
+            <div class="context-item project-context">
+              <span>Projeto</span>
+              <strong id="working-directory">—</strong>
+            </div>
+          </div>
+        </header>
+
+        <section class="conversation" id="conversation" aria-live="polite">
+          <div class="welcome" id="welcome">
+            <div class="welcome-symbol">✦</div>
+            <h2>O que vamos construir?</h2>
+            <p>
+              Escreva em português. O Claude trabalha em inglês e você recebe tudo traduzido,
+              incluindo perguntas e permissões.
+            </p>
+            <div class="suggestions">
+              <button data-prompt="Analise este projeto e explique como ele funciona">
+                Explorar o projeto
+              </button>
+              <button data-prompt="Revise as alterações atuais e procure possíveis problemas">
+                Revisar alterações
+              </button>
+              <button data-prompt="Execute os testes e corrija o que estiver falhando">
+                Corrigir testes
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <footer class="composer-wrap">
+          <form class="composer" id="composer">
+            <div class="attachment-list hidden" id="attachment-list"></div>
+            <textarea
+              id="prompt"
+              rows="1"
+              placeholder="Envie uma mensagem ou digite / para ver comandos…"
+              autocomplete="off"
+            ></textarea>
+            <div class="composer-actions">
+              <div class="composer-left">
+                <button class="attach-button" id="attach-button" type="button" title="Anexar imagens">
+                  <span aria-hidden="true">＋</span><span class="attach-label">Imagem</span>
+                </button>
+                <input
+                  class="hidden"
+                  id="image-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  multiple
+                />
+                <label class="composer-model">
+                  <span>Modelo</span>
+                  <select id="model-select">
+                    <option value="">Padrão do settings.json</option>
+                  </select>
+                </label>
+                <label class="composer-mode">
+                  <span>Modo</span>
+                  <select id="permission-mode-select">
+                    <option value="default">⏵ Manual</option>
+                    <option value="acceptEdits">⏵⏵ Aceitar edições</option>
+                    <option value="plan">⏸ Planejamento</option>
+                    <option value="auto">⏵⏵ Automático</option>
+                  </select>
+                </label>
+                <span class="composer-hint">Enter envia · Shift+Enter quebra linha</span>
+              </div>
+              <button class="cancel-button hidden" id="cancel-button" type="button">Parar</button>
+              <button class="send-button" id="send-button" type="submit" aria-label="Enviar">
+                <span>Enviar</span><span>↑</span>
+              </button>
+            </div>
+          </form>
+        </footer>
+      </main>
+    </div>
+
+    <div class="modal-backdrop hidden" id="modal-backdrop">
+      <section class="modal" id="modal" role="dialog" aria-modal="true"></section>
+    </div>
+
+    <template id="typing-template">
+      <div class="message-row assistant-row typing-row">
+        <div class="avatar">C</div>
+        <div class="message-card typing"><span></span><span></span><span></span></div>
+      </div>
+    </template>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
