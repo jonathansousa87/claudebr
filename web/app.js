@@ -33,7 +33,9 @@ let compactionNode
 let compactionInProgress = false
 let translationWarningNode
 let attachments = []
+let currentSessionId
 const activeInteractionIds = new Set()
+const snapshotPrefix = 'claudebr:conversation:v1:'
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const imageTypeByExtension = {
   png: 'image/png',
@@ -87,8 +89,9 @@ function addUserMessage(text, images = []) {
     for (const image of images) {
       const preview = document.createElement('img')
       preview.src = image.previewUrl
-      preview.alt = image.file.name || 'Imagem anexada'
-      preview.title = image.file.name || 'Imagem anexada'
+      const name = image.file?.name || image.name || 'Imagem anexada'
+      preview.alt = name
+      preview.title = name
       gallery.append(preview)
     }
     card.append(gallery)
@@ -417,15 +420,60 @@ function resetConversation() {
   translationWarningNode = undefined
 }
 
+function conversationSnapshot(sessionId) {
+  if (!sessionId) return undefined
+  try {
+    const raw = localStorage.getItem(`${snapshotPrefix}${sessionId}`)
+    if (!raw) return undefined
+    const snapshot = JSON.parse(raw)
+    if (snapshot?.version !== 1 || typeof snapshot.html !== 'string') return undefined
+    // Object URLs do not survive a browser restart; use the transcript fallback
+    // for conversations containing them so attached images remain visible.
+    if (/\bsrc=["']blob:/i.test(snapshot.html)) return undefined
+    return snapshot
+  } catch {
+    return undefined
+  }
+}
+
+function restoreConversationSnapshot(snapshot) {
+  const template = document.createElement('template')
+  template.innerHTML = snapshot.html
+  template.content.querySelectorAll('script, iframe, object, embed').forEach(node => node.remove())
+  template.content.querySelectorAll('*').forEach(node => {
+    for (const attribute of [...node.attributes]) {
+      if (/^on/i.test(attribute.name)) node.removeAttribute(attribute.name)
+    }
+  })
+  resetConversation()
+  elements.conversation.append(template.content)
+  translationWarningNode = elements.conversation.querySelector('.translation-warning')
+  scrollToBottom()
+}
+
+function saveConversationSnapshot(sessionId) {
+  if (!sessionId) return
+  try {
+    localStorage.setItem(
+      `${snapshotPrefix}${sessionId}`,
+      JSON.stringify({ version: 1, html: elements.conversation.innerHTML }),
+    )
+  } catch {
+    // Large conversations can exceed the browser quota. Transcript replay
+    // remains available and reconstructs the same component types.
+  }
+}
+
 function sessionTitle(session) {
   return session.customTitle || session.summary || session.firstPrompt || 'Sessão sem título'
 }
 
 function renderHistory(history) {
   resetConversation()
-  for (const message of history) {
-    if (message.role === 'assistant') addAssistantMessage(message.html)
-    else addUserMessage(message.text)
+  for (const event of history) {
+    if (event.type === 'assistant') addAssistantMessage(event.html, event.model)
+    else if (event.type === 'activity') addActivity(event)
+    else if (event.type === 'user') addUserMessage(event.text, event.images)
   }
   if (!history.length) {
     const note = document.createElement('div')
@@ -436,14 +484,18 @@ function renderHistory(history) {
 }
 
 async function resumeSession(sessionId) {
+  const snapshot = conversationSnapshot(sessionId)
   const response = await fetch('/api/sessions/resume', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ sessionId, preferSnapshot: Boolean(snapshot) }),
   })
   const body = await response.json()
   if (!response.ok) throw new Error(body.error || 'Não foi possível retomar a sessão.')
-  renderHistory(body.history)
+  if (snapshot) restoreConversationSnapshot(snapshot)
+  else renderHistory(body.history)
+  currentSessionId = sessionId
+  if (!snapshot) saveConversationSnapshot(sessionId)
   elements.activeSession.textContent = sessionTitle(body.session)
   elements.activeSession.title = sessionTitle(body.session)
   elements.status.textContent = 'Sessão retomada · envie uma mensagem para continuar'
@@ -760,6 +812,7 @@ function handleEvent(event) {
     addError(event.message)
   }
   else if (event.type === 'done' && event.sessionId) {
+    currentSessionId = event.sessionId
     elements.activeSession.textContent = `Sessão ${event.sessionId.slice(0, 8)}`
     elements.activeSession.title = event.sessionId
     if (event.permissionMode) syncPermissionMode(event.permissionMode)
@@ -822,6 +875,7 @@ async function sendPrompt(text) {
     hideTyping()
     expireActiveInteractions()
     setBusy(false)
+    saveConversationSnapshot(currentSessionId)
   }
 }
 
@@ -888,6 +942,7 @@ commands = state.commands ?? []
 models = state.models ?? []
 syncPermissionMode(state.permissionMode || 'default')
 if (state.sessionId) {
+  currentSessionId = state.sessionId
   elements.activeSession.textContent = `Sessão ${state.sessionId.slice(0, 8)}`
   elements.activeSession.title = state.sessionId
 }

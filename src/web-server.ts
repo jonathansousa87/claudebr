@@ -81,6 +81,11 @@ type PendingInteraction = {
 
 type StreamEvent = Record<string, unknown> & { type: string }
 
+export type SessionHistoryBlock =
+  | { type: 'user'; text: string; images: Array<{ previewUrl: string; name: string }> }
+  | { type: 'assistant'; text: string; model?: string }
+  | { type: 'activity'; toolName: string; details: string; diff?: EditPreview }
+
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
@@ -278,6 +283,82 @@ export function sessionMessageText(entry: SessionMessage): string {
     .trim()
 }
 
+export function sessionHistoryBlocks(entries: SessionMessage[]): SessionHistoryBlock[] {
+  const history: SessionHistoryBlock[] = []
+  for (const entry of entries) {
+    if (!entry.message || typeof entry.message !== 'object') continue
+    const message = entry.message as { content?: unknown; model?: unknown }
+    const content =
+      typeof message.content === 'string'
+        ? [{ type: 'text', text: message.content }]
+        : Array.isArray(message.content)
+          ? message.content
+          : []
+
+    if (entry.type === 'user') {
+      const text = content
+        .flatMap(block => {
+          if (!block || typeof block !== 'object') return []
+          const value = block as { type?: unknown; text?: unknown }
+          return value.type === 'text' && typeof value.text === 'string' ? [value.text] : []
+        })
+        .join('\n\n')
+        .trim()
+      const images = content.flatMap(block => {
+        if (!block || typeof block !== 'object') return []
+        const value = block as {
+          type?: unknown
+          source?: { type?: unknown; media_type?: unknown; data?: unknown }
+        }
+        if (
+          value.type !== 'image' ||
+          value.source?.type !== 'base64' ||
+          typeof value.source.media_type !== 'string' ||
+          !IMAGE_MEDIA_TYPES.some(mediaType => mediaType === value.source?.media_type) ||
+          typeof value.source.data !== 'string'
+        ) {
+          return []
+        }
+        return [
+          {
+            previewUrl: `data:${value.source.media_type};base64,${value.source.data}`,
+            name: 'Imagem da sessão',
+          },
+        ]
+      })
+      if (text || images.length) history.push({ type: 'user', text, images })
+      continue
+    }
+
+    if (entry.type !== 'assistant') continue
+    const model = typeof message.model === 'string' ? message.model : undefined
+    for (const block of content) {
+      if (!block || typeof block !== 'object') continue
+      const value = block as {
+        type?: unknown
+        text?: unknown
+        name?: unknown
+        input?: unknown
+      }
+      if (value.type === 'text' && typeof value.text === 'string' && value.text.trim()) {
+        history.push({ type: 'assistant', text: value.text, model })
+      } else if (
+        value.type === 'tool_use' &&
+        typeof value.name === 'string' &&
+        value.name !== 'AskUserQuestion'
+      ) {
+        history.push({
+          type: 'activity',
+          toolName: value.name,
+          details: toolSummary(value.input),
+          diff: editPreview(value.name, value.input),
+        })
+      }
+    }
+  }
+  return history
+}
+
 export function createWebServer(config: WebConfig) {
   const translator = new Translator(fetch, config.translate)
   const pending = new Map<string, PendingInteraction>()
@@ -409,23 +490,29 @@ export function createWebServer(config: WebConfig) {
           return
         }
 
-        const transcript = (
-          await getSessionMessages(requestedSessionId, { dir: config.cwd })
-        ).slice(-120)
-        const history: Array<{ role: 'user' | 'assistant'; text?: string; html?: string }> = []
-        for (const entry of transcript) {
-          if (entry.type !== 'user' && entry.type !== 'assistant') continue
-          const text = sessionMessageText(entry)
-          if (!text) continue
-          const translated = await translator.translate(text, 'auto', 'pt')
-          history.push(
-            entry.type === 'assistant'
-              ? { role: 'assistant', html: markdown.render(translated) }
-              : { role: 'user', text: translated },
-          )
+        const history: Array<Record<string, unknown>> = []
+        const preferSnapshot = body.preferSnapshot === true
+        if (!preferSnapshot) {
+          const transcript = await getSessionMessages(requestedSessionId, { dir: config.cwd })
+          for (const block of sessionHistoryBlocks(transcript)) {
+            if (block.type === 'activity') {
+              history.push(block)
+              continue
+            }
+            const translated = await translator.translate(block.text, 'auto', 'pt')
+            history.push(
+              block.type === 'assistant'
+                ? {
+                    type: 'assistant',
+                    html: markdown.render(translated),
+                    model: block.model,
+                  }
+                : { type: 'user', text: translated, images: block.images },
+            )
+          }
         }
         sessionId = requestedSessionId
-        sendJson(response, 200, { session: selected, history })
+        sendJson(response, 200, { session: selected, history, preferSnapshot })
         return
       }
       if (request.method === 'POST' && url.pathname.startsWith('/api/interactions/')) {

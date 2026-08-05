@@ -19,6 +19,10 @@ substitui o Claude Code e não exige uma chave de API adicional.
 - seleção dos modelos disponíveis no Claude Code e no `settings.json`;
 - lista dos comandos `/` disponíveis na instalação atual;
 - retomada de sessões anteriores, equivalente a `claude --resume`;
+- retomada com Markdown, imagens, modelos, ferramentas e diffs reconstruídos com
+  o mesmo visual da conversa ao vivo;
+- snapshot visual local no navegador para restaurar exatamente cores, cartões e
+  decisões das sessões usadas pela interface web;
 - imagens por arquivo, `Ctrl+V` ou arrastar e soltar;
 - progresso visual durante `/compact`;
 - prévia das alterações de código com remoções e adições destacadas;

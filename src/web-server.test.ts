@@ -8,6 +8,7 @@ import {
   parseImageAttachments,
   permissionRules,
   promptWithImages,
+  sessionHistoryBlocks,
   sessionMessageText,
   webPermissionMode,
 } from './web-server.js'
@@ -149,5 +150,63 @@ describe('session history', () => {
     } as SessionMessage
 
     assert.equal(sessionMessageText(entry), 'Visible answer\n\nSecond paragraph')
+  })
+
+  test('reconstructs the visual message, model, image, tool and diff events', () => {
+    const entries = [
+      {
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/png', data: 'aW1hZ2U=' },
+            },
+            { type: 'text', text: 'Inspect this image' },
+          ],
+        },
+      },
+      {
+        type: 'assistant',
+        message: {
+          model: 'claude-sonnet-4-5',
+          content: [
+            { type: 'text', text: 'I found the issue.' },
+            {
+              type: 'tool_use',
+              name: 'Edit',
+              input: {
+                file_path: 'C:\\project\\app.ts',
+                old_string: 'const value = 1',
+                new_string: 'const value = 2',
+              },
+            },
+            { type: 'tool_use', name: 'AskUserQuestion', input: { questions: [] } },
+          ],
+        },
+      },
+    ] as SessionMessage[]
+
+    assert.deepEqual(sessionHistoryBlocks(entries), [
+      {
+        type: 'user',
+        text: 'Inspect this image',
+        images: [{ previewUrl: 'data:image/png;base64,aW1hZ2U=', name: 'Imagem da sessão' }],
+      },
+      { type: 'assistant', text: 'I found the issue.', model: 'claude-sonnet-4-5' },
+      {
+        type: 'activity',
+        toolName: 'Edit',
+        details:
+          '{\n  "file_path": "C:\\\\project\\\\app.ts",\n  "old_string": "const value = 1",\n  "new_string": "const value = 2"\n}',
+        diff: {
+          path: 'C:\\project\\app.ts',
+          operation: 'edit',
+          removed: ['const value = 1'],
+          added: ['const value = 2'],
+          truncated: false,
+        },
+      },
+    ])
   })
 })
