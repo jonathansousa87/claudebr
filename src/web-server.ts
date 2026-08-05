@@ -21,7 +21,6 @@ import {
 import {
   DEFAULT_TRANSLATION_MODEL,
   ModelTranslator,
-  TRANSLATION_MODELS,
   translationModel,
 } from './model-translator.js'
 
@@ -460,7 +459,6 @@ export function createWebServer(config: WebConfig) {
           permissionMode: activePermissionMode,
           commands,
           models,
-          translationModels: TRANSLATION_MODELS,
           translationModel: config.translationModel ?? DEFAULT_TRANSLATION_MODEL,
           busy,
           sessionId,

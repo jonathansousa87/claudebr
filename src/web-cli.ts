@@ -31,8 +31,9 @@ function parseArgs(args: string[]): Config {
     else if (arg === '--model') config.model = args[++index]
     else if (arg === '--translation-model') {
       const selected = args[++index]
-      if (!translationModel(selected)) throw new Error('Modelo de tradução inválido.')
-      config.translationModel = selected
+      const normalized = translationModel(selected)
+      if (!normalized) throw new Error('Modelo de tradução inválido.')
+      config.translationModel = normalized
     }
     else if (arg === '--no-translate') config.translate = false
     else if (arg === '--no-open') config.open = false

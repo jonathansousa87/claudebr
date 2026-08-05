@@ -10,33 +10,15 @@ import {
 const MODEL_CHUNK_BYTES = 24_000
 const MAX_CACHE_ENTRIES = 200
 
-export const TRANSLATION_MODELS = [
-  {
-    value: 'gpt-5.6-luna',
-    label: 'GPT 5.6 Luna',
-    credits: '0.10x',
-    description: 'Experimental preview · contexto de 272k',
-  },
-  {
-    value: 'minimax-m2.1',
-    label: 'MiniMax M2.1',
-    credits: '0.15x',
-    description: 'Experimental preview',
-  },
-  {
-    value: 'minimax-m2.5',
-    label: 'MiniMax M2.5',
-    credits: '0.25x',
-    description: 'Modelo MiniMax M2.5',
-  },
-] as const
-
-export const DEFAULT_TRANSLATION_MODEL = 'minimax-m2.1'
+export const DEFAULT_TRANSLATION_MODEL = 'default'
 
 export function translationModel(value: unknown): string | undefined {
-  return typeof value === 'string' && TRANSLATION_MODELS.some(model => model.value === value)
-    ? value
-    : undefined
+  if (typeof value !== 'string') return undefined
+  const normalized = value.trim()
+  if (!normalized || normalized.length > 200 || /[\u0000-\u001f\u007f]/u.test(normalized)) {
+    return undefined
+  }
+  return normalized
 }
 
 type TranslationRunner = (request: {
@@ -71,7 +53,7 @@ async function runAgentTranslation(request: {
     prompt: request.prompt,
     options: {
       cwd: request.cwd,
-      model: request.model,
+      model: request.model === DEFAULT_TRANSLATION_MODEL ? undefined : request.model,
       maxTurns: 1,
       persistSession: false,
       settingSources: ['user'],

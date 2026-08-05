@@ -128,18 +128,25 @@ OmniRoute, o nome devolvido pela API também pode ser apenas um identificador
 lógico: somente os registros do roteador confirmam o backend físico escolhido.
 
 O seletor **Tradutor** escolhe um modelo separado apenas para traduzir prompts,
-respostas, perguntas e justificativas de permissão. Estão disponíveis:
+respostas, perguntas e justificativas de permissão. Ele mostra o mesmo catálogo
+de modelos disponibilizado pelo Claude Code e pelo roteador configurado. Assim,
+um combo econômico criado no OmniRoute aparecerá automaticamente na lista, sem
+precisar alterar o ClaudeBR.
 
-- **GPT 5.6 Luna** (`gpt-5.6-luna`) — 0.10x créditos;
-- **MiniMax M2.1** (`minimax-m2.1`) — 0.15x créditos e opção padrão;
-- **MiniMax M2.5** (`minimax-m2.5`) — 0.25x créditos.
-
-A escolha fica salva neste navegador e pode ser alterada entre turnos. Para
-definir a seleção inicial ao iniciar o servidor, use, por exemplo:
+A escolha fica salva neste navegador e pode ser alterada entre turnos. A opção
+**Padrão do settings.json** usa o modelo padrão configurado no Claude Code. Para
+definir diretamente um modelo ou alias inicial ao iniciar o servidor, use, por
+exemplo:
 
 ```text
-claudebr --translation-model minimax-m2.1
+claudebr --translation-model meu-combo-traducao
 ```
+
+Por exemplo, se o `settings.json` mapear
+`ANTHROPIC_DEFAULT_FABLE_MODEL` para `traducao`, escolha **Fable** no campo
+**Tradutor**. Esse alias será resolvido pelo Claude Code para o combo `traducao`.
+O campo **Modelo** é independente; nele você pode manter **Sonnet**, **Opus** ou
+outro modelo para o trabalho principal.
 
 ### Modos
 

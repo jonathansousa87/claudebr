@@ -3,28 +3,24 @@ import { describe, test } from 'node:test'
 import {
   DEFAULT_TRANSLATION_MODEL,
   ModelTranslator,
-  TRANSLATION_MODELS,
   translationModel,
 } from './model-translator.js'
 
-describe('translation model catalog', () => {
-  test('accepts only the translation models exposed by the interface', () => {
-    assert.deepEqual(
-      TRANSLATION_MODELS.map(model => model.value),
-      ['gpt-5.6-luna', 'minimax-m2.1', 'minimax-m2.5'],
-    )
-    assert.equal(DEFAULT_TRANSLATION_MODEL, 'minimax-m2.1')
-    assert.equal(translationModel('gpt-5.6-luna'), 'gpt-5.6-luna')
-    assert.equal(translationModel('minimax-m2.5'), 'minimax-m2.5')
-    assert.equal(translationModel('claude-opus-4-1'), undefined)
+describe('translation model selection', () => {
+  test('accepts model aliases supplied by the Claude Code catalog', () => {
+    assert.equal(DEFAULT_TRANSLATION_MODEL, 'default')
+    assert.equal(translationModel('omniroute-cheap-translator'), 'omniroute-cheap-translator')
+    assert.equal(translationModel(' provider/model '), 'provider/model')
+    assert.equal(translationModel(''), undefined)
+    assert.equal(translationModel('invalid\nmodel'), undefined)
   })
 })
 
 describe('ModelTranslator', () => {
   test('uses the selected model and restores protected technical text', async () => {
-    const translator = new ModelTranslator('/project', 'gpt-5.6-luna', true, async request => {
+    const translator = new ModelTranslator('/project', 'translator-fast', true, async request => {
       assert.equal(request.cwd, '/project')
-      assert.equal(request.model, 'gpt-5.6-luna')
+      assert.equal(request.model, 'translator-fast')
       assert.match(request.systemPrompt, /deterministic technical translator/)
       assert.match(request.prompt, /Brazilian Portuguese.*English/s)
       assert.match(request.prompt, /rode ZXQPH0QXZ agora/)
@@ -39,7 +35,7 @@ describe('ModelTranslator', () => {
 
   test('caches successful translations', async () => {
     let calls = 0
-    const translator = new ModelTranslator('/project', 'minimax-m2.1', true, async () => {
+    const translator = new ModelTranslator('/project', 'translator-cheap', true, async () => {
       calls += 1
       return 'traduzido'
     })
@@ -52,7 +48,7 @@ describe('ModelTranslator', () => {
   test('does not cache a fallback after a model failure', async () => {
     let calls = 0
     const failures: string[] = []
-    const translator = new ModelTranslator('/project', 'minimax-m2.5', true, async () => {
+    const translator = new ModelTranslator('/project', 'translator-fallback', true, async () => {
       calls += 1
       throw new Error('router unavailable')
     })
@@ -67,7 +63,7 @@ describe('ModelTranslator', () => {
   test('serializes concurrent requests sent to the router', async () => {
     let active = 0
     let maximumActive = 0
-    const translator = new ModelTranslator('/project', 'minimax-m2.1', true, async request => {
+    const translator = new ModelTranslator('/project', 'translator-queued', true, async request => {
       active += 1
       maximumActive = Math.max(maximumActive, active)
       await new Promise(resolve => setTimeout(resolve, 5))

@@ -29,7 +29,6 @@ const elements = {
 let busy = false
 let commands = []
 let models = []
-let translationModels = []
 let typingNode
 let compactionNode
 let compactionInProgress = false
@@ -390,11 +389,16 @@ function renderTranslationModels(defaultModel) {
   const stored = localStorage.getItem('claudebr:translation-model')
   const selected = stored || elements.translationModel.value || defaultModel
   elements.translationModel.replaceChildren()
-  for (const model of translationModels) {
+  const defaultOption = document.createElement('option')
+  defaultOption.value = 'default'
+  defaultOption.textContent = 'Padrão do settings.json'
+  elements.translationModel.append(defaultOption)
+  for (const model of models) {
+    if (!model.value || model.value === 'default') continue
     const option = document.createElement('option')
     option.value = model.value
-    option.textContent = `${model.label} · ${model.credits}`
-    option.title = model.description
+    option.textContent = model.displayName || model.value
+    option.title = model.description || model.resolvedModel || model.value
     elements.translationModel.append(option)
   }
   if ([...elements.translationModel.options].some(option => option.value === selected)) {
@@ -972,7 +976,6 @@ elements.cwd.textContent = state.cwd
 elements.cwd.title = state.cwd
 commands = state.commands ?? []
 models = state.models ?? []
-translationModels = state.translationModels ?? []
 syncPermissionMode(state.permissionMode || 'default')
 if (state.sessionId) {
   currentSessionId = state.sessionId
