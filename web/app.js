@@ -32,6 +32,7 @@ let typingNode
 let compactionNode
 let compactionInProgress = false
 let attachments = []
+const activeInteractionIds = new Set()
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const imageTypeByExtension = {
   png: 'image/png',
@@ -517,23 +518,92 @@ async function replyToInteraction(id, payload) {
     body: JSON.stringify(payload),
   })
   if (!response.ok) throw new Error('A interação não está mais disponível.')
-  closeModal()
+}
+
+function createInteractionCard(event, kind) {
+  hideTyping()
+  removeWelcome()
+  activeInteractionIds.add(event.id)
+  elements.status.textContent = 'Aguardando sua decisão…'
+  const card = document.createElement('section')
+  card.className = `interaction-card ${kind}-interaction`
+  card.dataset.interactionId = event.id
+  elements.conversation.append(card)
+  scrollToBottom()
+  return card
+}
+
+function finishInteraction(card, event, message, state = 'answered') {
+  activeInteractionIds.delete(event.id)
+  card.classList.add('interaction-resolved', state)
+  card.querySelectorAll('button, input').forEach(control => {
+    control.disabled = true
+  })
+  const result = document.createElement('div')
+  result.className = 'interaction-result'
+  result.textContent = message
+  card.append(result)
+  if (activeInteractionIds.size) {
+    elements.status.textContent = 'Aguardando outras decisões…'
+  } else {
+    elements.status.textContent = 'Claude está trabalhando…'
+    showTyping()
+  }
+  scrollToBottom()
+}
+
+function expireActiveInteractions(message = 'Interação encerrada.') {
+  for (const id of activeInteractionIds) {
+    const card = elements.conversation.querySelector(`[data-interaction-id="${CSS.escape(id)}"]`)
+    if (!card) continue
+    card.classList.add('interaction-resolved', 'expired')
+    card.querySelectorAll('button, input').forEach(control => {
+      control.disabled = true
+    })
+    const result = document.createElement('div')
+    result.className = 'interaction-result'
+    result.textContent = message
+    card.append(result)
+  }
+  activeInteractionIds.clear()
+}
+
+function enableArrowNavigation(container, selector, initialControl) {
+  const controls = [...container.querySelectorAll(selector)]
+  if (!controls.length) return
+  controls.forEach((control, index) => {
+    control.addEventListener('keydown', event => {
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        if (event.key === 'Enter' && control.matches('input[type="radio"], input[type="checkbox"]')) {
+          event.preventDefault()
+          control.click()
+        }
+        return
+      }
+      event.preventDefault()
+      const backwards = event.key === 'ArrowUp' || event.key === 'ArrowLeft'
+      const nextIndex = (index + (backwards ? -1 : 1) + controls.length) % controls.length
+      controls[nextIndex].focus()
+    })
+  })
+  ;(initialControl || controls[0]).focus()
 }
 
 function showPermission(event) {
-  elements.modal.innerHTML = `
+  const card = createInteractionCard(event, 'permission')
+  card.innerHTML = `
     <h2>Permissão necessária</h2>
-    <p class="modal-subtitle">Revise a ação antes de permitir que o Claude continue.</p>
+    <p class="interaction-subtitle">Revise a ação antes de permitir que o Claude continue.</p>
     <span class="permission-tool">${escapeHtml(event.toolName)}</span>
-    <div id="permission-content"></div>
+    <div class="permission-content"></div>
     <input class="deny-reason" id="deny-reason" placeholder="Motivo da recusa (opcional)" />
-    <div class="modal-actions">
+    <div class="interaction-actions">
       <button class="danger" data-choice="deny">Negar</button>
       <button data-choice="once">Permitir uma vez</button>
       ${event.canSession ? '<button data-choice="session">Permitir nesta sessão</button>' : ''}
       ${event.canPersist ? '<button class="primary" data-choice="always">Sempre neste projeto</button>' : ''}
     </div>`
-  const permissionContent = elements.modal.querySelector('#permission-content')
+  const permissionContent = card.querySelector('.permission-content')
   if (event.diff) {
     permissionContent.append(createDiffPreview(event.diff))
   } else {
@@ -542,31 +612,48 @@ function showPermission(event) {
     details.textContent = JSON.stringify(event.details, null, 2)
     permissionContent.append(details)
   }
-  elements.backdrop.classList.remove('hidden')
-  elements.modal.querySelectorAll('[data-choice]').forEach(button => {
+  card.querySelectorAll('[data-choice]').forEach(button => {
     button.addEventListener('click', async () => {
+      card.querySelectorAll('button').forEach(control => {
+        control.disabled = true
+      })
       try {
+        const choice = button.dataset.choice
         await replyToInteraction(event.id, {
-          choice: button.dataset.choice,
-          reason: elements.modal.querySelector('#deny-reason').value,
+          choice,
+          reason: card.querySelector('#deny-reason').value,
         })
+        const labels = {
+          deny: 'Permissão negada.',
+          once: 'Permitido uma vez.',
+          session: 'Permitido nesta sessão.',
+          always: 'Permitido sempre neste projeto.',
+        }
+        finishInteraction(
+          card,
+          event,
+          labels[choice] || 'Decisão enviada.',
+          choice === 'deny' ? 'denied' : 'answered',
+        )
       } catch (error) {
         addError(error.message)
-        closeModal()
+        finishInteraction(card, event, 'Esta permissão não está mais disponível.', 'expired')
       }
     })
   })
+  enableArrowNavigation(card, '[data-choice]', card.querySelector('[data-choice="once"]'))
 }
 
 function showQuestions(event) {
+  const card = createInteractionCard(event, 'question')
   const form = document.createElement('form')
   form.innerHTML = `
-    <div class="session-modal-heading">
+    <div class="interaction-heading">
       <div>
         <h2>Claude precisa de uma decisão</h2>
-        <p class="modal-subtitle">Escolha uma opção ou escreva sua própria resposta.</p>
+        <p class="interaction-subtitle">Escolha uma opção ou escreva sua própria resposta.</p>
       </div>
-      <button class="modal-close" type="button" data-question-cancel aria-label="Não responder e fechar">×</button>
+      <button class="interaction-close" type="button" data-question-cancel aria-label="Não responder">×</button>
     </div>`
   event.questions.forEach((question, questionIndex) => {
     const block = document.createElement('section')
@@ -589,18 +676,22 @@ function showQuestions(event) {
     form.append(block)
   })
   const actions = document.createElement('div')
-  actions.className = 'modal-actions'
+  actions.className = 'interaction-actions'
   actions.innerHTML = `
     <button class="danger" type="button" data-question-cancel>Não responder</button>
     <button class="primary" type="submit">Continuar</button>`
   form.append(actions)
   form.querySelectorAll('[data-question-cancel]').forEach(button => {
     button.addEventListener('click', async () => {
+      form.querySelectorAll('button').forEach(control => {
+        control.disabled = true
+      })
       try {
         await replyToInteraction(event.id, { choice: 'deny' })
+        finishInteraction(card, event, 'Você escolheu não responder.', 'denied')
       } catch (error) {
         addError(error.message)
-        closeModal()
+        finishInteraction(card, event, 'Estas perguntas não estão mais disponíveis.', 'expired')
       }
     })
   })
@@ -610,15 +701,20 @@ function showQuestions(event) {
       selected: [...form.querySelectorAll(`[name="question-${index}"]:checked`)].map(input => Number(input.value)),
       text: form.querySelector(`[name="free-${index}"]`).value,
     }))
+    form.querySelectorAll('button').forEach(control => {
+      control.disabled = true
+    })
     try {
       await replyToInteraction(event.id, { answers })
+      finishInteraction(card, event, 'Respostas enviadas.')
     } catch (error) {
       addError(error.message)
-      closeModal()
+      finishInteraction(card, event, 'Estas perguntas não estão mais disponíveis.', 'expired')
     }
   })
-  elements.modal.replaceChildren(form)
-  elements.backdrop.classList.remove('hidden')
+  card.append(form)
+  enableArrowNavigation(form, '.option input')
+  scrollToBottom()
 }
 
 function handleEvent(event) {
@@ -706,6 +802,7 @@ async function sendPrompt(text) {
     addError(error.message)
   } finally {
     hideTyping()
+    expireActiveInteractions()
     setBusy(false)
   }
 }
@@ -726,7 +823,7 @@ elements.prompt.addEventListener('input', () => {
 })
 elements.cancel.addEventListener('click', async () => {
   await fetch('/api/cancel', { method: 'POST' })
-  closeModal()
+  expireActiveInteractions('Execução interrompida.')
 })
 elements.attach.addEventListener('click', () => elements.imageInput.click())
 elements.imageInput.addEventListener('change', () => {

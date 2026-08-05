@@ -187,6 +187,27 @@ button { cursor: pointer; }
 @keyframes compact-spin { to { transform: rotate(360deg); } }
 .error-card { max-width: 760px; margin: 0 auto 20px; padding: 12px 15px; border: 1px solid rgba(248,113,113,.28); border-radius: 11px; color: #fca5a5; background: rgba(248,113,113,.08); font-size: 12px; }
 
+.interaction-card { max-width: 880px; margin: 0 auto 24px; padding: 18px; border: 1px solid var(--line-strong); border-radius: 15px; background: rgba(15,23,42,.78); box-shadow: 0 12px 32px rgba(2,6,23,.2); }
+.interaction-card h2 { margin: 0 0 6px; font-family: Georgia, serif; font-size: 18px; font-weight: 500; }
+.interaction-card.permission-interaction { border-left: 3px solid #fbbf24; }
+.interaction-card.question-interaction { border-left: 3px solid var(--accent-dark); }
+.interaction-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.interaction-subtitle { margin: 0 0 16px; color: var(--muted); font-size: 11px; }
+.interaction-close { padding: 0 5px; border: 0; color: var(--muted); background: transparent; font-size: 22px; line-height: 1; }
+.interaction-close:hover { color: var(--text); }
+.interaction-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 17px; }
+.interaction-actions button { padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; color: var(--text); background: var(--sidebar-soft); font-size: 11px; font-weight: 650; }
+.interaction-actions button:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent-soft-strong); }
+.interaction-actions .primary { border-color: var(--accent-deep); color: white; background: var(--accent-deep); }
+.interaction-actions .danger { margin-right: auto; color: var(--danger); }
+.interaction-card button:disabled, .interaction-card input:disabled { cursor: default; opacity: .55; }
+.interaction-card.interaction-resolved { border-left-color: var(--success); opacity: .78; }
+.interaction-card.interaction-resolved.denied { border-left-color: var(--danger); }
+.interaction-card.interaction-resolved.expired { border-left-color: var(--muted); }
+.interaction-result { margin-top: 14px; padding-top: 11px; border-top: 1px solid var(--line); color: var(--success); font-size: 10px; font-weight: 650; }
+.interaction-resolved.denied .interaction-result { color: var(--danger); }
+.interaction-resolved.expired .interaction-result { color: var(--muted); }
+
 .typing { display: flex; gap: 5px; padding-top: 9px !important; }
 .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-hover); animation: pulse 1.1s infinite ease-in-out; }
 .typing span:nth-child(2) { animation-delay: .15s; }.typing span:nth-child(3) { animation-delay: .3s; }
@@ -246,12 +267,10 @@ button { cursor: pointer; }
 .question-block h3 { margin: 0 0 11px; font-size: 14px; }
 .option { display: flex; gap: 9px; margin: 7px 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .option:hover { border-color: var(--accent); background: var(--accent-soft); }
+.option:has(input:focus-visible) { border-color: var(--accent); outline: 2px solid var(--accent-soft-strong); background: var(--accent-soft); }
+.option:has(input:checked) { border-color: var(--accent-dark); background: var(--accent-soft-strong); }
 .option strong { display: block; font-size: 12px; }.option span { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
 .free-answer, .deny-reason { width: 100%; margin-top: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 9px; outline: none; color: var(--text); background: var(--sidebar-soft); font-size: 12px; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.modal-actions button { padding: 10px 13px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--sidebar-soft); font-size: 11px; font-weight: 650; }
-.modal-actions .primary { border-color: var(--accent-deep); color: white; background: var(--accent-deep); }
-.modal-actions .danger { margin-right: auto; color: var(--danger); }
 
 .hidden { display: none !important; }
 .mobile-only { display: none; }

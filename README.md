@@ -135,8 +135,11 @@ ignora todas as permissões não é exposto pela interface.
 
 ### Permissões
 
-Dependendo da sugestão fornecida pelo Claude Code, uma solicitação pode oferecer:
+Perguntas e permissões aparecem como cartões dentro da conversa, sem bloquear o
+restante da interface com uma janela modal. Dependendo da sugestão fornecida pelo
+Claude Code, uma solicitação pode oferecer:
 
+- navegação pelas opções com as setas do teclado e seleção com `Enter` ou espaço;
 - **Permitir uma vez**;
 - **Permitir nesta sessão**;
 - **Sempre neste projeto**;
