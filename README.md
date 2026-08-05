@@ -46,8 +46,7 @@ Abra o PowerShell dentro da pasta do projeto:
 ```powershell
 npm install
 npm run check
-npm link
-claudebr
+.\claudebr.cmd
 ```
 
 O navegador será aberto em `http://127.0.0.1:4317`.
@@ -55,14 +54,19 @@ O navegador será aberto em `http://127.0.0.1:4317`.
 Para executar o Claude em outro projeto:
 
 ```powershell
-claudebr --cwd "C:\caminho\do\projeto"
+.\claudebr.cmd --cwd "C:\caminho\do\projeto"
 ```
 
-Se o Windows impedir a criação do link, execute sem instalação global:
+Esse comando funciona em máquinas corporativas: não altera variáveis de ambiente
+e não depende do `PATH`. Como alternativa, inclusive durante o desenvolvimento:
 
 ```powershell
 npm run dev -- --cwd "C:\caminho\do\projeto"
 ```
+
+`npm link` é opcional. Se a pasta global de executáveis do npm estiver no `PATH`,
+ele permite usar `claudebr` de qualquer diretório; caso contrário, use
+`.\claudebr.cmd` dentro da pasta do projeto.
 
 ## Instalação no Linux
 

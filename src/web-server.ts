@@ -10,6 +10,7 @@ import {
   query,
   resolveSettings,
   type ModelInfo,
+  type HookJSONOutput,
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
@@ -40,6 +41,16 @@ export type ImageAttachment = {
   name: string
   mediaType: ImageMediaType
   data: string
+}
+
+export async function askUserQuestionPermissionHook(): Promise<HookJSONOutput> {
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'ask',
+      permissionDecisionReason: 'The web client must render this question for the user.',
+    },
+  }
 }
 
 type WebConfig = {
@@ -492,6 +503,14 @@ export function createWebServer(config: WebConfig) {
               model: requestedModel,
               permissionMode: requestedPermissionMode,
               resume: sessionId,
+              hooks: {
+                PreToolUse: [
+                  {
+                    matcher: 'AskUserQuestion',
+                    hooks: [askUserQuestionPermissionHook],
+                  },
+                ],
+              },
               canUseTool: async (toolName, input, context): Promise<PermissionResult> => {
                 if (toolName === 'AskUserQuestion') {
                   const rawQuestions = Array.isArray(input.questions) ? input.questions : []
@@ -664,7 +683,7 @@ export function createWebServer(config: WebConfig) {
                     requestedModel: requestedModelLabel,
                   })
                   printed = true
-                } else if (block.type === 'tool_use') {
+                } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
                   emit({
                     type: 'activity',
                     toolName: block.name,

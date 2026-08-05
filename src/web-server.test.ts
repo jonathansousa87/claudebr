@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
 import {
+  askUserQuestionPermissionHook,
   editPreview,
   parseImageAttachments,
   permissionRules,
@@ -9,6 +10,18 @@ import {
   sessionMessageText,
   webPermissionMode,
 } from './web-server.js'
+
+describe('interactive questions', () => {
+  test('forces AskUserQuestion through the web permission callback in every mode', async () => {
+    assert.deepEqual(await askUserQuestionPermissionHook(), {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'ask',
+        permissionDecisionReason: 'The web client must render this question for the user.',
+      },
+    })
+  })
+})
 
 describe('code change previews', () => {
   test('builds a removal and addition preview for Edit', () => {
