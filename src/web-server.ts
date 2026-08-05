@@ -65,6 +65,16 @@ type InteractionResponse = {
   answers?: Array<{ selected?: number[]; text?: string }>
 }
 
+export function cancelledQuestionResult(
+  choice: InteractionResponse['choice'],
+): PermissionResult | undefined {
+  if (choice !== 'deny') return undefined
+  return {
+    behavior: 'deny',
+    message: 'The user chose not to answer these questions. Continue without an answer.',
+  }
+}
+
 type PendingInteraction = {
   resolve: (value: InteractionResponse) => void
 }
@@ -543,6 +553,8 @@ export function createWebServer(config: WebConfig) {
                     { type: 'interaction', kind: 'question', questions },
                     emit,
                   )
+                  const cancelled = cancelledQuestionResult(reply.choice)
+                  if (cancelled) return cancelled
                   const answers: Record<string, string> = {}
                   for (let index = 0; index < rawQuestions.length; index += 1) {
                     const original = rawQuestions[index] as {

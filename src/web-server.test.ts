@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import type { PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
 import {
   askUserQuestionPermissionHook,
+  cancelledQuestionResult,
   editPreview,
   parseImageAttachments,
   permissionRules,
@@ -20,6 +21,14 @@ describe('interactive questions', () => {
         permissionDecisionReason: 'The web client must render this question for the user.',
       },
     })
+  })
+
+  test('lets the user close questions without submitting an empty answer', () => {
+    assert.deepEqual(cancelledQuestionResult('deny'), {
+      behavior: 'deny',
+      message: 'The user chose not to answer these questions. Continue without an answer.',
+    })
+    assert.equal(cancelledQuestionResult(undefined), undefined)
   })
 })
 

@@ -561,8 +561,13 @@ function showPermission(event) {
 function showQuestions(event) {
   const form = document.createElement('form')
   form.innerHTML = `
-    <h2>Claude precisa de uma decisão</h2>
-    <p class="modal-subtitle">Escolha uma opção ou escreva sua própria resposta.</p>`
+    <div class="session-modal-heading">
+      <div>
+        <h2>Claude precisa de uma decisão</h2>
+        <p class="modal-subtitle">Escolha uma opção ou escreva sua própria resposta.</p>
+      </div>
+      <button class="modal-close" type="button" data-question-cancel aria-label="Não responder e fechar">×</button>
+    </div>`
   event.questions.forEach((question, questionIndex) => {
     const block = document.createElement('section')
     block.className = 'question-block'
@@ -585,8 +590,20 @@ function showQuestions(event) {
   })
   const actions = document.createElement('div')
   actions.className = 'modal-actions'
-  actions.innerHTML = '<button class="primary" type="submit">Continuar</button>'
+  actions.innerHTML = `
+    <button class="danger" type="button" data-question-cancel>Não responder</button>
+    <button class="primary" type="submit">Continuar</button>`
   form.append(actions)
+  form.querySelectorAll('[data-question-cancel]').forEach(button => {
+    button.addEventListener('click', async () => {
+      try {
+        await replyToInteraction(event.id, { choice: 'deny' })
+      } catch (error) {
+        addError(error.message)
+        closeModal()
+      }
+    })
+  })
   form.addEventListener('submit', async submitEvent => {
     submitEvent.preventDefault()
     const answers = event.questions.map((_, index) => ({
