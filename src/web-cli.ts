@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
+import { translationModel } from './model-translator.js'
 import { createWebServer } from './web-server.js'
 
 type Config = {
@@ -9,6 +10,7 @@ type Config = {
   host: string
   port: number
   model?: string
+  translationModel?: string
   translate: boolean
   open: boolean
 }
@@ -27,12 +29,18 @@ function parseArgs(args: string[]): Config {
     else if (arg === '--host') config.host = args[++index] ?? config.host
     else if (arg === '--port') config.port = Number(args[++index] ?? config.port)
     else if (arg === '--model') config.model = args[++index]
+    else if (arg === '--translation-model') {
+      const selected = args[++index]
+      if (!translationModel(selected)) throw new Error('Modelo de tradução inválido.')
+      config.translationModel = selected
+    }
     else if (arg === '--no-translate') config.translate = false
     else if (arg === '--no-open') config.open = false
     else if (arg === '-h' || arg === '--help') {
       process.stdout.write(`claudebr [opções]\n\n`)
       process.stdout.write('  --cwd <diretório>  diretório de trabalho do Claude\n')
       process.stdout.write('  --model <modelo>   modelo inicial ou alias\n')
+      process.stdout.write('  --translation-model <modelo>  modelo de tradução inicial\n')
       process.stdout.write('  --port <porta>     porta local (padrão: 4317)\n')
       process.stdout.write('  --no-open          não abre o navegador automaticamente\n')
       process.stdout.write('  --no-translate     desativa a tradução\n')

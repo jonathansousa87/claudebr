@@ -10,7 +10,8 @@ substitui o Claude Code e não exige uma chave de API adicional.
 ## Recursos
 
 - chat local no navegador com Markdown, tabelas e blocos de código;
-- tradução PT → EN dos prompts e EN → PT das respostas;
+- tradução PT → EN dos prompts e EN → PT das respostas por um modelo econômico
+  selecionável;
 - tradução em blocos para não perder contextos grandes;
 - preservação de código, caminhos, URLs, comandos e identificadores;
 - perguntas interativas do `AskUserQuestion`;
@@ -95,6 +96,7 @@ claudebr [opções]
 
 --cwd <diretório>  projeto em que o Claude trabalhará
 --model <modelo>   modelo ou alias inicial do Claude Code
+--translation-model <modelo>  modelo de tradução inicial
 --port <porta>     porta do servidor local; padrão 4317
 --no-open          inicia sem abrir o navegador
 --no-translate     desativa a tradução de texto
@@ -124,6 +126,20 @@ próprio modelo “qual modelo você é?” não é uma verificação confiável
 proxy ou roteador compatível com a API Anthropic está configurado, como o
 OmniRoute, o nome devolvido pela API também pode ser apenas um identificador
 lógico: somente os registros do roteador confirmam o backend físico escolhido.
+
+O seletor **Tradutor** escolhe um modelo separado apenas para traduzir prompts,
+respostas, perguntas e justificativas de permissão. Estão disponíveis:
+
+- **GPT 5.6 Luna** (`gpt-5.6-luna`) — 0.10x créditos;
+- **MiniMax M2.1** (`minimax-m2.1`) — 0.15x créditos e opção padrão;
+- **MiniMax M2.5** (`minimax-m2.5`) — 0.25x créditos.
+
+A escolha fica salva neste navegador e pode ser alterada entre turnos. Para
+definir a seleção inicial ao iniciar o servidor, use, por exemplo:
+
+```text
+claudebr --translation-model minimax-m2.1
+```
 
 ### Modos
 
@@ -205,15 +221,21 @@ npm run terminal  abre a interface antiga de terminal para diagnóstico
 
 ## Tradução e privacidade
 
-A tradução padrão usa o endpoint público do Google Translate. Textos grandes são
-divididos por tamanho UTF-8 para evitar o limite de caracteres. As requisições são
-enfileiradas; respostas HTTP `429` respeitam `Retry-After` e suspendem novas
-chamadas temporariamente. A interface mostra um aviso quando isso acontece.
+A interface web usa o modelo escolhido no seletor **Tradutor** por meio da mesma
+configuração local do Claude Code, incluindo roteadores configurados no
+`settings.json`, como o OmniRoute. O modelo principal recebe o prompt em inglês;
+a resposta dele é traduzida de volta para português pelo modelo econômico.
 
-O Claude também recebe a instrução de responder nativamente em português. Assim,
-se a tradução externa estiver bloqueada, a conversa continua em português sem
-depender do fallback em inglês. Código, comandos, caminhos e URLs são substituídos
-por marcadores antes da tradução e restaurados depois.
+As traduções usam sessões efêmeras, sem ferramentas, e são enfileiradas para não
+sobrecarregar o roteador. Textos grandes são divididos em blocos de até 24 KB e
+traduções concluídas são mantidas em um pequeno cache local de memória. Código,
+comandos, caminhos e URLs são substituídos por marcadores antes da tradução e
+restaurados depois. Se o tradutor falhar, a interface avisa e preserva o texto
+original; essa falha não é guardada no cache, permitindo uma nova tentativa.
 
-As imagens não são enviadas ao tradutor, mas são enviadas ao Claude. Não use a
-tradução padrão ou o Claude com informações sensíveis sem avaliar esse fluxo.
+As imagens não são enviadas ao modelo tradutor, mas são enviadas ao modelo
+principal. Prompts, respostas, perguntas e descrições de permissão passam pelo
+tradutor selecionado. Avalie esse fluxo antes de usar informações sensíveis.
+
+O comando legado `npm run terminal` ainda usa o tradutor público do Google; a
+seleção de modelos descrita acima se aplica à interface web.

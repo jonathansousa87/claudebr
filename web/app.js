@@ -15,6 +15,7 @@ const elements = {
   sessions: document.querySelector('#sessions-button'),
   cwd: document.querySelector('#working-directory'),
   model: document.querySelector('#model-select'),
+  translationModel: document.querySelector('#translation-model-select'),
   permissionMode: document.querySelector('#permission-mode-select'),
   commandList: document.querySelector('#command-list'),
   commandSearch: document.querySelector('#command-search'),
@@ -28,6 +29,7 @@ const elements = {
 let busy = false
 let commands = []
 let models = []
+let translationModels = []
 let typingNode
 let compactionNode
 let compactionInProgress = false
@@ -65,6 +67,7 @@ function setBusy(value) {
   busy = value
   elements.send.disabled = value
   elements.model.disabled = value
+  elements.translationModel.disabled = value
   elements.permissionMode.disabled = value
   elements.attach.disabled = value
   elements.sessions.disabled = value
@@ -329,12 +332,9 @@ function showTranslationWarning(event) {
     translationWarningNode.className = 'translation-warning'
     elements.conversation.append(translationWarningNode)
   }
-  const wait = Number.isFinite(event.retryAfterMs)
-    ? ` Novas chamadas ficarão pausadas por cerca de ${Math.max(1, Math.ceil(event.retryAfterMs / 1000))} segundos.`
-    : ''
   translationWarningNode.innerHTML = `
-    <strong>Tradução externa temporariamente indisponível</strong>
-    <span>O serviço respondeu${event.status ? ` HTTP ${escapeHtml(event.status)}` : ' com erro'}.${wait} O Claude continuará respondendo diretamente em português.</span>`
+    <strong>O modelo de tradução falhou</strong>
+    <span>${escapeHtml(event.model || elements.translationModel.value)} não concluiu esta tradução. ${escapeHtml(event.message || 'O texto original foi preservado.')}</span>`
   scrollToBottom()
 }
 
@@ -384,6 +384,24 @@ function renderModels() {
     elements.model.value = selected
   }
   syncSelectedModel()
+}
+
+function renderTranslationModels(defaultModel) {
+  const stored = localStorage.getItem('claudebr:translation-model')
+  const selected = stored || elements.translationModel.value || defaultModel
+  elements.translationModel.replaceChildren()
+  for (const model of translationModels) {
+    const option = document.createElement('option')
+    option.value = model.value
+    option.textContent = `${model.label} · ${model.credits}`
+    option.title = model.description
+    elements.translationModel.append(option)
+  }
+  if ([...elements.translationModel.options].some(option => option.value === selected)) {
+    elements.translationModel.value = selected
+  } else if (defaultModel) {
+    elements.translationModel.value = defaultModel
+  }
 }
 
 function syncSelectedModel() {
@@ -488,7 +506,11 @@ async function resumeSession(sessionId) {
   const response = await fetch('/api/sessions/resume', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId, preferSnapshot: Boolean(snapshot) }),
+    body: JSON.stringify({
+      sessionId,
+      preferSnapshot: Boolean(snapshot),
+      translationModel: elements.translationModel.value,
+    }),
   })
   const body = await response.json()
   if (!response.ok) throw new Error(body.error || 'Não foi possível retomar a sessão.')
@@ -496,6 +518,12 @@ async function resumeSession(sessionId) {
   else renderHistory(body.history)
   currentSessionId = sessionId
   if (!snapshot) saveConversationSnapshot(sessionId)
+  if (body.translationWarning) {
+    showTranslationWarning({
+      model: body.translationModel,
+      message: body.translationWarning,
+    })
+  }
   elements.activeSession.textContent = sessionTitle(body.session)
   elements.activeSession.title = sessionTitle(body.session)
   elements.status.textContent = 'Sessão retomada · envie uma mensagem para continuar'
@@ -848,6 +876,7 @@ async function sendPrompt(text) {
       body: JSON.stringify({
         prompt,
         model: elements.model.value,
+        translationModel: elements.translationModel.value,
         permissionMode: elements.permissionMode.value,
         images,
       }),
@@ -927,6 +956,9 @@ elements.composer.addEventListener('drop', event => {
 })
 elements.commandSearch.addEventListener('input', () => renderCommands(elements.commandSearch.value))
 elements.model.addEventListener('change', syncSelectedModel)
+elements.translationModel.addEventListener('change', () => {
+  localStorage.setItem('claudebr:translation-model', elements.translationModel.value)
+})
 elements.permissionMode.addEventListener('change', () => syncPermissionMode())
 elements.sessions.addEventListener('click', showSessions)
 elements.menu.addEventListener('click', () => elements.sidebar.classList.toggle('open'))
@@ -940,6 +972,7 @@ elements.cwd.textContent = state.cwd
 elements.cwd.title = state.cwd
 commands = state.commands ?? []
 models = state.models ?? []
+translationModels = state.translationModels ?? []
 syncPermissionMode(state.permissionMode || 'default')
 if (state.sessionId) {
   currentSessionId = state.sessionId
@@ -949,6 +982,7 @@ if (state.sessionId) {
 elements.commandCount.textContent = String(commands.length)
 renderCommands()
 renderModels()
+renderTranslationModels(state.translationModel)
 if (state.catalogError) {
   elements.status.textContent = 'Não foi possível carregar os modelos'
   addError(`Catálogo do Claude Code: ${state.catalogError}`)

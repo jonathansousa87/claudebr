@@ -18,7 +18,12 @@ import {
   type SlashCommand,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
-import { PORTUGUESE_RESPONSE_INSTRUCTIONS, Translator } from './translator.js'
+import {
+  DEFAULT_TRANSLATION_MODEL,
+  ModelTranslator,
+  TRANSLATION_MODELS,
+  translationModel,
+} from './model-translator.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -56,6 +61,7 @@ export async function askUserQuestionPermissionHook(): Promise<HookJSONOutput> {
 type WebConfig = {
   cwd: string
   model?: string
+  translationModel?: string
   translate: boolean
 }
 
@@ -360,8 +366,15 @@ export function sessionHistoryBlocks(entries: SessionMessage[]): SessionHistoryB
 }
 
 export function createWebServer(config: WebConfig) {
-  const translator = new Translator(fetch, config.translate)
   const pending = new Map<string, PendingInteraction>()
+  const translators = new Map<string, ModelTranslator>()
+  const translatorFor = (model: string): ModelTranslator => {
+    const existing = translators.get(model)
+    if (existing) return existing
+    const translator = new ModelTranslator(config.cwd, model, config.translate)
+    translators.set(model, translator)
+    return translator
+  }
   let sessionId: string | undefined
   let activeModel = config.model ?? 'Padrão do Claude Code'
   let activePermissionMode: PermissionMode = 'default'
@@ -447,6 +460,8 @@ export function createWebServer(config: WebConfig) {
           permissionMode: activePermissionMode,
           commands,
           models,
+          translationModels: TRANSLATION_MODELS,
+          translationModel: config.translationModel ?? DEFAULT_TRANSLATION_MODEL,
           busy,
           sessionId,
           catalogError,
@@ -477,6 +492,19 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const body = await readJson(request)
+        const selectedTranslationModel =
+          body.translationModel === undefined
+            ? config.translationModel ?? DEFAULT_TRANSLATION_MODEL
+            : translationModel(body.translationModel)
+        if (!selectedTranslationModel) {
+          sendJson(response, 400, { error: 'Invalid translation model' })
+          return
+        }
+        const translator = translatorFor(selectedTranslationModel)
+        let translationWarning: string | undefined
+        translator.setFailureHandler(failure => {
+          translationWarning = failure.message
+        })
         const requestedSessionId =
           typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
         const sessions = await listSessions({
@@ -512,7 +540,14 @@ export function createWebServer(config: WebConfig) {
           }
         }
         sessionId = requestedSessionId
-        sendJson(response, 200, { session: selected, history, preferSnapshot })
+        translator.setFailureHandler()
+        sendJson(response, 200, {
+          session: selected,
+          history,
+          preferSnapshot,
+          translationWarning,
+          translationModel: selectedTranslationModel,
+        })
         return
       }
       if (request.method === 'POST' && url.pathname.startsWith('/api/interactions/')) {
@@ -563,6 +598,15 @@ export function createWebServer(config: WebConfig) {
           sendJson(response, 400, { error: 'Invalid permission mode' })
           return
         }
+        const selectedTranslationModel =
+          body.translationModel === undefined
+            ? config.translationModel ?? DEFAULT_TRANSLATION_MODEL
+            : translationModel(body.translationModel)
+        if (!selectedTranslationModel) {
+          sendJson(response, 400, { error: 'Invalid translation model' })
+          return
+        }
+        const translator = translatorFor(selectedTranslationModel)
 
         busy = true
         activeAbort = new AbortController()
@@ -575,8 +619,8 @@ export function createWebServer(config: WebConfig) {
         translator.setFailureHandler(failure => {
           emit({
             type: 'translation_warning',
-            status: failure.status,
-            retryAfterMs: failure.retryAfterMs,
+            model: selectedTranslationModel,
+            message: failure.message,
           })
         })
         const requestedModel =
@@ -607,13 +651,6 @@ export function createWebServer(config: WebConfig) {
               model: requestedModel,
               permissionMode: requestedPermissionMode,
               resume: sessionId,
-              systemPrompt: config.translate
-                ? {
-                    type: 'preset',
-                    preset: 'claude_code',
-                    append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
-                  }
-                : undefined,
               hooks: {
                 PreToolUse: [
                   {
