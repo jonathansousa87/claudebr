@@ -4,9 +4,11 @@ const ENDPOINT = 'https://translate.googleapis.com/translate_a/single'
 // unexpectedly large HTTP payloads.
 const MAX_CHUNK_BYTES = 3_500
 const REQUEST_TIMEOUT_MS = 15_000
+const RETRY_DELAYS_MS = [300, 900] as const
 
 export type Language = 'pt' | 'en'
 export type FetchLike = typeof fetch
+export type SleepLike = (milliseconds: number) => Promise<void>
 
 type ProtectedText = {
   text: string
@@ -86,25 +88,43 @@ export class Translator {
   constructor(
     private readonly fetchImpl: FetchLike = fetch,
     private readonly enabled = true,
+    private readonly sleepImpl: SleepLike = milliseconds =>
+      new Promise(resolve => setTimeout(resolve, milliseconds)),
   ) {}
 
   async translate(input: string, from: Language, to: Language): Promise<string> {
     if (!this.enabled || from === to || !input.trim()) return input
 
     const protectedText = protectTechnicalText(input)
-    try {
-      const translated: string[] = []
-      for (const chunk of splitForTranslation(protectedText.text)) {
+    const translated: string[] = []
+    for (const chunk of splitForTranslation(protectedText.text)) {
+      try {
         translated.push(await this.translateChunk(chunk, from, to))
+      } catch {
+        // Keep only the failed block in its original language. A temporary
+        // failure must not discard blocks that were already translated.
+        translated.push(chunk)
       }
-      return restoreTechnicalText(translated.join(''), protectedText.values)
-    } catch {
-      // Translation is presentation. It must never prevent Claude from working.
-      return input
     }
+    return restoreTechnicalText(translated.join(''), protectedText.values)
   }
 
   private async translateChunk(input: string, from: Language, to: Language): Promise<string> {
+    let lastError: unknown
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+      try {
+        return await this.translateChunkOnce(input, from, to)
+      } catch (error) {
+        lastError = error
+        const delay = RETRY_DELAYS_MS[attempt]
+        if (delay === undefined) break
+        await this.sleepImpl(delay)
+      }
+    }
+    throw lastError
+  }
+
+  private async translateChunkOnce(input: string, from: Language, to: Language): Promise<string> {
     // POST avoids browser/proxy URL-length limits. With GET, percent-encoding
     // made Portuguese text considerably larger than the nominal chunk size.
     const body = new URLSearchParams({ client: 'gtx', sl: from, tl: to, dt: 't', q: input })

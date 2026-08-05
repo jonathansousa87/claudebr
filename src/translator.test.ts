@@ -79,11 +79,26 @@ describe('Translator', () => {
   })
 
   test('falls back to the original text on network errors', async () => {
+    let attempts = 0
     const fakeFetch = (async () => {
+      attempts += 1
       throw new Error('offline')
     }) as unknown as typeof fetch
-    const translator = new Translator(fakeFetch)
+    const translator = new Translator(fakeFetch, true, async () => {})
     assert.equal(await translator.translate('olá', 'pt', 'en'), 'olá')
+    assert.equal(attempts, 3)
+  })
+
+  test('retries a temporary translation failure', async () => {
+    let attempts = 0
+    const fakeFetch = (async () => {
+      attempts += 1
+      if (attempts < 3) throw new Error('temporary failure')
+      return new Response(JSON.stringify([[['translated']]]))
+    }) as unknown as typeof fetch
+    const translator = new Translator(fakeFetch, true, async () => {})
+    assert.equal(await translator.translate('original', 'en', 'pt'), 'translated')
+    assert.equal(attempts, 3)
   })
 
   test('disabled translation is an identity operation', async () => {
