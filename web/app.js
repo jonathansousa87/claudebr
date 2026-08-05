@@ -31,6 +31,7 @@ let models = []
 let typingNode
 let compactionNode
 let compactionInProgress = false
+let translationWarningNode
 let attachments = []
 const activeInteractionIds = new Set()
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
@@ -319,6 +320,21 @@ function addError(message) {
   scrollToBottom()
 }
 
+function showTranslationWarning(event) {
+  if (!translationWarningNode?.isConnected) {
+    translationWarningNode = document.createElement('section')
+    translationWarningNode.className = 'translation-warning'
+    elements.conversation.append(translationWarningNode)
+  }
+  const wait = Number.isFinite(event.retryAfterMs)
+    ? ` Novas chamadas ficarão pausadas por cerca de ${Math.max(1, Math.ceil(event.retryAfterMs / 1000))} segundos.`
+    : ''
+  translationWarningNode.innerHTML = `
+    <strong>Tradução externa temporariamente indisponível</strong>
+    <span>O serviço respondeu${event.status ? ` HTTP ${escapeHtml(event.status)}` : ' com erro'}.${wait} O Claude continuará respondendo diretamente em português.</span>`
+  scrollToBottom()
+}
+
 function renderCommands(filter = '') {
   const normalized = filter.trim().toLowerCase().replace(/^\//, '')
   const visible = commands.filter(command =>
@@ -398,6 +414,7 @@ function resetConversation() {
   hideTyping()
   elements.conversation.replaceChildren()
   elements.welcome = null
+  translationWarningNode = undefined
 }
 
 function sessionTitle(session) {
@@ -733,6 +750,7 @@ function handleEvent(event) {
   }
   else if (event.type === 'activity') addActivity(event)
   else if (event.type === 'compaction') updateCompaction(event)
+  else if (event.type === 'translation_warning') showTranslationWarning(event)
   else if (event.type === 'interaction' && event.kind === 'permission') showPermission(event)
   else if (event.type === 'interaction' && event.kind === 'question') showQuestions(event)
   else if (event.type === 'status') elements.status.textContent = event.text

@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline/promises'
 import { resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { TerminalInteraction } from './terminal.js'
-import { Translator } from './translator.js'
+import { PORTUGUESE_RESPONSE_INSTRUCTIONS, Translator } from './translator.js'
 
 type CliConfig = {
   cwd: string
@@ -58,6 +58,12 @@ async function main(): Promise<void> {
   }
 
   const translator = new Translator(fetch, config.translate)
+  translator.setFailureHandler(failure => {
+    const status = failure.status ? `HTTP ${failure.status}` : failure.message
+    process.stderr.write(
+      `Tradução externa indisponível (${status}); o Claude continuará em português nativo.\n`,
+    )
+  })
   const terminal = createInterface({ input: stdin, output: stdout })
   const interaction = new TerminalInteraction(terminal, translator)
   let sessionId: string | undefined
@@ -75,6 +81,13 @@ async function main(): Promise<void> {
         cwd: config.cwd,
         model: config.model,
         resume: sessionId,
+        systemPrompt: config.translate
+          ? {
+              type: 'preset',
+              preset: 'claude_code',
+              append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
+            }
+          : undefined,
         canUseTool: async (toolName, input, context) => {
           const safeInput = input as Record<string, unknown>
           if (toolName === 'AskUserQuestion') {
@@ -94,7 +107,7 @@ async function main(): Promise<void> {
       }
       if (message.type === 'assistant') {
         for (const block of textBlocks(message)) {
-          const translated = await translator.translate(block, 'en', 'pt')
+          const translated = await translator.translate(block, 'auto', 'pt')
           process.stdout.write(`${printed ? '\n' : ''}${translated.trim()}\n`)
           printed = true
         }
@@ -102,7 +115,7 @@ async function main(): Promise<void> {
       // Some Claude Code/SDK combinations only expose the final text on the
       // result event. Keep this fallback so a successful turn is never blank.
       if (message.type === 'result' && message.subtype === 'success' && !printed) {
-        const translated = await translator.translate(message.result, 'en', 'pt')
+        const translated = await translator.translate(message.result, 'auto', 'pt')
         process.stdout.write(`${translated.trim()}\n`)
         printed = true
       }

@@ -5,14 +5,53 @@ const ENDPOINT = 'https://translate.googleapis.com/translate_a/single'
 const MAX_CHUNK_BYTES = 3_500
 const REQUEST_TIMEOUT_MS = 15_000
 const RETRY_DELAYS_MS = [300, 900] as const
+const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 8_000] as const
+const MAX_INLINE_RETRY_AFTER_MS = 15_000
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000
 
-export type Language = 'pt' | 'en'
+export type Language = 'pt' | 'en' | 'auto'
 export type FetchLike = typeof fetch
 export type SleepLike = (milliseconds: number) => Promise<void>
+
+export type TranslationFailure = {
+  from: Language
+  to: Language
+  message: string
+  status?: number
+  retryAfterMs?: number
+}
+
+export const PORTUGUESE_RESPONSE_INSTRUCTIONS =
+  'Always communicate with the user in natural Brazilian Portuguese. Write all user-facing prose, plans, questions, option labels, permission descriptions, and summaries in Brazilian Portuguese. Preserve code, commands, paths, identifiers, and quoted source text exactly when appropriate.'
 
 type ProtectedText = {
   text: string
   values: string[]
+}
+
+class TranslationRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly retryAfterMs?: number,
+  ) {
+    super(message)
+  }
+}
+
+function responseRetryAfterMs(response: Response): number | undefined {
+  const value = response.headers.get('retry-after')?.trim()
+  if (!value) return undefined
+  const seconds = Number(value)
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000
+  const date = Date.parse(value)
+  if (!Number.isFinite(date)) return undefined
+  return Math.max(0, date - Date.now())
+}
+
+function retryableTranslationError(error: unknown): boolean {
+  if (!(error instanceof TranslationRequestError) || error.status === undefined) return true
+  return error.status === 408 || error.status === 429 || error.status >= 500
 }
 
 // Order matters: larger constructs must be claimed before their contents.
@@ -85,6 +124,10 @@ export function splitForTranslation(input: string, limit = MAX_CHUNK_BYTES): str
 }
 
 export class Translator {
+  private requestQueue: Promise<void> = Promise.resolve()
+  private blockedUntil = 0
+  private failureHandler?: (failure: TranslationFailure) => void
+
   constructor(
     private readonly fetchImpl: FetchLike = fetch,
     private readonly enabled = true,
@@ -92,34 +135,93 @@ export class Translator {
       new Promise(resolve => setTimeout(resolve, milliseconds)),
   ) {}
 
+  setFailureHandler(handler?: (failure: TranslationFailure) => void): void {
+    this.failureHandler = handler
+  }
+
   async translate(input: string, from: Language, to: Language): Promise<string> {
     if (!this.enabled || from === to || !input.trim()) return input
 
     const protectedText = protectTechnicalText(input)
     const translated: string[] = []
+    let firstFailure: unknown
     for (const chunk of splitForTranslation(protectedText.text)) {
       try {
         translated.push(await this.translateChunk(chunk, from, to))
-      } catch {
+      } catch (error) {
+        firstFailure ??= error
         // Keep only the failed block in its original language. A temporary
         // failure must not discard blocks that were already translated.
         translated.push(chunk)
       }
     }
+    if (firstFailure) {
+      const error = firstFailure as TranslationRequestError
+      this.failureHandler?.({
+        from,
+        to,
+        message: error instanceof Error ? error.message : String(error),
+        status: error.status,
+        retryAfterMs: error.retryAfterMs,
+      })
+    }
     return restoreTechnicalText(translated.join(''), protectedText.values)
   }
 
   private async translateChunk(input: string, from: Language, to: Language): Promise<string> {
+    const run = this.requestQueue.then(
+      () => this.translateChunkQueued(input, from, to),
+      () => this.translateChunkQueued(input, from, to),
+    )
+    this.requestQueue = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  private async translateChunkQueued(
+    input: string,
+    from: Language,
+    to: Language,
+  ): Promise<string> {
+    if (Date.now() < this.blockedUntil) {
+      throw new TranslationRequestError(
+        'Translation is temporarily paused after an HTTP 429 response.',
+        429,
+        this.blockedUntil - Date.now(),
+      )
+    }
+
     let lastError: unknown
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
       try {
         return await this.translateChunkOnce(input, from, to)
       } catch (error) {
         lastError = error
-        const delay = RETRY_DELAYS_MS[attempt]
+        if (!retryableTranslationError(error)) break
+        if (attempt >= RETRY_DELAYS_MS.length) break
+        const requestError = error as TranslationRequestError
+        const retryAfterMs = requestError.retryAfterMs
+        if (requestError.status === 429 && retryAfterMs && retryAfterMs > MAX_INLINE_RETRY_AFTER_MS) {
+          this.blockedUntil = Date.now() + retryAfterMs
+          break
+        }
+        const delay =
+          requestError.status === 429
+            ? Math.max(RATE_LIMIT_RETRY_DELAYS_MS[attempt] ?? 0, retryAfterMs ?? 0)
+            : RETRY_DELAYS_MS[attempt]
         if (delay === undefined) break
         await this.sleepImpl(delay)
       }
+    }
+    if (lastError instanceof TranslationRequestError && lastError.status === 429) {
+      const cooldown = Math.max(
+        lastError.retryAfterMs ?? 0,
+        DEFAULT_RATE_LIMIT_COOLDOWN_MS,
+      )
+      this.blockedUntil = Math.max(this.blockedUntil, Date.now() + cooldown)
+      throw new TranslationRequestError(lastError.message, lastError.status, cooldown)
     }
     throw lastError
   }
@@ -134,7 +236,13 @@ export class Translator {
       body,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
-    if (!response.ok) throw new Error(`Translation failed with HTTP ${response.status}`)
+    if (!response.ok) {
+      throw new TranslationRequestError(
+        `Translation failed with HTTP ${response.status}`,
+        response.status,
+        responseRetryAfterMs(response),
+      )
+    }
 
     const data = (await response.json()) as [Array<[string, ...unknown[]]>, ...unknown[]]
     return data[0].map(segment => segment[0]).join('')

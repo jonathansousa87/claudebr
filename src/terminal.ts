@@ -34,15 +34,15 @@ export class TerminalInteraction {
     const answers: Record<string, string> = {}
 
     for (const question of questions) {
-      const title = await this.translator.translate(question.question, 'en', 'pt')
+      const title = await this.translator.translate(question.question, 'auto', 'pt')
       process.stdout.write(`\n? ${title}\n`)
 
       const translatedOptions = await Promise.all(
         (question.options ?? []).map(async option => ({
           original: option,
-          label: await this.translator.translate(option.label, 'en', 'pt'),
+          label: await this.translator.translate(option.label, 'auto', 'pt'),
           description: option.description
-            ? await this.translator.translate(option.description, 'en', 'pt')
+            ? await this.translator.translate(option.description, 'auto', 'pt')
             : '',
         })),
       )
@@ -111,7 +111,7 @@ export class TerminalInteraction {
   private async printPermissionDetails(input: Record<string, unknown>): Promise<void> {
     const shown = { ...input }
     if (typeof shown.description === 'string') {
-      shown.description = await this.translator.translate(shown.description, 'en', 'pt')
+      shown.description = await this.translator.translate(shown.description, 'auto', 'pt')
     }
     process.stdout.write(`${JSON.stringify(shown, null, 2)}\n`)
   }

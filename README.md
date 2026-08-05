@@ -202,9 +202,14 @@ npm run terminal  abre a interface antiga de terminal para diagnóstico
 ## Tradução e privacidade
 
 A tradução padrão usa o endpoint público do Google Translate. Textos grandes são
-divididos por tamanho UTF-8 para evitar o limite de caracteres. Código, comandos,
-caminhos e URLs são substituídos por marcadores antes da tradução e restaurados
-depois.
+divididos por tamanho UTF-8 para evitar o limite de caracteres. As requisições são
+enfileiradas; respostas HTTP `429` respeitam `Retry-After` e suspendem novas
+chamadas temporariamente. A interface mostra um aviso quando isso acontece.
+
+O Claude também recebe a instrução de responder nativamente em português. Assim,
+se a tradução externa estiver bloqueada, a conversa continua em português sem
+depender do fallback em inglês. Código, comandos, caminhos e URLs são substituídos
+por marcadores antes da tradução e restaurados depois.
 
 As imagens não são enviadas ao tradutor, mas são enviadas ao Claude. Não use a
 tradução padrão ou o Claude com informações sensíveis sem avaliar esse fluxo.

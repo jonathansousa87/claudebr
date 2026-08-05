@@ -186,6 +186,9 @@ button { cursor: pointer; }
 @keyframes compact-progress { from { transform: translateX(-110%); } to { transform: translateX(280%); } }
 @keyframes compact-spin { to { transform: rotate(360deg); } }
 .error-card { max-width: 760px; margin: 0 auto 20px; padding: 12px 15px; border: 1px solid rgba(248,113,113,.28); border-radius: 11px; color: #fca5a5; background: rgba(248,113,113,.08); font-size: 12px; }
+.translation-warning { display: grid; max-width: 760px; gap: 4px; margin: 0 auto 20px; padding: 11px 14px; border: 1px solid rgba(251,191,36,.3); border-radius: 11px; color: #fde68a; background: rgba(251,191,36,.07); font-size: 11px; }
+.translation-warning strong { font-size: 11px; }
+.translation-warning span { color: var(--muted); line-height: 1.5; }
 
 .interaction-card { max-width: 880px; margin: 0 auto 24px; padding: 18px; border: 1px solid var(--line-strong); border-radius: 15px; background: rgba(15,23,42,.78); box-shadow: 0 12px 32px rgba(2,6,23,.2); }
 .interaction-card h2 { margin: 0 0 6px; font-family: Georgia, serif; font-size: 18px; font-weight: 500; }

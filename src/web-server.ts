@@ -18,7 +18,7 @@ import {
   type SlashCommand,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
-import { Translator } from './translator.js'
+import { PORTUGUESE_RESPONSE_INSTRUCTIONS, Translator } from './translator.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -417,7 +417,7 @@ export function createWebServer(config: WebConfig) {
           if (entry.type !== 'user' && entry.type !== 'assistant') continue
           const text = sessionMessageText(entry)
           if (!text) continue
-          const translated = await translator.translate(text, 'en', 'pt')
+          const translated = await translator.translate(text, 'auto', 'pt')
           history.push(
             entry.type === 'assistant'
               ? { role: 'assistant', html: markdown.render(translated) }
@@ -485,6 +485,13 @@ export function createWebServer(config: WebConfig) {
           connection: 'keep-alive',
         })
         const emit = (event: StreamEvent) => response.write(`${JSON.stringify(event)}\n`)
+        translator.setFailureHandler(failure => {
+          emit({
+            type: 'translation_warning',
+            status: failure.status,
+            retryAfterMs: failure.retryAfterMs,
+          })
+        })
         const requestedModel =
           typeof body.model === 'string' && body.model.trim() ? body.model.trim() : config.model
         const requestedModelLabel =
@@ -513,6 +520,13 @@ export function createWebServer(config: WebConfig) {
               model: requestedModel,
               permissionMode: requestedPermissionMode,
               resume: sessionId,
+              systemPrompt: config.translate
+                ? {
+                    type: 'preset',
+                    preset: 'claude_code',
+                    append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
+                  }
+                : undefined,
               hooks: {
                 PreToolUse: [
                   {
@@ -534,14 +548,14 @@ export function createWebServer(config: WebConfig) {
                       }
                       return {
                         header: question.header,
-                        question: await translator.translate(question.question ?? '', 'en', 'pt'),
+                        question: await translator.translate(question.question ?? '', 'auto', 'pt'),
                         multiSelect: question.multiSelect ?? false,
                         options: await Promise.all(
                           (question.options ?? []).map(async option => ({
-                            label: await translator.translate(option.label, 'en', 'pt'),
+                            label: await translator.translate(option.label, 'auto', 'pt'),
                             description: await translator.translate(
                               option.description ?? '',
-                              'en',
+                              'auto',
                               'pt',
                             ),
                           })),
@@ -580,7 +594,7 @@ export function createWebServer(config: WebConfig) {
 
                 const shown = { ...input }
                 if (typeof shown.description === 'string') {
-                  shown.description = await translator.translate(shown.description, 'en', 'pt')
+                  shown.description = await translator.translate(shown.description, 'auto', 'pt')
                 }
                 const rules = permissionRules(context.suggestions)
                 const reply = await waitForInteraction(
@@ -679,14 +693,14 @@ export function createWebServer(config: WebConfig) {
               })
             }
             if (message.type === 'system' && message.subtype === 'local_command_output') {
-              const translated = await translator.translate(message.content, 'en', 'pt')
+              const translated = await translator.translate(message.content, 'auto', 'pt')
               emit({ type: 'message', role: 'assistant', html: markdown.render(translated) })
               printed = true
             }
             if (message.type === 'assistant') {
               for (const block of message.message.content) {
                 if (block.type === 'text') {
-                  const translated = await translator.translate(block.text, 'en', 'pt')
+                  const translated = await translator.translate(block.text, 'auto', 'pt')
                   emit({
                     type: 'message',
                     role: 'assistant',
@@ -706,7 +720,7 @@ export function createWebServer(config: WebConfig) {
               }
             }
             if (message.type === 'result' && message.subtype === 'success' && !printed) {
-              const translated = await translator.translate(message.result, 'en', 'pt')
+              const translated = await translator.translate(message.result, 'auto', 'pt')
               emit({
                 type: 'message',
                 role: 'assistant',
@@ -724,6 +738,7 @@ export function createWebServer(config: WebConfig) {
           const text = error instanceof Error ? error.message : String(error)
           emit({ type: 'error', message: text })
         } finally {
+          translator.setFailureHandler()
           busy = false
           activeAbort = undefined
           response.end()

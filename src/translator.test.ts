@@ -101,6 +101,56 @@ describe('Translator', () => {
     assert.equal(attempts, 3)
   })
 
+  test('respects Retry-After and opens a circuit after HTTP 429', async () => {
+    let attempts = 0
+    const failures: Array<{ status?: number; retryAfterMs?: number }> = []
+    const fakeFetch = (async () => {
+      attempts += 1
+      return new Response('rate limited', {
+        status: 429,
+        headers: { 'retry-after': '120' },
+      })
+    }) as unknown as typeof fetch
+    const translator = new Translator(fakeFetch, true, async () => {
+      throw new Error('must not wait for a long Retry-After inline')
+    })
+    translator.setFailureHandler(failure => failures.push(failure))
+
+    assert.equal(await translator.translate('first', 'en', 'pt'), 'first')
+    assert.equal(await translator.translate('second', 'en', 'pt'), 'second')
+    assert.equal(attempts, 1)
+    assert.equal(failures.length, 2)
+    assert.equal(failures[0]?.status, 429)
+    assert.ok((failures[0]?.retryAfterMs ?? 0) >= 120_000)
+  })
+
+  test('serializes concurrent translation requests', async () => {
+    let active = 0
+    let maximumActive = 0
+    const fakeFetch = (async (
+      _url: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ) => {
+      active += 1
+      maximumActive = Math.max(maximumActive, active)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      active -= 1
+      const source = (init?.body as URLSearchParams).get('q') ?? ''
+      return new Response(JSON.stringify([[[source.toUpperCase()]]]))
+    }) as unknown as typeof fetch
+    const translator = new Translator(fakeFetch)
+
+    assert.deepEqual(
+      await Promise.all([
+        translator.translate('one', 'en', 'pt'),
+        translator.translate('two', 'en', 'pt'),
+        translator.translate('three', 'en', 'pt'),
+      ]),
+      ['ONE', 'TWO', 'THREE'],
+    )
+    assert.equal(maximumActive, 1)
+  })
+
   test('disabled translation is an identity operation', async () => {
     const translator = new Translator(fetch, false)
     assert.equal(await translator.translate('olá', 'pt', 'en'), 'olá')
