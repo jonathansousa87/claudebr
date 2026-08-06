@@ -3,7 +3,10 @@
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { translationModel } from './model-translator.js'
-import { translationCacheUrl } from './translation-cache.js'
+import {
+  defaultRemoteTranslationCacheUrl,
+  translationCacheUrl,
+} from './translation-cache.js'
 import { createWebServer } from './web-server.js'
 
 type Config = {
@@ -22,6 +25,7 @@ function parseArgs(args: string[]): Config {
     cwd: process.cwd(),
     host: '127.0.0.1',
     port: 4317,
+    translationCacheUrl: defaultRemoteTranslationCacheUrl(),
     translate: true,
     open: true,
   }

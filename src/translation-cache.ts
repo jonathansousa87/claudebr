@@ -141,6 +141,12 @@ export function translationCacheUrl(value: unknown): string | undefined {
   }
 }
 
+export function defaultRemoteTranslationCacheUrl(
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  return platform === 'win32' ? 'http://localhost:4318' : undefined
+}
+
 export class RemoteTranslationCache implements TranslationCache {
   readonly required = true
 

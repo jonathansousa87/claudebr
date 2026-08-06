@@ -257,12 +257,16 @@ curl http://localhost:4318/health
 
 O volume `translation-cache-data`, gerenciado pelo Docker Compose, conserva o
 banco entre reinícios do contêiner. A porta é publicada apenas em `127.0.0.1`,
-sem exposição na rede local. Depois inicie a aplicação no Windows apontando para
-o serviço:
+sem exposição na rede local. No Windows, a aplicação usa automaticamente esse
+serviço. Depois de atualizar o projeto, basta executar:
 
 ```powershell
-.\claudebr.cmd --translation-cache-url http://localhost:4318
+npm install
+claudebr
 ```
+
+O argumento `--translation-cache-url` continua disponível para substituir o
+endereço padrão quando necessário.
 
 Nesse modo, o processo Windows não abre nem cria arquivo SQLite. O cache passa a
 ser obrigatório: se o contêiner estiver indisponível, o ClaudeBR interrompe a

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { RemoteTranslationCache, translationCacheUrl } from './translation-cache.js'
+import {
+  defaultRemoteTranslationCacheUrl,
+  RemoteTranslationCache,
+  translationCacheUrl,
+} from './translation-cache.js'
 
 describe('remote translation cache', () => {
   test('only accepts an HTTP service on the local machine', () => {
@@ -9,6 +13,12 @@ describe('remote translation cache', () => {
     assert.equal(translationCacheUrl('https://localhost:4318'), undefined)
     assert.equal(translationCacheUrl('http://cache.example.com:4318'), undefined)
     assert.equal(translationCacheUrl('http://localhost:4318/path'), undefined)
+  })
+
+  test('uses the Docker cache by default only for the native Windows app', () => {
+    assert.equal(defaultRemoteTranslationCacheUrl('win32'), 'http://localhost:4318')
+    assert.equal(defaultRemoteTranslationCacheUrl('linux'), undefined)
+    assert.equal(defaultRemoteTranslationCacheUrl('darwin'), undefined)
   })
 
   test('stores and retrieves a translation through the Docker-compatible API', async () => {
