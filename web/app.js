@@ -35,7 +35,8 @@ let translationWarningNode
 let attachments = []
 let currentSessionId
 const activeInteractionIds = new Set()
-const snapshotPrefix = 'claudebr:conversation:v1:'
+const snapshotPrefix = 'claudebr:conversation:v2:'
+const snapshotVersion = 2
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const imageTypeByExtension = {
   png: 'image/png',
@@ -461,7 +462,7 @@ function conversationSnapshot(sessionId) {
     const raw = localStorage.getItem(`${snapshotPrefix}${sessionId}`)
     if (!raw) return undefined
     const snapshot = JSON.parse(raw)
-    if (snapshot?.version !== 1 || typeof snapshot.html !== 'string') return undefined
+    if (snapshot?.version !== snapshotVersion || typeof snapshot.html !== 'string') return undefined
     // Object URLs do not survive a browser restart; use the transcript fallback
     // for conversations containing them so attached images remain visible.
     if (/\bsrc=["']blob:/i.test(snapshot.html)) return undefined
@@ -491,7 +492,7 @@ function saveConversationSnapshot(sessionId) {
   try {
     localStorage.setItem(
       `${snapshotPrefix}${sessionId}`,
-      JSON.stringify({ version: 1, html: elements.conversation.innerHTML }),
+      JSON.stringify({ version: snapshotVersion, html: elements.conversation.innerHTML }),
     )
   } catch {
     // Large conversations can exceed the browser quota. Transcript replay

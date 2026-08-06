@@ -289,12 +289,16 @@ Nesse modo, o processo Windows não abre nem cria arquivo SQLite. O cache passa 
 ser obrigatório: se o contêiner estiver indisponível, o ClaudeBR interrompe a
 tradução antes de chamar o modelo, evitando consumo acidental de tokens.
 
-Os snapshots que já existem no armazenamento do navegador continuam tendo
-prioridade. Ao retomar uma dessas sessões, o servidor nem percorre nem traduz o
+Os snapshots compatíveis no armazenamento do navegador continuam tendo prioridade.
+Ao retomar uma dessas sessões, o servidor nem percorre nem traduz o
 histórico novamente. O SQLite cobre retomadas sem snapshot e conserva o resultado
 para as próximas execuções. Retomar uma sessão nunca chama o modelo tradutor: se
 um trecho antigo não estiver no snapshot nem no SQLite, ele aparece no idioma
 original com um aviso, sem consumir tokens.
+
+O snapshot visual possui versão própria. Mudanças incompatíveis no formato do
+cache invalidam apenas o snapshot antigo; a conversa é reconstruída pelo SQLite e
+um novo snapshot é salvo automaticamente.
 
 Durante as interações novas, tanto cada resposta traduzida quanto a associação
 entre o prompt em inglês do transcript e o texto original em português são gravadas
