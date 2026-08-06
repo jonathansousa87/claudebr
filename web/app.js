@@ -7,7 +7,6 @@ const elements = {
   attach: document.querySelector('#attach-button'),
   imageInput: document.querySelector('#image-input'),
   attachmentList: document.querySelector('#attachment-list'),
-  cancel: document.querySelector('#cancel-button'),
   status: document.querySelector('#session-status'),
   activeModel: document.querySelector('#active-model'),
   activeMode: document.querySelector('#active-mode'),
@@ -64,13 +63,17 @@ function scrollToBottom() {
 
 function setBusy(value) {
   busy = value
-  elements.send.disabled = value
+  elements.send.disabled = false
+  elements.send.classList.toggle('stop-button', value)
+  elements.send.setAttribute('aria-label', value ? 'Parar' : 'Enviar')
+  elements.send.innerHTML = value
+    ? '<span>Parar</span><span aria-hidden="true">■</span>'
+    : '<span>Enviar</span><span aria-hidden="true">↑</span>'
   elements.model.disabled = value
   elements.translationModel.disabled = value
   elements.permissionMode.disabled = value
   elements.attach.disabled = value
   elements.sessions.disabled = value
-  elements.cancel.classList.toggle('hidden', !value)
   elements.status.textContent = value ? 'Claude está trabalhando…' : 'Pronto'
 }
 
@@ -931,9 +934,17 @@ elements.prompt.addEventListener('input', () => {
   elements.prompt.style.height = 'auto'
   elements.prompt.style.height = `${Math.min(elements.prompt.scrollHeight, 180)}px`
 })
-elements.cancel.addEventListener('click', async () => {
-  await fetch('/api/cancel', { method: 'POST' })
-  expireActiveInteractions('Execução interrompida.')
+elements.send.addEventListener('click', async event => {
+  if (!busy) return
+  event.preventDefault()
+  elements.send.disabled = true
+  try {
+    await fetch('/api/cancel', { method: 'POST' })
+    expireActiveInteractions('Execução interrompida.')
+  } catch (error) {
+    elements.send.disabled = false
+    addError(error.message)
+  }
 })
 elements.attach.addEventListener('click', () => elements.imageInput.click())
 elements.imageInput.addEventListener('change', () => {
