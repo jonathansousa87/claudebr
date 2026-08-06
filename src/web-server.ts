@@ -763,9 +763,6 @@ export function createWebServer(config: WebConfig) {
                 if (typeof shown.description === 'string') {
                   shown.description = await translator.translate(shown.description, 'auto', 'pt')
                 }
-                if (toolName === 'ExitPlanMode' && typeof shown.plan === 'string') {
-                  shown.plan = await translator.translate(shown.plan, 'auto', 'pt')
-                }
                 const presentation = permissionPresentation(toolName, shown)
                 const rules = permissionRules(context.suggestions)
                 const reply = await waitForInteraction(

@@ -152,7 +152,7 @@ describe('web permission scopes', () => {
 describe('plan approval', () => {
   test('renders ExitPlanMode Markdown instead of escaped JSON', () => {
     const presentation = permissionPresentation('ExitPlanMode', {
-      plan: '# Plano\n\n- Primeiro passo\n- `npm test`',
+      plan: '# Plano\n\nO cliente\npelo atendente.\n\n- Primeiro passo\n- `npm test`',
       source: 'planner',
     })
 
@@ -160,6 +160,7 @@ describe('plan approval', () => {
     assert.match(presentation.planHtml ?? '', /<h1>Plano<\/h1>/)
     assert.match(presentation.planHtml ?? '', /<li>Primeiro passo<\/li>/)
     assert.match(presentation.planHtml ?? '', /<code>npm test<\/code>/)
+    assert.match(presentation.planHtml ?? '', /O cliente<br>\s*pelo atendente\./)
     assert.doesNotMatch(presentation.planHtml ?? '', /\\n/)
   })
 

@@ -284,6 +284,10 @@ entre o prompt em inglês do transcript e o texto original em português são gr
 no SQLite. Por isso, essas mensagens novas reaparecem em português ao retomar a
 sessão, sem chamar novamente o tradutor.
 
+Planos apresentados por `ExitPlanMode` já seguem as instruções em português da
+sessão e são renderizados diretamente como Markdown. Eles não passam novamente
+pelo tradutor, preservando espaços, quebras de linha e termos técnicos.
+
 As imagens não são enviadas ao modelo tradutor, mas são enviadas ao modelo
 principal. Prompts, respostas, perguntas e descrições de permissão passam pelo
 tradutor selecionado. Avalie esse fluxo antes de usar informações sensíveis.
