@@ -109,6 +109,17 @@ describe('image attachments', () => {
     assert.equal(messages[0]?.message.content, 'Inspect the project.')
   })
 
+  test('marks steering input for immediate delivery to the active query', async () => {
+    const messages = []
+    for await (const message of promptWithImages('Change direction.', [], 'now')) {
+      messages.push(message)
+    }
+
+    assert.equal(messages.length, 1)
+    assert.equal(messages[0]?.priority, 'now')
+    assert.equal(messages[0]?.message.content, 'Change direction.')
+  })
+
   test('rejects content that does not match the declared image format', () => {
     assert.throws(
       () =>

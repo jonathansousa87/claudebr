@@ -244,6 +244,7 @@ export function parseImageAttachments(value: unknown): ImageAttachment[] {
 export function promptWithImages(
   prompt: string,
   images: ImageAttachment[],
+  priority?: SDKUserMessage['priority'],
 ): AsyncIterable<SDKUserMessage> {
   return (async function* imagePrompt() {
     const content: SDKUserMessage['message']['content'] = images.length
@@ -263,6 +264,7 @@ export function promptWithImages(
       type: 'user',
       message: { role: 'user', content },
       parent_tool_use_id: null,
+      ...(priority ? { priority } : {}),
     }
   })()
 }
@@ -625,6 +627,50 @@ export function createWebServer(config: WebConfig) {
         if (activeQuery) await activeQuery.setPermissionMode(mode)
         activePermissionMode = mode
         sendJson(response, 200, { permissionMode: mode })
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/api/steer') {
+        if (!busy || !activeQuery) {
+          sendJson(response, 409, { error: 'Claude is not processing a message' })
+          return
+        }
+        const body = await readJson(request)
+        const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+        let images: ImageAttachment[]
+        try {
+          images = parseImageAttachments(body.images)
+        } catch (error) {
+          sendJson(response, 400, {
+            error: error instanceof Error ? error.message : 'Invalid image attachment',
+          })
+          return
+        }
+        if (!rawPrompt && !images.length) {
+          sendJson(response, 400, { error: 'Prompt or image is required' })
+          return
+        }
+        const selectedTranslationModel =
+          body.translationModel === undefined
+            ? config.translationModel ?? DEFAULT_TRANSLATION_MODEL
+            : translationModel(body.translationModel)
+        if (!selectedTranslationModel) {
+          sendJson(response, 400, { error: 'Invalid translation model' })
+          return
+        }
+        const translator = translatorFor(selectedTranslationModel)
+        const promptToTranslate = rawPrompt || 'Analise as imagens anexadas.'
+        let prompt = promptToTranslate
+        if (promptToTranslate.startsWith('/')) {
+          const match = /^(\/\S+)(?:\s+([\s\S]+))?$/.exec(promptToTranslate)
+          if (match?.[2]) {
+            prompt = `${match[1]} ${await translator.translate(match[2], 'pt', 'en')}`
+          }
+        } else {
+          prompt = await translator.translate(promptToTranslate, 'pt', 'en')
+        }
+        await translator.rememberTranslation(prompt, 'auto', 'pt', promptToTranslate)
+        await activeQuery.streamInput(promptWithImages(prompt, images, 'now'))
+        sendJson(response, 200, { ok: true })
         return
       }
       if (request.method === 'POST' && url.pathname === '/api/turn') {

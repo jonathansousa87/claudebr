@@ -168,10 +168,11 @@ somente ferramentas de edição, e **Automático** ainda pode solicitar confirma
 para ações consideradas sensíveis.
 
 Enquanto o Claude trabalha, a caixa de mensagem continua disponível. Pressione
-`Enter` para colocar uma nova mensagem na fila ou `Shift+Enter` para inserir uma
-quebra de linha. A mensagem recebe o selo **Na fila** e é enviada automaticamente
-assim que o turno atual termina; o botão principal permanece como **Parar** durante
-a execução.
+`Enter` para enviar uma nova mensagem ao `query` ativo ou `Shift+Enter` para inserir
+uma quebra de linha. A mensagem usa `streamInput` com prioridade imediata e recebe
+o selo **Enviada ao turno ativo**; o Claude a incorpora no próximo ponto seguro da
+análise ou execução, sem esperar o turno inteiro terminar. O botão principal
+permanece como **Parar** durante a execução.
 
 ### Permissões
 

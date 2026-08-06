@@ -33,7 +33,6 @@ let compactionNode
 let compactionInProgress = false
 let translationWarningNode
 let attachments = []
-const queuedPrompts = []
 let currentSessionId
 const activeInteractionIds = new Set()
 const snapshotPrefix = 'claudebr:conversation:v1:'
@@ -82,11 +81,11 @@ function removeWelcome() {
   elements.welcome = null
 }
 
-function addUserMessage(text, images = [], queued = false) {
+function addUserMessage(text, images = [], deliveryState) {
   removeWelcome()
   const row = document.createElement('div')
   row.className = 'message-row user-row'
-  row.classList.toggle('queued-user-row', queued)
+  row.classList.toggle('steering-user-row', Boolean(deliveryState))
   const card = document.createElement('div')
   card.className = 'message-card'
   if (images.length) {
@@ -107,10 +106,10 @@ function addUserMessage(text, images = [], queued = false) {
     content.textContent = text
     card.append(content)
   }
-  if (queued) {
+  if (deliveryState) {
     const label = document.createElement('small')
-    label.className = 'queued-label'
-    label.textContent = 'Na fila'
+    label.className = 'delivery-label'
+    label.textContent = deliveryState
     card.append(label)
   }
   row.append(card)
@@ -490,11 +489,9 @@ function restoreConversationSnapshot(snapshot) {
 function saveConversationSnapshot(sessionId) {
   if (!sessionId) return
   try {
-    const snapshot = elements.conversation.cloneNode(true)
-    snapshot.querySelectorAll('.queued-user-row').forEach(row => row.remove())
     localStorage.setItem(
       `${snapshotPrefix}${sessionId}`,
-      JSON.stringify({ version: 1, html: snapshot.innerHTML }),
+      JSON.stringify({ version: 1, html: elements.conversation.innerHTML }),
     )
   } catch {
     // Large conversations can exceed the browser quota. Transcript replay
@@ -878,40 +875,57 @@ function handleEvent(event) {
   }
 }
 
-function queuePrompt(text) {
+async function steerPrompt(text) {
   if (!text.trim() && !attachments.length) return
   const prompt = text.trim()
-  const queuedAttachments = attachments
+  const sentAttachments = attachments
   attachments = []
   renderAttachments()
   elements.prompt.value = ''
   elements.prompt.style.height = 'auto'
-  const row = addUserMessage(prompt, queuedAttachments, true)
-  queuedPrompts.push({ prompt, attachments: queuedAttachments, row })
-  const count = queuedPrompts.length
-  elements.status.textContent =
-    `Claude está trabalhando · ${count} ${count === 1 ? 'mensagem na fila' : 'mensagens na fila'}`
+  const row = addUserMessage(prompt, sentAttachments, 'Enviando ao turno ativo…')
+  try {
+    const images = await Promise.all(
+      sentAttachments.map(async attachment => ({
+        name: attachment.file.name,
+        mediaType: attachment.mediaType,
+        data: await fileAsBase64(attachment.file),
+      })),
+    )
+    const response = await fetch('/api/steer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt,
+        translationModel: elements.translationModel.value,
+        images,
+      }),
+    })
+    const body = await response.json()
+    if (!response.ok) throw new Error(body.error || 'Não foi possível enviar ao turno ativo.')
+    row.querySelector('.delivery-label').textContent = 'Enviada ao turno ativo'
+    elements.status.textContent = 'Mensagem incorporada · Claude continua trabalhando…'
+  } catch (error) {
+    row.classList.add('delivery-failed')
+    row.querySelector('.delivery-label').textContent = 'Falha no envio'
+    addError(error.message)
+  }
 }
 
-async function sendPrompt(text, queued) {
+async function sendPrompt(text) {
   if (busy) {
-    queuePrompt(text)
+    await steerPrompt(text)
     return
   }
-  const sentAttachments = queued?.attachments ?? attachments
+  const sentAttachments = attachments
   if (!text.trim() && !sentAttachments.length) return
   const prompt = text.trim()
   const isCompaction = /^\/compact(?:\s|$)/i.test(prompt)
-  if (!queued) {
-    attachments = []
-    renderAttachments()
-    elements.prompt.value = ''
-    elements.prompt.style.height = 'auto'
-    addUserMessage(prompt, sentAttachments)
-  } else {
-    queued.row.classList.remove('queued-user-row')
-    queued.row.querySelector('.queued-label')?.remove()
-  }
+  attachments = []
+  renderAttachments()
+  elements.prompt.value = ''
+  elements.prompt.style.height = 'auto'
+  addUserMessage(prompt, sentAttachments)
   setBusy(true)
   if (isCompaction) updateCompaction({ phase: 'started' })
   else showTyping()
@@ -959,8 +973,6 @@ async function sendPrompt(text, queued) {
     expireActiveInteractions()
     setBusy(false)
     saveConversationSnapshot(currentSessionId)
-    const next = queuedPrompts.shift()
-    if (next) void sendPrompt(next.prompt, next)
   }
 }
 

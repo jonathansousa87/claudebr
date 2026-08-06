@@ -130,8 +130,10 @@ button { cursor: pointer; }
 .user-row { justify-content: flex-end; }
 .message-card { max-width: min(760px, 82%); font-size: 14px; line-height: 1.68; }
 .user-row .message-card { padding: 13px 17px; border-radius: 17px 17px 4px 17px; color: white; background: linear-gradient(145deg, var(--accent), var(--accent-deep)); box-shadow: 0 8px 22px rgba(29,78,216,.22); white-space: pre-wrap; }
-.queued-user-row .message-card { border: 1px dashed rgba(147,197,253,.7); background: rgba(30,64,175,.34); box-shadow: none; }
-.queued-label { display: block; width: fit-content; margin-top: 8px; padding: 3px 7px; border-radius: 999px; color: #bfdbfe; background: rgba(15,23,42,.42); font-size: 9px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.steering-user-row .message-card { border: 1px solid rgba(147,197,253,.52); background: linear-gradient(145deg, rgba(37,99,235,.72), rgba(30,64,175,.58)); box-shadow: none; }
+.delivery-label { display: block; width: fit-content; margin-top: 8px; padding: 3px 7px; border-radius: 999px; color: #bfdbfe; background: rgba(15,23,42,.42); font-size: 9px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.steering-user-row.delivery-failed .message-card { border-color: rgba(248,113,113,.62); background: rgba(127,29,29,.42); }
+.steering-user-row.delivery-failed .delivery-label { color: #fecaca; }
 .message-images { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 7px; margin-bottom: 9px; }
 .message-images:last-child { margin-bottom: 0; }
 .message-images img { display: block; width: 100%; max-height: 260px; border-radius: 10px; background: rgba(2,6,23,.35); object-fit: contain; }
