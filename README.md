@@ -167,6 +167,12 @@ aberta ainda precisa ser respondida. **Aceitar edições** aprova automaticament
 somente ferramentas de edição, e **Automático** ainda pode solicitar confirmação
 para ações consideradas sensíveis.
 
+Enquanto o Claude trabalha, a caixa de mensagem continua disponível. Pressione
+`Enter` para colocar uma nova mensagem na fila ou `Shift+Enter` para inserir uma
+quebra de linha. A mensagem recebe o selo **Na fila** e é enviada automaticamente
+assim que o turno atual termina; o botão principal permanece como **Parar** durante
+a execução.
+
 ### Permissões
 
 Perguntas e permissões aparecem como cartões dentro da conversa, sem bloquear o

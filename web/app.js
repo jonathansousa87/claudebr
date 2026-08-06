@@ -33,6 +33,7 @@ let compactionNode
 let compactionInProgress = false
 let translationWarningNode
 let attachments = []
+const queuedPrompts = []
 let currentSessionId
 const activeInteractionIds = new Set()
 const snapshotPrefix = 'claudebr:conversation:v1:'
@@ -81,10 +82,11 @@ function removeWelcome() {
   elements.welcome = null
 }
 
-function addUserMessage(text, images = []) {
+function addUserMessage(text, images = [], queued = false) {
   removeWelcome()
   const row = document.createElement('div')
   row.className = 'message-row user-row'
+  row.classList.toggle('queued-user-row', queued)
   const card = document.createElement('div')
   card.className = 'message-card'
   if (images.length) {
@@ -105,9 +107,16 @@ function addUserMessage(text, images = []) {
     content.textContent = text
     card.append(content)
   }
+  if (queued) {
+    const label = document.createElement('small')
+    label.className = 'queued-label'
+    label.textContent = 'Na fila'
+    card.append(label)
+  }
   row.append(card)
   elements.conversation.append(row)
   scrollToBottom()
+  return row
 }
 
 function formatFileSize(bytes) {
@@ -481,9 +490,11 @@ function restoreConversationSnapshot(snapshot) {
 function saveConversationSnapshot(sessionId) {
   if (!sessionId) return
   try {
+    const snapshot = elements.conversation.cloneNode(true)
+    snapshot.querySelectorAll('.queued-user-row').forEach(row => row.remove())
     localStorage.setItem(
       `${snapshotPrefix}${sessionId}`,
-      JSON.stringify({ version: 1, html: elements.conversation.innerHTML }),
+      JSON.stringify({ version: 1, html: snapshot.innerHTML }),
     )
   } catch {
     // Large conversations can exceed the browser quota. Transcript replay
@@ -867,16 +878,40 @@ function handleEvent(event) {
   }
 }
 
-async function sendPrompt(text) {
-  if (busy || (!text.trim() && !attachments.length)) return
+function queuePrompt(text) {
+  if (!text.trim() && !attachments.length) return
   const prompt = text.trim()
-  const isCompaction = /^\/compact(?:\s|$)/i.test(prompt)
-  const sentAttachments = attachments
+  const queuedAttachments = attachments
   attachments = []
   renderAttachments()
   elements.prompt.value = ''
   elements.prompt.style.height = 'auto'
-  addUserMessage(prompt, sentAttachments)
+  const row = addUserMessage(prompt, queuedAttachments, true)
+  queuedPrompts.push({ prompt, attachments: queuedAttachments, row })
+  const count = queuedPrompts.length
+  elements.status.textContent =
+    `Claude está trabalhando · ${count} ${count === 1 ? 'mensagem na fila' : 'mensagens na fila'}`
+}
+
+async function sendPrompt(text, queued) {
+  if (busy) {
+    queuePrompt(text)
+    return
+  }
+  const sentAttachments = queued?.attachments ?? attachments
+  if (!text.trim() && !sentAttachments.length) return
+  const prompt = text.trim()
+  const isCompaction = /^\/compact(?:\s|$)/i.test(prompt)
+  if (!queued) {
+    attachments = []
+    renderAttachments()
+    elements.prompt.value = ''
+    elements.prompt.style.height = 'auto'
+    addUserMessage(prompt, sentAttachments)
+  } else {
+    queued.row.classList.remove('queued-user-row')
+    queued.row.querySelector('.queued-label')?.remove()
+  }
   setBusy(true)
   if (isCompaction) updateCompaction({ phase: 'started' })
   else showTyping()
@@ -924,6 +959,8 @@ async function sendPrompt(text) {
     expireActiveInteractions()
     setBusy(false)
     saveConversationSnapshot(currentSessionId)
+    const next = queuedPrompts.shift()
+    if (next) void sendPrompt(next.prompt, next)
   }
 }
 
