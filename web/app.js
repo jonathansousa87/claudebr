@@ -71,7 +71,6 @@ function setBusy(value) {
     : '<span>Enviar</span><span aria-hidden="true">↑</span>'
   elements.model.disabled = value
   elements.translationModel.disabled = value
-  elements.permissionMode.disabled = value
   elements.attach.disabled = value
   elements.sessions.disabled = value
   elements.status.textContent = value ? 'Claude está trabalhando…' : 'Pronto'
@@ -987,7 +986,26 @@ elements.model.addEventListener('change', syncSelectedModel)
 elements.translationModel.addEventListener('change', () => {
   localStorage.setItem('claudebr:translation-model', elements.translationModel.value)
 })
-elements.permissionMode.addEventListener('change', () => syncPermissionMode())
+elements.permissionMode.addEventListener('change', async () => {
+  const previousMode = elements.activeMode.dataset.mode || 'default'
+  const requestedMode = elements.permissionMode.value
+  elements.permissionMode.disabled = true
+  try {
+    const response = await fetch('/api/permission-mode', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ permissionMode: requestedMode }),
+    })
+    const body = await response.json()
+    if (!response.ok) throw new Error(body.error || 'Não foi possível alterar o modo.')
+    syncPermissionMode(body.permissionMode)
+  } catch (error) {
+    syncPermissionMode(previousMode)
+    addError(error.message)
+  } finally {
+    elements.permissionMode.disabled = false
+  }
+})
 elements.sessions.addEventListener('click', showSessions)
 elements.menu.addEventListener('click', () => elements.sidebar.classList.toggle('open'))
 document.querySelectorAll('[data-prompt]').forEach(button => {

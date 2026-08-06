@@ -14,6 +14,7 @@ import {
   type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
+  type Query,
   type SessionMessage,
   type SlashCommand,
   type SDKUserMessage,
@@ -243,20 +244,21 @@ export function parseImageAttachments(value: unknown): ImageAttachment[] {
 export function promptWithImages(
   prompt: string,
   images: ImageAttachment[],
-): string | AsyncIterable<SDKUserMessage> {
-  if (!images.length) return prompt
+): AsyncIterable<SDKUserMessage> {
   return (async function* imagePrompt() {
-    const content: SDKUserMessage['message']['content'] = [
-      ...images.map(image => ({
-        type: 'image' as const,
-        source: {
-          type: 'base64' as const,
-          media_type: image.mediaType,
-          data: image.data,
-        },
-      })),
-      { type: 'text' as const, text: prompt },
-    ]
+    const content: SDKUserMessage['message']['content'] = images.length
+      ? [
+          ...images.map(image => ({
+            type: 'image' as const,
+            source: {
+              type: 'base64' as const,
+              media_type: image.mediaType,
+              data: image.data,
+            },
+          })),
+          { type: 'text' as const, text: prompt },
+        ]
+      : prompt
     yield {
       type: 'user',
       message: { role: 'user', content },
@@ -409,6 +411,7 @@ export function createWebServer(config: WebConfig) {
   let catalogPromise: Promise<void> | undefined
   let busy = false
   let activeAbort: AbortController | undefined
+  let activeQuery: Query | undefined
 
   const loadCatalog = (): Promise<void> => {
     if (models.length) return Promise.resolve()
@@ -612,6 +615,18 @@ export function createWebServer(config: WebConfig) {
         sendJson(response, 200, { ok: true })
         return
       }
+      if (request.method === 'POST' && url.pathname === '/api/permission-mode') {
+        const body = await readJson(request)
+        const mode = webPermissionMode(body.permissionMode)
+        if (!mode) {
+          sendJson(response, 400, { error: 'Invalid permission mode' })
+          return
+        }
+        if (activeQuery) await activeQuery.setPermissionMode(mode)
+        activePermissionMode = mode
+        sendJson(response, 200, { permissionMode: mode })
+        return
+      }
       if (request.method === 'POST' && url.pathname === '/api/turn') {
         if (busy) {
           sendJson(response, 409, { error: 'Claude is already processing a message' })
@@ -800,6 +815,7 @@ export function createWebServer(config: WebConfig) {
               },
             },
           })
+          activeQuery = claudeQuery
           const initialization = await claudeQuery.initializationResult()
           commands = initialization.commands
           models = initialization.models
@@ -913,6 +929,7 @@ export function createWebServer(config: WebConfig) {
           translator.setFailureHandler()
           busy = false
           activeAbort = undefined
+          activeQuery = undefined
           response.end()
         }
         return

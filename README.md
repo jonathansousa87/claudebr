@@ -161,6 +161,12 @@ O seletor **Modo** controla as permissões do próximo turno:
 O modo confirmado pelo Claude aparece em **Modo ativo**. O modo perigoso que
 ignora todas as permissões não é exposto pela interface.
 
+O modo pode ser alterado enquanto o Claude está trabalhando; a mudança é enviada
+ao `query` ativo e vale para as próximas decisões. Uma permissão que já estiver
+aberta ainda precisa ser respondida. **Aceitar edições** aprova automaticamente
+somente ferramentas de edição, e **Automático** ainda pode solicitar confirmação
+para ações consideradas sensíveis.
+
 ### Permissões
 
 Perguntas e permissões aparecem como cartões dentro da conversa, sem bloquear o

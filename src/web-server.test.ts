@@ -83,10 +83,8 @@ describe('image attachments', () => {
       { name: 'captura.png', mediaType: 'image/png', data: pngSignature.toString('base64') },
     ])
     const prepared = promptWithImages('Inspect this screenshot.', images)
-    assert.notEqual(typeof prepared, 'string')
-
     const messages = []
-    for await (const message of prepared as Exclude<typeof prepared, string>) messages.push(message)
+    for await (const message of prepared) messages.push(message)
     assert.equal(messages.length, 1)
     assert.deepEqual(messages[0]?.message.content, [
       {
@@ -99,6 +97,16 @@ describe('image attachments', () => {
       },
       { type: 'text', text: 'Inspect this screenshot.' },
     ])
+  })
+
+  test('uses streaming input without images so the active permission mode can change', async () => {
+    const messages = []
+    for await (const message of promptWithImages('Inspect the project.', [])) {
+      messages.push(message)
+    }
+
+    assert.equal(messages.length, 1)
+    assert.equal(messages[0]?.message.content, 'Inspect the project.')
   })
 
   test('rejects content that does not match the declared image format', () => {
