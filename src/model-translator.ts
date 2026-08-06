@@ -6,9 +6,10 @@ import {
   type Language,
   type TranslationFailure,
 } from './translator.js'
+import { MemoryTranslationCache, type TranslationCache } from './translation-cache.js'
 
 const MODEL_CHUNK_BYTES = 24_000
-const MAX_CACHE_ENTRIES = 200
+const TRANSLATION_CACHE_VERSION = 1
 
 export const DEFAULT_TRANSLATION_MODEL = 'default'
 
@@ -80,7 +81,6 @@ async function runAgentTranslation(request: {
 
 export class ModelTranslator {
   private requestQueue: Promise<void> = Promise.resolve()
-  private readonly cache = new Map<string, string>()
   private failureHandler?: (failure: TranslationFailure) => void
 
   constructor(
@@ -88,6 +88,7 @@ export class ModelTranslator {
     readonly model: string,
     private readonly enabled = true,
     private readonly runner: TranslationRunner = runAgentTranslation,
+    private readonly cache: TranslationCache = new MemoryTranslationCache(),
   ) {}
 
   setFailureHandler(handler?: (failure: TranslationFailure) => void): void {
@@ -96,8 +97,17 @@ export class ModelTranslator {
 
   async translate(input: string, from: Language, to: Language): Promise<string> {
     if (!this.enabled || from === to || !input.trim()) return input
-    const cacheKey = `${this.model}\0${from}\0${to}\0${input}`
-    const cached = this.cache.get(cacheKey)
+    const cacheKey = `${TRANSLATION_CACHE_VERSION}\0${this.model}\0${from}\0${to}\0${input}`
+    let cached: string | undefined
+    try {
+      cached = await this.cache.get(cacheKey)
+    } catch (error) {
+      if (this.cache.required) {
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(`O cache de tradução obrigatório está indisponível: ${detail}`)
+      }
+      // A locked, full or damaged cache must never prevent translation.
+    }
     if (cached !== undefined) return cached
 
     const protectedText = protectTechnicalText(input)
@@ -113,7 +123,21 @@ export class ModelTranslator {
     }
     const joined = translated.length > 1 ? translated.join('\n') : translated.join('')
     const result = restoreTechnicalText(joined, protectedText.values)
-    if (!firstError) this.remember(cacheKey, result)
+    if (!firstError) {
+      try {
+        await this.cache.set(cacheKey, result)
+      } catch (error) {
+        if (this.cache.required) {
+          const detail = error instanceof Error ? error.message : String(error)
+          this.failureHandler?.({
+            from,
+            to,
+            message: `A tradução foi concluída, mas não entrou no cache: ${detail}`,
+          })
+        }
+        // Keep the successful translation even if it could not be persisted.
+      }
+    }
     if (firstError) {
       this.failureHandler?.({
         from,
@@ -141,13 +165,5 @@ export class ModelTranslator {
       prompt,
       systemPrompt: TRANSLATOR_SYSTEM_PROMPT,
     })
-  }
-
-  private remember(key: string, value: string): void {
-    if (this.cache.size >= MAX_CACHE_ENTRIES) {
-      const oldest = this.cache.keys().next().value
-      if (oldest !== undefined) this.cache.delete(oldest)
-    }
-    this.cache.set(key, value)
   }
 }

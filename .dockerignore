@@ -1,0 +1,7 @@
+node_modules
+dist
+.test-dist
+.git
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

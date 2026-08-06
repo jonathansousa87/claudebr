@@ -1,0 +1,13 @@
+services:
+  translation-cache:
+    build:
+      context: .
+      dockerfile: Dockerfile.cache
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4318:4318"
+    volumes:
+      - translation-cache-data:/data
+
+volumes:
+  translation-cache-data:

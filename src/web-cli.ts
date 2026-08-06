@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { translationModel } from './model-translator.js'
+import { translationCacheUrl } from './translation-cache.js'
 import { createWebServer } from './web-server.js'
 
 type Config = {
@@ -11,6 +12,7 @@ type Config = {
   port: number
   model?: string
   translationModel?: string
+  translationCacheUrl?: string
   translate: boolean
   open: boolean
 }
@@ -35,6 +37,11 @@ function parseArgs(args: string[]): Config {
       if (!normalized) throw new Error('Modelo de tradução inválido.')
       config.translationModel = normalized
     }
+    else if (arg === '--translation-cache-url') {
+      const selected = translationCacheUrl(args[++index])
+      if (!selected) throw new Error('URL do cache de tradução inválida.')
+      config.translationCacheUrl = selected
+    }
     else if (arg === '--no-translate') config.translate = false
     else if (arg === '--no-open') config.open = false
     else if (arg === '-h' || arg === '--help') {
@@ -42,6 +49,7 @@ function parseArgs(args: string[]): Config {
       process.stdout.write('  --cwd <diretório>  diretório de trabalho do Claude\n')
       process.stdout.write('  --model <modelo>   modelo inicial ou alias\n')
       process.stdout.write('  --translation-model <modelo>  modelo de tradução inicial\n')
+      process.stdout.write('  --translation-cache-url <URL>  cache SQLite executado no Docker\n')
       process.stdout.write('  --port <porta>     porta local (padrão: 4317)\n')
       process.stdout.write('  --no-open          não abre o navegador automaticamente\n')
       process.stdout.write('  --no-translate     desativa a tradução\n')
@@ -71,6 +79,16 @@ function openBrowser(url: string): void {
 }
 
 const config = parseArgs(process.argv.slice(2))
+if (config.translationCacheUrl) {
+  const healthUrl = `${config.translationCacheUrl}/health`
+  try {
+    const response = await fetch(healthUrl, { signal: AbortSignal.timeout(5_000) })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error(`O cache Docker não respondeu em ${healthUrl}: ${detail}`)
+  }
+}
 const server = createWebServer(config)
 server.listen(config.port, config.host, () => {
   const url = `http://${config.host}:${config.port}`

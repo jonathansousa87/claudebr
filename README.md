@@ -31,7 +31,7 @@ substitui o Claude Code e não exige uma chave de API adicional.
 
 ## Requisitos
 
-- Node.js 22 ou superior;
+- Node.js 22.13 ou superior;
 - npm;
 - Claude Code instalado e autenticado.
 
@@ -97,6 +97,7 @@ claudebr [opções]
 --cwd <diretório>  projeto em que o Claude trabalhará
 --model <modelo>   modelo ou alias inicial do Claude Code
 --translation-model <modelo>  modelo de tradução inicial
+--translation-cache-url <URL>  serviço de cache SQLite local, por exemplo http://localhost:4318
 --port <porta>     porta do servidor local; padrão 4317
 --no-open          inicia sem abrir o navegador
 --no-translate     desativa a tradução de texto
@@ -235,10 +236,42 @@ a resposta dele é traduzida de volta para português pelo modelo econômico.
 
 As traduções usam sessões efêmeras, sem ferramentas, e são enfileiradas para não
 sobrecarregar o roteador. Textos grandes são divididos em blocos de até 24 KB e
-traduções concluídas são mantidas em um pequeno cache local de memória. Código,
-comandos, caminhos e URLs são substituídos por marcadores antes da tradução e
-restaurados depois. Se o tradutor falhar, a interface avisa e preserva o texto
-original; essa falha não é guardada no cache, permitindo uma nova tentativa.
+traduções concluídas são mantidas em um cache SQLite local persistente, com
+descarte automático das entradas mais antigas. Assim, retomar uma sessão ou
+reiniciar o ClaudeBR não consome tokens traduzindo novamente o mesmo texto. O
+código, comandos, caminhos e URLs são substituídos por marcadores antes da
+tradução e restaurados depois. Se o tradutor falhar, a interface avisa e preserva
+o texto original; essa falha não é guardada no cache, permitindo uma nova tentativa.
+
+O banco guarda no máximo 10 mil traduções. Sem configuração adicional, ele fica
+em `%LOCALAPPDATA%\claudebr\translations.sqlite` no Windows ou em
+`${XDG_CACHE_HOME:-~/.cache}/claudebr/translations.sqlite` no Linux.
+
+Em uma máquina Windows na qual o ClaudeBR não pode criar o SQLite, execute o cache
+isolado pelo Docker no WSL:
+
+```bash
+docker compose up -d translation-cache
+curl http://localhost:4318/health
+```
+
+O volume `translation-cache-data`, gerenciado pelo Docker Compose, conserva o
+banco entre reinícios do contêiner. A porta é publicada apenas em `127.0.0.1`,
+sem exposição na rede local. Depois inicie a aplicação no Windows apontando para
+o serviço:
+
+```powershell
+.\claudebr.cmd --translation-cache-url http://localhost:4318
+```
+
+Nesse modo, o processo Windows não abre nem cria arquivo SQLite. O cache passa a
+ser obrigatório: se o contêiner estiver indisponível, o ClaudeBR interrompe a
+tradução antes de chamar o modelo, evitando consumo acidental de tokens.
+
+Os snapshots que já existem no armazenamento do navegador continuam tendo
+prioridade. Ao retomar uma dessas sessões, o servidor nem percorre nem traduz o
+histórico novamente. O SQLite cobre retomadas sem snapshot e conserva o resultado
+para as próximas execuções.
 
 As imagens não são enviadas ao modelo tradutor, mas são enviadas ao modelo
 principal. Prompts, respostas, perguntas e descrições de permissão passam pelo

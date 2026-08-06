@@ -23,6 +23,7 @@ import {
   ModelTranslator,
   translationModel,
 } from './model-translator.js'
+import { createTranslationCache } from './translation-cache.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -61,6 +62,7 @@ type WebConfig = {
   cwd: string
   model?: string
   translationModel?: string
+  translationCacheUrl?: string
   translate: boolean
 }
 
@@ -367,10 +369,17 @@ export function sessionHistoryBlocks(entries: SessionMessage[]): SessionHistoryB
 export function createWebServer(config: WebConfig) {
   const pending = new Map<string, PendingInteraction>()
   const translators = new Map<string, ModelTranslator>()
+  const translationCache = createTranslationCache(config.translationCacheUrl)
   const translatorFor = (model: string): ModelTranslator => {
     const existing = translators.get(model)
     if (existing) return existing
-    const translator = new ModelTranslator(config.cwd, model, config.translate)
+    const translator = new ModelTranslator(
+      config.cwd,
+      model,
+      config.translate,
+      undefined,
+      translationCache,
+    )
     translators.set(model, translator)
     return translator
   }
@@ -877,5 +886,6 @@ export function createWebServer(config: WebConfig) {
     }
   })
 
+  server.on('close', () => void translationCache.close?.())
   return server
 }

@@ -16,6 +16,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "npm run build --silent && node dist/web-cli.js",
+    "cache": "npm run build --silent && node dist/cache-cli.js",
     "start": "node dist/web-cli.js",
     "terminal": "npm run build --silent && node dist/cli.js",
     "test": "tsc -p tsconfig.test.json && node --test .test-dist/*.test.js",
@@ -31,6 +32,6 @@
     "typescript": "^5.9.3"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   }
 }

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   DEFAULT_TRANSLATION_MODEL,
   ModelTranslator,
   translationModel,
 } from './model-translator.js'
+import { PersistentTranslationCache, RemoteTranslationCache } from './translation-cache.js'
 
 describe('translation model selection', () => {
   test('accepts model aliases supplied by the Claude Code catalog', () => {
@@ -43,6 +47,85 @@ describe('ModelTranslator', () => {
     assert.equal(await translator.translate('translated', 'en', 'pt'), 'traduzido')
     assert.equal(await translator.translate('translated', 'en', 'pt'), 'traduzido')
     assert.equal(calls, 1)
+  })
+
+  test('reuses translations after the persistent cache is reopened', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-cache-'))
+    const path = join(directory, 'translations.sqlite')
+    let calls = 0
+    const runner = async () => {
+      calls += 1
+      return 'persistido'
+    }
+
+    try {
+      const firstCache = new PersistentTranslationCache(path)
+      const first = new ModelTranslator(
+        '/project',
+        'translator-persistent',
+        true,
+        runner,
+        firstCache,
+      )
+      assert.equal(await first.translate('persistent', 'en', 'pt'), 'persistido')
+      firstCache.close()
+
+      const secondCache = new PersistentTranslationCache(path)
+      const second = new ModelTranslator(
+        '/project',
+        'translator-persistent',
+        true,
+        runner,
+        secondCache,
+      )
+      assert.equal(await second.translate('persistent', 'en', 'pt'), 'persistido')
+      secondCache.close()
+      assert.equal(calls, 1)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('continues translating when the persistent cache is unavailable', async () => {
+    const translator = new ModelTranslator(
+      '/project',
+      'translator-cache-failure',
+      true,
+      async () => 'traduzido',
+      {
+        get: () => {
+          throw new Error('database is locked')
+        },
+        set: () => {
+          throw new Error('disk is full')
+        },
+      },
+    )
+
+    assert.equal(await translator.translate('translated', 'en', 'pt'), 'traduzido')
+  })
+
+  test('does not spend translation tokens when the required remote cache is down', async () => {
+    let calls = 0
+    const cache = new RemoteTranslationCache('http://127.0.0.1:4318', async () => {
+      throw new Error('connection refused')
+    })
+    const translator = new ModelTranslator(
+      '/project',
+      'translator-required-cache',
+      true,
+      async () => {
+        calls += 1
+        return 'traduzido'
+      },
+      cache,
+    )
+
+    await assert.rejects(
+      translator.translate('translated', 'en', 'pt'),
+      /cache de tradução obrigatório.*connection refused/,
+    )
+    assert.equal(calls, 0)
   })
 
   test('does not cache a fallback after a model failure', async () => {
