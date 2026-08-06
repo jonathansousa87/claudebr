@@ -10,6 +10,7 @@ import {
   promptWithImages,
   sessionHistoryBlocks,
   sessionMessageText,
+  visibleResultFallback,
   webPermissionMode,
 } from './web-server.js'
 
@@ -30,6 +31,17 @@ describe('interactive questions', () => {
       message: 'The user chose not to answer these questions. Continue without an answer.',
     })
     assert.equal(cancelledQuestionResult(undefined), undefined)
+  })
+})
+
+describe('result fallback', () => {
+  test('hides the SDK marker emitted after a tool-only turn', () => {
+    assert.equal(visibleResultFallback('No response requested.'), undefined)
+    assert.equal(visibleResultFallback(' no response was requested! '), undefined)
+  })
+
+  test('preserves a real final response when no assistant event was emitted', () => {
+    assert.equal(visibleResultFallback('  Changes completed successfully.  '), 'Changes completed successfully.')
   })
 })
 

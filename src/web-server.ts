@@ -290,6 +290,12 @@ export function sessionMessageText(entry: SessionMessage): string {
     .trim()
 }
 
+export function visibleResultFallback(result: string): string | undefined {
+  const normalized = result.trim()
+  if (!normalized || /^no response (?:was )?requested[.!]?$/i.test(normalized)) return undefined
+  return normalized
+}
+
 export function sessionHistoryBlocks(entries: SessionMessage[]): SessionHistoryBlock[] {
   const history: SessionHistoryBlock[] = []
   for (const entry of entries) {
@@ -870,14 +876,17 @@ export function createWebServer(config: WebConfig) {
               }
             }
             if (message.type === 'result' && message.subtype === 'success' && !printed) {
-              const translated = await translator.translate(message.result, 'auto', 'pt')
-              emit({
-                type: 'message',
-                role: 'assistant',
-                html: markdown.render(translated),
-                model: activeModel,
-                requestedModel: requestedModelLabel,
-              })
+              const fallback = visibleResultFallback(message.result)
+              if (fallback) {
+                const translated = await translator.translate(fallback, 'auto', 'pt')
+                emit({
+                  type: 'message',
+                  role: 'assistant',
+                  html: markdown.render(translated),
+                  model: activeModel,
+                  requestedModel: requestedModelLabel,
+                })
+              }
             }
             if (message.type === 'result' && message.subtype !== 'success') {
               emit({ type: 'error', message: message.errors.join('\n') })
