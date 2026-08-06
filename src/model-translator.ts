@@ -9,7 +9,7 @@ import {
 import { MemoryTranslationCache, type TranslationCache } from './translation-cache.js'
 
 const MODEL_CHUNK_BYTES = 24_000
-const TRANSLATION_CACHE_VERSION = 1
+const TRANSLATION_CACHE_VERSION = 2
 
 export const DEFAULT_TRANSLATION_MODEL = 'default'
 
@@ -101,7 +101,7 @@ export class ModelTranslator {
     to: Language,
   ): Promise<string | undefined> {
     if (!this.enabled || from === to || !input.trim()) return input
-    return this.readCache(this.cacheKey(input, from, to))
+    return this.readTranslationCache(input, from, to)
   }
 
   async rememberTranslation(
@@ -124,7 +124,7 @@ export class ModelTranslator {
   async translate(input: string, from: Language, to: Language): Promise<string> {
     if (!this.enabled || from === to || !input.trim()) return input
     const cacheKey = this.cacheKey(input, from, to)
-    const cached = await this.readCache(cacheKey)
+    const cached = await this.readTranslationCache(input, from, to)
     if (cached !== undefined) return cached
 
     const protectedText = protectTechnicalText(input)
@@ -166,7 +166,32 @@ export class ModelTranslator {
   }
 
   private cacheKey(input: string, from: Language, to: Language): string {
-    return `${TRANSLATION_CACHE_VERSION}\0${this.model}\0${from}\0${to}\0${input}`
+    return JSON.stringify([TRANSLATION_CACHE_VERSION, this.model, from, to, input])
+  }
+
+  private legacyCacheKey(input: string, from: Language, to: Language): string {
+    return `1\0${this.model}\0${from}\0${to}\0${input}`
+  }
+
+  private async readTranslationCache(
+    input: string,
+    from: Language,
+    to: Language,
+  ): Promise<string | undefined> {
+    const currentKey = this.cacheKey(input, from, to)
+    const current = await this.readCache(currentKey)
+    if (current !== undefined) return current
+    const legacy = await this.readCache(this.legacyCacheKey(input, from, to))
+    if (legacy === undefined) return undefined
+    try {
+      await this.cache.set(currentKey, legacy)
+    } catch (error) {
+      if (this.cache.required) {
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(`O cache de tradução obrigatório está indisponível: ${detail}`)
+      }
+    }
+    return legacy
   }
 
   private async readCache(cacheKey: string): Promise<string | undefined> {

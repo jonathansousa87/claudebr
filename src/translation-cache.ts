@@ -101,7 +101,10 @@ export class PersistentTranslationCache implements TranslationCache {
     const row = this.selectEntry.get(hash) as
       | { source_key: string; translated_text: string }
       | undefined
-    if (!row || row.source_key !== key) return undefined
+    if (!row) return undefined
+    const nulIndex = key.indexOf('\0')
+    const legacyTruncatedKey = nulIndex >= 0 ? key.slice(0, nulIndex) : undefined
+    if (row.source_key !== key && row.source_key !== legacyTruncatedKey) return undefined
     this.touchEntry.run(Date.now(), hash)
     return row.translated_text
   }

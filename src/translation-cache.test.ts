@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   defaultRemoteTranslationCacheUrl,
+  PersistentTranslationCache,
   RemoteTranslationCache,
   translationCacheUrl,
 } from './translation-cache.js'
@@ -44,5 +48,25 @@ describe('remote translation cache', () => {
       'http://127.0.0.1:4318/set',
       'http://127.0.0.1:4318/get',
     ])
+  })
+})
+
+describe('legacy SQLite cache', () => {
+  test('recovers keys that Node SQLite truncated at the first NUL byte', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-legacy-cache-'))
+    const path = join(directory, 'translations.sqlite')
+    const legacyKey = '1\0traducao\0auto\0pt\0Existing response'
+
+    try {
+      const first = new PersistentTranslationCache(path)
+      first.set(legacyKey, 'Resposta existente')
+      first.close()
+
+      const reopened = new PersistentTranslationCache(path)
+      assert.equal(reopened.get(legacyKey), 'Resposta existente')
+      reopened.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 })

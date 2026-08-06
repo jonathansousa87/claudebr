@@ -260,6 +260,10 @@ O banco guarda no máximo 10 mil traduções. Sem configuração adicional, ele 
 em `%LOCALAPPDATA%\claudebr\translations.sqlite` no Windows ou em
 `${XDG_CACHE_HOME:-~/.cache}/claudebr/translations.sqlite` no Linux.
 
+As chaves usam JSON e hash SHA-256, sem caracteres NUL. Bancos criados pela
+primeira versão do cache são compatíveis: as traduções antigas são recuperadas pelo
+hash preservado e migradas automaticamente na primeira leitura.
+
 Em uma máquina Windows na qual o ClaudeBR não pode criar o SQLite, execute o cache
 isolado pelo Docker no WSL:
 

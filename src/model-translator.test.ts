@@ -112,6 +112,38 @@ describe('ModelTranslator', () => {
     }
   })
 
+  test('reads a version 1 cache entry and migrates it without calling the model', async () => {
+    let calls = 0
+    const entries = new Map<string, string>([
+      ['1\0translator-migration\0auto\0pt\0Existing response', 'Resposta existente'],
+    ])
+    const translator = new ModelTranslator(
+      '/project',
+      'translator-migration',
+      true,
+      async () => {
+        calls += 1
+        return 'unused'
+      },
+      {
+        get: key => entries.get(key),
+        set: (key, value) => {
+          entries.set(key, value)
+        },
+      },
+    )
+
+    assert.equal(
+      await translator.translationFromCache('Existing response', 'auto', 'pt'),
+      'Resposta existente',
+    )
+    assert.equal(calls, 0)
+    assert.equal(
+      entries.get(JSON.stringify([2, 'translator-migration', 'auto', 'pt', 'Existing response'])),
+      'Resposta existente',
+    )
+  })
+
   test('continues translating when the persistent cache is unavailable', async () => {
     const translator = new ModelTranslator(
       '/project',
