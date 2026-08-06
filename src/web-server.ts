@@ -444,19 +444,28 @@ export function createWebServer(config: WebConfig) {
     try {
       if (request.method === 'GET' && url.pathname === '/') {
         const page = await readFile(`${WEB_ROOT}index.html`)
-        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        response.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+        })
         response.end(page)
         return
       }
       if (request.method === 'GET' && url.pathname === '/app.css') {
         const css = await readFile(`${WEB_ROOT}app.css`)
-        response.writeHead(200, { 'content-type': 'text/css; charset=utf-8' })
+        response.writeHead(200, {
+          'content-type': 'text/css; charset=utf-8',
+          'cache-control': 'no-store',
+        })
         response.end(css)
         return
       }
       if (request.method === 'GET' && url.pathname === '/app.js') {
         const script = await readFile(`${WEB_ROOT}app.js`)
-        response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' })
+        response.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'cache-control': 'no-store',
+        })
         response.end(script)
         return
       }
