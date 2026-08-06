@@ -95,19 +95,19 @@ export class ModelTranslator {
     this.failureHandler = handler
   }
 
+  async translationFromCache(
+    input: string,
+    from: Language,
+    to: Language,
+  ): Promise<string | undefined> {
+    if (!this.enabled || from === to || !input.trim()) return input
+    return this.readCache(this.cacheKey(input, from, to))
+  }
+
   async translate(input: string, from: Language, to: Language): Promise<string> {
     if (!this.enabled || from === to || !input.trim()) return input
-    const cacheKey = `${TRANSLATION_CACHE_VERSION}\0${this.model}\0${from}\0${to}\0${input}`
-    let cached: string | undefined
-    try {
-      cached = await this.cache.get(cacheKey)
-    } catch (error) {
-      if (this.cache.required) {
-        const detail = error instanceof Error ? error.message : String(error)
-        throw new Error(`O cache de tradução obrigatório está indisponível: ${detail}`)
-      }
-      // A locked, full or damaged cache must never prevent translation.
-    }
+    const cacheKey = this.cacheKey(input, from, to)
+    const cached = await this.readCache(cacheKey)
     if (cached !== undefined) return cached
 
     const protectedText = protectTechnicalText(input)
@@ -146,6 +146,23 @@ export class ModelTranslator {
       })
     }
     return result
+  }
+
+  private cacheKey(input: string, from: Language, to: Language): string {
+    return `${TRANSLATION_CACHE_VERSION}\0${this.model}\0${from}\0${to}\0${input}`
+  }
+
+  private async readCache(cacheKey: string): Promise<string | undefined> {
+    try {
+      return await this.cache.get(cacheKey)
+    } catch (error) {
+      if (this.cache.required) {
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(`O cache de tradução obrigatório está indisponível: ${detail}`)
+      }
+      // A locked, full or damaged cache must never prevent translation.
+      return undefined
+    }
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

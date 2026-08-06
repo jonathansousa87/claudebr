@@ -49,6 +49,17 @@ describe('ModelTranslator', () => {
     assert.equal(calls, 1)
   })
 
+  test('does not call the model when a history translation is absent from cache', async () => {
+    let calls = 0
+    const translator = new ModelTranslator('/project', 'translator-history', true, async () => {
+      calls += 1
+      return 'traduzido'
+    })
+
+    assert.equal(await translator.translationFromCache('old text', 'auto', 'pt'), undefined)
+    assert.equal(calls, 0)
+  })
+
   test('reuses translations after the persistent cache is reopened', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'claudebr-cache-'))
     const path = join(directory, 'translations.sqlite')

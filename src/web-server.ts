@@ -527,6 +527,7 @@ export function createWebServer(config: WebConfig) {
 
         const history: Array<Record<string, unknown>> = []
         const preferSnapshot = body.preferSnapshot === true
+        let untranslatedHistoryBlocks = 0
         if (!preferSnapshot) {
           const transcript = await getSessionMessages(requestedSessionId, { dir: config.cwd })
           for (const block of sessionHistoryBlocks(transcript)) {
@@ -534,7 +535,9 @@ export function createWebServer(config: WebConfig) {
               history.push(block)
               continue
             }
-            const translated = await translator.translate(block.text, 'auto', 'pt')
+            const cached = await translator.translationFromCache(block.text, 'auto', 'pt')
+            const translated = cached ?? block.text
+            if (cached === undefined) untranslatedHistoryBlocks += 1
             history.push(
               block.type === 'assistant'
                 ? {
@@ -545,6 +548,11 @@ export function createWebServer(config: WebConfig) {
                 : { type: 'user', text: translated, images: block.images },
             )
           }
+        }
+        if (untranslatedHistoryBlocks > 0 && !translationWarning) {
+          translationWarning =
+            `${untranslatedHistoryBlocks} trecho(s) antigo(s) ainda não estavam no cache e ` +
+            'foram exibidos no idioma original para evitar consumo de tokens.'
         }
         sessionId = requestedSessionId
         translator.setFailureHandler()

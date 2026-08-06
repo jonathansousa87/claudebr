@@ -275,7 +275,9 @@ tradução antes de chamar o modelo, evitando consumo acidental de tokens.
 Os snapshots que já existem no armazenamento do navegador continuam tendo
 prioridade. Ao retomar uma dessas sessões, o servidor nem percorre nem traduz o
 histórico novamente. O SQLite cobre retomadas sem snapshot e conserva o resultado
-para as próximas execuções.
+para as próximas execuções. Retomar uma sessão nunca chama o modelo tradutor: se
+um trecho antigo não estiver no snapshot nem no SQLite, ele aparece no idioma
+original com um aviso, sem consumir tokens.
 
 As imagens não são enviadas ao modelo tradutor, mas são enviadas ao modelo
 principal. Prompts, respostas, perguntas e descrições de permissão passam pelo
