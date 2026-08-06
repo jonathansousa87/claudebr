@@ -95,6 +95,17 @@ export type SessionHistoryBlock =
 
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
+export function permissionPresentation(
+  toolName: string,
+  input: Record<string, unknown>,
+): { details: Record<string, unknown>; planHtml?: string } {
+  const details = { ...input }
+  if (toolName !== 'ExitPlanMode' || typeof details.plan !== 'string') return { details }
+  const planHtml = markdown.render(details.plan)
+  delete details.plan
+  return { details, planHtml }
+}
+
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
   response.end(JSON.stringify(value))
@@ -752,13 +763,18 @@ export function createWebServer(config: WebConfig) {
                 if (typeof shown.description === 'string') {
                   shown.description = await translator.translate(shown.description, 'auto', 'pt')
                 }
+                if (toolName === 'ExitPlanMode' && typeof shown.plan === 'string') {
+                  shown.plan = await translator.translate(shown.plan, 'auto', 'pt')
+                }
+                const presentation = permissionPresentation(toolName, shown)
                 const rules = permissionRules(context.suggestions)
                 const reply = await waitForInteraction(
                   {
                     type: 'interaction',
                     kind: 'permission',
                     toolName,
-                    details: shown,
+                    details: presentation.details,
+                    planHtml: presentation.planHtml,
                     diff: editPreview(toolName, input),
                     canSession: rules.session.length > 0,
                     canPersist: rules.persistent.length > 0,

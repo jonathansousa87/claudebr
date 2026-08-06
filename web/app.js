@@ -716,10 +716,18 @@ function showPermission(event) {
   if (event.diff) {
     permissionContent.append(createDiffPreview(event.diff))
   } else {
-    const details = document.createElement('pre')
-    details.className = 'permission-details'
-    details.textContent = JSON.stringify(event.details, null, 2)
-    permissionContent.append(details)
+    if (event.planHtml) {
+      const plan = document.createElement('div')
+      plan.className = 'message-card permission-plan'
+      plan.innerHTML = event.planHtml
+      permissionContent.append(plan)
+    }
+    if (!event.planHtml || Object.keys(event.details || {}).length) {
+      const details = document.createElement('pre')
+      details.className = 'permission-details'
+      details.textContent = JSON.stringify(event.details, null, 2)
+      permissionContent.append(details)
+    }
   }
   card.querySelectorAll('[data-choice]').forEach(button => {
     button.addEventListener('click', async () => {

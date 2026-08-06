@@ -266,6 +266,8 @@ button { cursor: pointer; }
 .modal-subtitle { margin: 0 0 20px; color: var(--muted); font-size: 12px; }
 .permission-tool { display: inline-block; margin-bottom: 12px; padding: 5px 8px; border-radius: 7px; color: var(--accent-hover); background: var(--accent-soft); font: 11px "SFMono-Regular", Consolas, monospace; }
 .permission-details { max-height: 300px; overflow: auto; padding: 13px; border-radius: 11px; color: var(--text); background: #0d1117; font: 11px/1.5 "SFMono-Regular", Consolas, monospace; white-space: pre-wrap; }
+.permission-plan { max-width: none; max-height: 520px; overflow: auto; padding: 17px 19px; border: 1px solid var(--line); border-radius: 11px; background: #0d1117; }
+.permission-plan + .permission-details { margin-top: 10px; }
 .question-block { padding: 15px 0; border-top: 1px solid var(--line); }
 .question-block:first-of-type { border-top: 0; }
 .question-block h3 { margin: 0 0 11px; font-size: 14px; }

@@ -6,6 +6,7 @@ import {
   cancelledQuestionResult,
   editPreview,
   parseImageAttachments,
+  permissionPresentation,
   permissionRules,
   promptWithImages,
   sessionHistoryBlocks,
@@ -145,6 +146,27 @@ describe('web permission scopes', () => {
     const result = permissionRules(suggestions)
     assert.deepEqual(result.session, [suggestions[0]])
     assert.deepEqual(result.persistent, [suggestions[1]])
+  })
+})
+
+describe('plan approval', () => {
+  test('renders ExitPlanMode Markdown instead of escaped JSON', () => {
+    const presentation = permissionPresentation('ExitPlanMode', {
+      plan: '# Plano\n\n- Primeiro passo\n- `npm test`',
+      source: 'planner',
+    })
+
+    assert.deepEqual(presentation.details, { source: 'planner' })
+    assert.match(presentation.planHtml ?? '', /<h1>Plano<\/h1>/)
+    assert.match(presentation.planHtml ?? '', /<li>Primeiro passo<\/li>/)
+    assert.match(presentation.planHtml ?? '', /<code>npm test<\/code>/)
+    assert.doesNotMatch(presentation.planHtml ?? '', /\\n/)
+  })
+
+  test('keeps regular permission details as structured data', () => {
+    assert.deepEqual(permissionPresentation('Read', { file_path: '/project/file.ts' }), {
+      details: { file_path: '/project/file.ts' },
+    })
   })
 })
 
