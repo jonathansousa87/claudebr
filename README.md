@@ -279,6 +279,11 @@ para as próximas execuções. Retomar uma sessão nunca chama o modelo tradutor
 um trecho antigo não estiver no snapshot nem no SQLite, ele aparece no idioma
 original com um aviso, sem consumir tokens.
 
+Durante as interações novas, tanto cada resposta traduzida quanto a associação
+entre o prompt em inglês do transcript e o texto original em português são gravadas
+no SQLite. Por isso, essas mensagens novas reaparecem em português ao retomar a
+sessão, sem chamar novamente o tradutor.
+
 As imagens não são enviadas ao modelo tradutor, mas são enviadas ao modelo
 principal. Prompts, respostas, perguntas e descrições de permissão passam pelo
 tradutor selecionado. Avalie esse fluxo antes de usar informações sensíveis.

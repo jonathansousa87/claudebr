@@ -549,11 +549,11 @@ export function createWebServer(config: WebConfig) {
             )
           }
         }
-        if (untranslatedHistoryBlocks > 0 && !translationWarning) {
-          translationWarning =
-            `${untranslatedHistoryBlocks} trecho(s) antigo(s) ainda não estavam no cache e ` +
-            'foram exibidos no idioma original para evitar consumo de tokens.'
-        }
+        const historyWarning =
+          untranslatedHistoryBlocks > 0
+            ? `${untranslatedHistoryBlocks} trecho(s) antigo(s) ainda não estavam no cache e ` +
+              'foram exibidos no idioma original para evitar consumo de tokens.'
+            : undefined
         sessionId = requestedSessionId
         translator.setFailureHandler()
         sendJson(response, 200, {
@@ -561,6 +561,7 @@ export function createWebServer(config: WebConfig) {
           history,
           preferSnapshot,
           translationWarning,
+          historyWarning,
           translationModel: selectedTranslationModel,
         })
         return
@@ -655,6 +656,7 @@ export function createWebServer(config: WebConfig) {
         } else {
           prompt = await translator.translate(promptToTranslate, 'pt', 'en')
         }
+        await translator.rememberTranslation(prompt, 'auto', 'pt', promptToTranslate)
 
         let printed = false
         try {

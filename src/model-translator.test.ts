@@ -60,6 +60,21 @@ describe('ModelTranslator', () => {
     assert.equal(calls, 0)
   })
 
+  test('remembers the Portuguese prompt under the English transcript text', async () => {
+    let calls = 0
+    const translator = new ModelTranslator('/project', 'translator-prompt', true, async () => {
+      calls += 1
+      return 'unused'
+    })
+
+    await translator.rememberTranslation('fix the tests', 'auto', 'pt', 'corrija os testes')
+    assert.equal(
+      await translator.translationFromCache('fix the tests', 'auto', 'pt'),
+      'corrija os testes',
+    )
+    assert.equal(calls, 0)
+  })
+
   test('reuses translations after the persistent cache is reopened', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'claudebr-cache-'))
     const path = join(directory, 'translations.sqlite')

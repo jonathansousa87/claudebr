@@ -104,6 +104,23 @@ export class ModelTranslator {
     return this.readCache(this.cacheKey(input, from, to))
   }
 
+  async rememberTranslation(
+    input: string,
+    from: Language,
+    to: Language,
+    translated: string,
+  ): Promise<void> {
+    if (!this.enabled || from === to || !input.trim()) return
+    try {
+      await this.cache.set(this.cacheKey(input, from, to), translated)
+    } catch (error) {
+      if (this.cache.required) {
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(`O cache de tradução obrigatório está indisponível: ${detail}`)
+      }
+    }
+  }
+
   async translate(input: string, from: Language, to: Language): Promise<string> {
     if (!this.enabled || from === to || !input.trim()) return input
     const cacheKey = this.cacheKey(input, from, to)

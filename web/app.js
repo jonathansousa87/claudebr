@@ -331,9 +331,12 @@ function showTranslationWarning(event) {
     translationWarningNode.className = 'translation-warning'
     elements.conversation.append(translationWarningNode)
   }
-  translationWarningNode.innerHTML = `
-    <strong>O modelo de tradução falhou</strong>
-    <span>${escapeHtml(event.model || elements.translationModel.value)} não concluiu esta tradução. ${escapeHtml(event.message || 'O texto original foi preservado.')}</span>`
+  const historyOnly = event.kind === 'history'
+  translationWarningNode.innerHTML = historyOnly
+    ? `<strong>Histórico parcialmente traduzido</strong>
+       <span>${escapeHtml(event.message)}</span>`
+    : `<strong>O modelo de tradução falhou</strong>
+       <span>${escapeHtml(event.model || elements.translationModel.value)} não concluiu esta tradução. ${escapeHtml(event.message || 'O texto original foi preservado.')}</span>`
   scrollToBottom()
 }
 
@@ -527,6 +530,8 @@ async function resumeSession(sessionId) {
       model: body.translationModel,
       message: body.translationWarning,
     })
+  } else if (body.historyWarning) {
+    showTranslationWarning({ kind: 'history', message: body.historyWarning })
   }
   elements.activeSession.textContent = sessionTitle(body.session)
   elements.activeSession.title = sessionTitle(body.session)
