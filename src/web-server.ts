@@ -28,8 +28,11 @@ import { createTranslationCache } from './translation-cache.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
-const MAX_IMAGES = 5
-const MAX_BODY_BYTES = MAX_IMAGES * MAX_IMAGE_BYTES * 1.4 + 1_000_000
+const MAX_PDF_BYTES = 20 * 1024 * 1024
+const MAX_TEXT_BYTES = 2 * 1024 * 1024
+const MAX_ATTACHMENTS = 10
+const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024
+const MAX_BODY_BYTES = MAX_TOTAL_ATTACHMENT_BYTES * 1.4 + 1_000_000
 const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
 const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 
@@ -48,6 +51,11 @@ export type ImageAttachment = {
   mediaType: ImageMediaType
   data: string
 }
+
+export type FileAttachment =
+  | ImageAttachment
+  | { name: string; mediaType: 'application/pdf'; data: string }
+  | { name: string; mediaType: 'text/plain'; data: string }
 
 export async function askUserQuestionPermissionHook(): Promise<HookJSONOutput> {
   return {
@@ -90,7 +98,11 @@ type PendingInteraction = {
 type StreamEvent = Record<string, unknown> & { type: string }
 
 export type SessionHistoryBlock =
-  | { type: 'user'; text: string; images: Array<{ previewUrl: string; name: string }> }
+  | {
+      type: 'user'
+      text: string
+      attachments: Array<{ previewUrl?: string; name: string; mediaType: string }>
+    }
   | { type: 'assistant'; text: string; model?: string }
   | { type: 'activity'; toolName: string; details: string; diff?: EditPreview }
 
@@ -203,20 +215,24 @@ function hasImageSignature(bytes: Buffer, mediaType: ImageMediaType): boolean {
   )
 }
 
-export function parseImageAttachments(value: unknown): ImageAttachment[] {
+export function parseAttachments(value: unknown): FileAttachment[] {
   if (value === undefined) return []
-  if (!Array.isArray(value)) throw new Error('Images must be an array')
-  if (value.length > MAX_IMAGES) throw new Error(`You can attach at most ${MAX_IMAGES} images`)
+  if (!Array.isArray(value)) throw new Error('Attachments must be an array')
+  if (value.length > MAX_ATTACHMENTS) {
+    throw new Error(`You can attach at most ${MAX_ATTACHMENTS} files`)
+  }
 
   let totalBytes = 0
   return value.map((item, index) => {
-    if (!item || typeof item !== 'object') throw new Error(`Image ${index + 1} is invalid`)
+    if (!item || typeof item !== 'object') throw new Error(`Attachment ${index + 1} is invalid`)
     const candidate = item as { name?: unknown; mediaType?: unknown; data?: unknown }
-    if (
-      typeof candidate.mediaType !== 'string' ||
-      !IMAGE_MEDIA_TYPES.some(mediaType => mediaType === candidate.mediaType)
-    ) {
-      throw new Error(`Image ${index + 1} has an unsupported format`)
+    const supportedMediaType =
+      typeof candidate.mediaType === 'string' &&
+      (IMAGE_MEDIA_TYPES.some(mediaType => mediaType === candidate.mediaType) ||
+        candidate.mediaType === 'application/pdf' ||
+        candidate.mediaType === 'text/plain')
+    if (!supportedMediaType) {
+      throw new Error(`Attachment ${index + 1} has an unsupported format`)
     }
     if (
       typeof candidate.data !== 'string' ||
@@ -224,39 +240,84 @@ export function parseImageAttachments(value: unknown): ImageAttachment[] {
       candidate.data.length % 4 !== 0 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(candidate.data)
     ) {
-      throw new Error(`Image ${index + 1} has invalid Base64 data`)
+      throw new Error(`Attachment ${index + 1} has invalid Base64 data`)
     }
     const bytes = Buffer.from(candidate.data, 'base64')
-    if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) {
-      throw new Error(`Each image must be no larger than ${MAX_IMAGE_BYTES / 1024 / 1024} MB`)
+    if (!bytes.length) throw new Error(`Attachment ${index + 1} is empty`)
+    const mediaType = candidate.mediaType as FileAttachment['mediaType']
+    const maxBytes =
+      mediaType === 'application/pdf'
+        ? MAX_PDF_BYTES
+        : mediaType === 'text/plain'
+          ? MAX_TEXT_BYTES
+          : MAX_IMAGE_BYTES
+    if (bytes.length > maxBytes) {
+      throw new Error(
+        `Attachment ${index + 1} must be no larger than ${maxBytes / 1024 / 1024} MB`,
+      )
     }
     totalBytes += bytes.length
-    if (totalBytes > MAX_IMAGES * MAX_IMAGE_BYTES) throw new Error('Attached images are too large')
-    const mediaType = candidate.mediaType as ImageMediaType
-    if (!hasImageSignature(bytes, mediaType)) {
-      throw new Error(`Image ${index + 1} does not match its declared format`)
+    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) throw new Error('Attached files are too large')
+    if (
+      IMAGE_MEDIA_TYPES.some(imageType => imageType === mediaType) &&
+      !hasImageSignature(bytes, mediaType as ImageMediaType)
+    ) {
+      throw new Error(`Attachment ${index + 1} does not match its declared format`)
     }
-    const name = typeof candidate.name === 'string' ? candidate.name.slice(0, 200) : `image-${index + 1}`
+    if (mediaType === 'application/pdf' && bytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      throw new Error(`Attachment ${index + 1} is not a valid PDF`)
+    }
+    if (mediaType === 'text/plain') {
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        if (text.includes('\0')) throw new Error('binary content')
+      } catch {
+        throw new Error(`Attachment ${index + 1} is not valid UTF-8 text`)
+      }
+    }
+    const name =
+      typeof candidate.name === 'string' && candidate.name.trim()
+        ? candidate.name.trim().slice(0, 200)
+        : `attachment-${index + 1}`
     return { name, mediaType, data: candidate.data }
   })
 }
 
-export function promptWithImages(
+export function promptWithAttachments(
   prompt: string,
-  images: ImageAttachment[],
+  attachments: FileAttachment[],
   priority?: SDKUserMessage['priority'],
 ): AsyncIterable<SDKUserMessage> {
-  return (async function* imagePrompt() {
-    const content: SDKUserMessage['message']['content'] = images.length
+  return (async function* attachmentPrompt() {
+    const content: SDKUserMessage['message']['content'] = attachments.length
       ? [
-          ...images.map(image => ({
-            type: 'image' as const,
-            source: {
-              type: 'base64' as const,
-              media_type: image.mediaType,
-              data: image.data,
-            },
-          })),
+          ...attachments.map(attachment =>
+            IMAGE_MEDIA_TYPES.some(mediaType => mediaType === attachment.mediaType)
+              ? {
+                  type: 'image' as const,
+                  source: {
+                    type: 'base64' as const,
+                    media_type: attachment.mediaType as ImageMediaType,
+                    data: attachment.data,
+                  },
+                }
+              : {
+                  type: 'document' as const,
+                  title: attachment.name,
+                  source:
+                    attachment.mediaType === 'application/pdf'
+                      ? {
+                          type: 'base64' as const,
+                          media_type: 'application/pdf' as const,
+                          data: attachment.data,
+                        }
+                      : {
+                          type: 'text' as const,
+                          media_type: 'text/plain' as const,
+                          data: Buffer.from(attachment.data, 'base64').toString('utf8'),
+                        },
+                },
+          ),
           { type: 'text' as const, text: prompt },
         ]
       : prompt
@@ -268,6 +329,10 @@ export function promptWithImages(
     }
   })()
 }
+
+/** Backward-compatible aliases for integrations that used the image-only API. */
+export const parseImageAttachments = parseAttachments
+export const promptWithImages = promptWithAttachments
 
 export function webPermissionMode(value: unknown): PermissionMode | undefined {
   return typeof value === 'string' && WEB_PERMISSION_MODES.some(mode => mode === value)
@@ -332,29 +397,53 @@ export function sessionHistoryBlocks(entries: SessionMessage[]): SessionHistoryB
         })
         .join('\n\n')
         .trim()
-      const images = content.flatMap(block => {
+      const attachments = content.flatMap(block => {
         if (!block || typeof block !== 'object') return []
         const value = block as {
           type?: unknown
           source?: { type?: unknown; media_type?: unknown; data?: unknown }
         }
-        if (
-          value.type !== 'image' ||
-          value.source?.type !== 'base64' ||
-          typeof value.source.media_type !== 'string' ||
-          !IMAGE_MEDIA_TYPES.some(mediaType => mediaType === value.source?.media_type) ||
-          typeof value.source.data !== 'string'
-        ) {
+        if (value.type === 'image' && value.source?.type === 'base64') {
+          if (
+            typeof value.source.media_type === 'string' &&
+            IMAGE_MEDIA_TYPES.some(mediaType => mediaType === value.source?.media_type) &&
+            typeof value.source.data === 'string'
+          ) {
+            return [
+              {
+                previewUrl: `data:${value.source.media_type};base64,${value.source.data}`,
+                name: 'Imagem da sessão',
+                mediaType: value.source.media_type,
+              },
+            ]
+          }
           return []
         }
-        return [
-          {
-            previewUrl: `data:${value.source.media_type};base64,${value.source.data}`,
-            name: 'Imagem da sessão',
-          },
-        ]
+        if (value.type !== 'document') return []
+        const document = block as {
+          title?: unknown
+          source?: { type?: unknown; media_type?: unknown; data?: unknown }
+        }
+        if (document.source?.media_type === 'application/pdf') {
+          return [
+            {
+              name: typeof document.title === 'string' ? document.title : 'Documento.pdf',
+              mediaType: 'application/pdf',
+            },
+          ]
+        }
+        if (document.source?.media_type === 'text/plain') {
+          return [
+            {
+              name:
+                typeof document.title === 'string' ? document.title : 'Documento de texto',
+              mediaType: 'text/plain',
+            },
+          ]
+        }
+        return []
       })
-      if (text || images.length) history.push({ type: 'user', text, images })
+      if (text || attachments.length) history.push({ type: 'user', text, attachments })
       continue
     }
 
@@ -576,7 +665,7 @@ export function createWebServer(config: WebConfig) {
                     html: markdown.render(translated),
                     model: block.model,
                   }
-                : { type: 'user', text: translated, images: block.images },
+                : { type: 'user', text: translated, attachments: block.attachments },
             )
           }
         }
@@ -636,17 +725,17 @@ export function createWebServer(config: WebConfig) {
         }
         const body = await readJson(request)
         const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
-        let images: ImageAttachment[]
+        let attachments: FileAttachment[]
         try {
-          images = parseImageAttachments(body.images)
+          attachments = parseAttachments(body.attachments ?? body.images)
         } catch (error) {
           sendJson(response, 400, {
-            error: error instanceof Error ? error.message : 'Invalid image attachment',
+            error: error instanceof Error ? error.message : 'Invalid file attachment',
           })
           return
         }
-        if (!rawPrompt && !images.length) {
-          sendJson(response, 400, { error: 'Prompt or image is required' })
+        if (!rawPrompt && !attachments.length) {
+          sendJson(response, 400, { error: 'Prompt or attachment is required' })
           return
         }
         const selectedTranslationModel =
@@ -658,7 +747,7 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const translator = translatorFor(selectedTranslationModel)
-        const promptToTranslate = rawPrompt || 'Analise as imagens anexadas.'
+        const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
         let prompt = promptToTranslate
         if (promptToTranslate.startsWith('/')) {
           const match = /^(\/\S+)(?:\s+([\s\S]+))?$/.exec(promptToTranslate)
@@ -669,7 +758,7 @@ export function createWebServer(config: WebConfig) {
           prompt = await translator.translate(promptToTranslate, 'pt', 'en')
         }
         await translator.rememberTranslation(prompt, 'auto', 'pt', promptToTranslate)
-        await activeQuery.streamInput(promptWithImages(prompt, images, 'now'))
+        await activeQuery.streamInput(promptWithAttachments(prompt, attachments, 'now'))
         sendJson(response, 200, { ok: true })
         return
       }
@@ -680,17 +769,17 @@ export function createWebServer(config: WebConfig) {
         }
         const body = await readJson(request)
         const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
-        let images: ImageAttachment[]
+        let attachments: FileAttachment[]
         try {
-          images = parseImageAttachments(body.images)
+          attachments = parseAttachments(body.attachments ?? body.images)
         } catch (error) {
           sendJson(response, 400, {
-            error: error instanceof Error ? error.message : 'Invalid image attachment',
+            error: error instanceof Error ? error.message : 'Invalid file attachment',
           })
           return
         }
-        if (!rawPrompt && !images.length) {
-          sendJson(response, 400, { error: 'Prompt or image is required' })
+        if (!rawPrompt && !attachments.length) {
+          sendJson(response, 400, { error: 'Prompt or attachment is required' })
           return
         }
         const requestedPermissionMode =
@@ -733,7 +822,7 @@ export function createWebServer(config: WebConfig) {
           requestedModel ??
           'default'
 
-        const promptToTranslate = rawPrompt || 'Analise as imagens anexadas.'
+        const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
         let prompt = promptToTranslate
         if (promptToTranslate.startsWith('/')) {
           const match = /^(\/\S+)(?:\s+([\s\S]+))?$/.exec(promptToTranslate)
@@ -748,7 +837,7 @@ export function createWebServer(config: WebConfig) {
         let printed = false
         try {
           const claudeQuery = query({
-            prompt: promptWithImages(prompt, images),
+            prompt: promptWithAttachments(prompt, attachments),
             options: {
               abortController: activeAbort,
               cwd: config.cwd,

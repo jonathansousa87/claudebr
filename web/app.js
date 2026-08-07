@@ -5,7 +5,7 @@ const elements = {
   prompt: document.querySelector('#prompt'),
   send: document.querySelector('#send-button'),
   attach: document.querySelector('#attach-button'),
-  imageInput: document.querySelector('#image-input'),
+  fileInput: document.querySelector('#file-input'),
   attachmentList: document.querySelector('#attachment-list'),
   status: document.querySelector('#session-status'),
   activeModel: document.querySelector('#active-model'),
@@ -47,7 +47,17 @@ const imageTypeByExtension = {
   webp: 'image/webp',
 }
 const maxImageBytes = 5 * 1024 * 1024
-const maxImages = 5
+const maxPdfBytes = 20 * 1024 * 1024
+const maxTextBytes = 2 * 1024 * 1024
+const maxAttachments = 10
+const textExtensions = new Set([
+  'txt', 'md', 'markdown', 'json', 'jsonl', 'yaml', 'yml', 'xml', 'csv', 'tsv',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'java', 'kt', 'kts', 'go', 'rs',
+  'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'rb', 'swift', 'scala', 'sh', 'bash', 'zsh',
+  'ps1', 'bat', 'cmd', 'sql', 'html', 'htm', 'css', 'scss', 'less', 'vue', 'svelte',
+  'toml', 'ini', 'cfg', 'conf', 'properties', 'gradle', 'graphql', 'gql', 'proto',
+  'log', 'diff', 'patch', 'env', 'gitignore', 'dockerignore', 'editorconfig',
+])
 
 function escapeHtml(value) {
   return String(value)
@@ -82,23 +92,30 @@ function removeWelcome() {
   elements.welcome = null
 }
 
-function addUserMessage(text, images = [], deliveryState) {
+function addUserMessage(text, messageAttachments = [], deliveryState) {
   removeWelcome()
   const row = document.createElement('div')
   row.className = 'message-row user-row'
   row.classList.toggle('steering-user-row', Boolean(deliveryState))
   const card = document.createElement('div')
   card.className = 'message-card'
-  if (images.length) {
+  if (messageAttachments.length) {
     const gallery = document.createElement('div')
     gallery.className = 'message-images'
-    for (const image of images) {
-      const preview = document.createElement('img')
-      preview.src = image.previewUrl
-      const name = image.file?.name || image.name || 'Imagem anexada'
-      preview.alt = name
-      preview.title = name
-      gallery.append(preview)
+    for (const attachment of messageAttachments) {
+      const name = attachment.file?.name || attachment.name || 'Arquivo anexado'
+      if (attachment.previewUrl && attachment.mediaType?.startsWith('image/')) {
+        const preview = document.createElement('img')
+        preview.src = attachment.previewUrl
+        preview.alt = name
+        preview.title = name
+        gallery.append(preview)
+      } else {
+        const documentCard = document.createElement('div')
+        documentCard.className = 'message-document'
+        documentCard.innerHTML = `<span aria-hidden="true">${attachment.mediaType === 'application/pdf' ? 'PDF' : '&lt;/&gt;'}</span><strong>${escapeHtml(name)}</strong>`
+        gallery.append(documentCard)
+      }
     }
     card.append(gallery)
   }
@@ -131,9 +148,16 @@ function renderAttachments() {
   for (const attachment of attachments) {
     const item = document.createElement('div')
     item.className = 'attachment-item'
-    const image = document.createElement('img')
-    image.src = attachment.previewUrl
-    image.alt = attachment.file.name || 'Prévia da imagem'
+    const visual = attachment.previewUrl
+      ? document.createElement('img')
+      : document.createElement('span')
+    if (attachment.previewUrl) {
+      visual.src = attachment.previewUrl
+      visual.alt = attachment.file.name || 'Prévia da imagem'
+    } else {
+      visual.className = 'attachment-file-icon'
+      visual.textContent = attachment.mediaType === 'application/pdf' ? 'PDF' : '</>'
+    }
     const details = document.createElement('span')
     details.innerHTML = `<strong>${escapeHtml(attachment.file.name || 'Imagem colada')}</strong><small>${escapeHtml(formatFileSize(attachment.file.size))}</small>`
     const remove = document.createElement('button')
@@ -142,37 +166,50 @@ function renderAttachments() {
     remove.textContent = '×'
     remove.addEventListener('click', () => {
       attachments = attachments.filter(candidate => candidate.id !== attachment.id)
-      URL.revokeObjectURL(attachment.previewUrl)
+      if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
       renderAttachments()
     })
-    item.append(image, details, remove)
+    item.append(visual, details, remove)
     elements.attachmentList.append(item)
   }
 }
 
-function addImageFiles(files) {
+function addFiles(files) {
   for (const file of files) {
-    if (attachments.length >= maxImages) {
-      addError(`Você pode anexar no máximo ${maxImages} imagens por mensagem.`)
+    if (attachments.length >= maxAttachments) {
+      addError(`Você pode anexar no máximo ${maxAttachments} arquivos por mensagem.`)
       break
     }
     const extension = file.name.split('.').pop()?.toLowerCase()
-    const mediaType = supportedImageTypes.has(file.type)
+    const imageType = supportedImageTypes.has(file.type)
       ? file.type
       : imageTypeByExtension[extension]
+    const mediaType =
+      imageType ||
+      (file.type === 'application/pdf' || extension === 'pdf'
+        ? 'application/pdf'
+        : file.type.startsWith('text/') || textExtensions.has(extension)
+          ? 'text/plain'
+          : undefined)
     if (!mediaType) {
-      addError(`${file.name || 'A imagem'} não está em PNG, JPEG, GIF ou WebP.`)
+      addError(`${file.name || 'O arquivo'} não é uma imagem, PDF ou arquivo de texto/código suportado.`)
       continue
     }
-    if (!file.size || file.size > maxImageBytes) {
-      addError(`${file.name || 'A imagem'} deve ter no máximo 5 MB.`)
+    const maxBytes =
+      mediaType === 'application/pdf'
+        ? maxPdfBytes
+        : mediaType === 'text/plain'
+          ? maxTextBytes
+          : maxImageBytes
+    if (!file.size || file.size > maxBytes) {
+      addError(`${file.name || 'O arquivo'} deve ter no máximo ${maxBytes / 1024 / 1024} MB.`)
       continue
     }
     attachments.push({
       id: crypto.randomUUID(),
       file,
       mediaType,
-      previewUrl: URL.createObjectURL(file),
+      previewUrl: imageType ? URL.createObjectURL(file) : undefined,
     })
   }
   renderAttachments()
@@ -509,7 +546,7 @@ function renderHistory(history) {
   for (const event of history) {
     if (event.type === 'assistant') addAssistantMessage(event.html, event.model)
     else if (event.type === 'activity') addActivity(event)
-    else if (event.type === 'user') addUserMessage(event.text, event.images)
+    else if (event.type === 'user') addUserMessage(event.text, event.attachments ?? event.images)
   }
   if (!history.length) {
     const note = document.createElement('div')
@@ -886,7 +923,7 @@ async function steerPrompt(text) {
   elements.prompt.style.height = 'auto'
   const row = addUserMessage(prompt, sentAttachments, 'Enviando ao turno ativo…')
   try {
-    const images = await Promise.all(
+    const payloadAttachments = await Promise.all(
       sentAttachments.map(async attachment => ({
         name: attachment.file.name,
         mediaType: attachment.mediaType,
@@ -899,7 +936,7 @@ async function steerPrompt(text) {
       body: JSON.stringify({
         prompt,
         translationModel: elements.translationModel.value,
-        images,
+        attachments: payloadAttachments,
       }),
     })
     const body = await response.json()
@@ -932,7 +969,7 @@ async function sendPrompt(text) {
   else showTyping()
 
   try {
-    const images = await Promise.all(
+    const payloadAttachments = await Promise.all(
       sentAttachments.map(async attachment => ({
         name: attachment.file.name,
         mediaType: attachment.mediaType,
@@ -947,7 +984,7 @@ async function sendPrompt(text) {
         model: elements.model.value,
         translationModel: elements.translationModel.value,
         permissionMode: elements.permissionMode.value,
-        images,
+        attachments: payloadAttachments,
       }),
     })
     if (!response.ok) {
@@ -1003,10 +1040,10 @@ elements.send.addEventListener('click', async event => {
     addError(error.message)
   }
 })
-elements.attach.addEventListener('click', () => elements.imageInput.click())
-elements.imageInput.addEventListener('change', () => {
-  addImageFiles(elements.imageInput.files)
-  elements.imageInput.value = ''
+elements.attach.addEventListener('click', () => elements.fileInput.click())
+elements.fileInput.addEventListener('change', () => {
+  addFiles(elements.fileInput.files)
+  elements.fileInput.value = ''
 })
 elements.prompt.addEventListener('paste', event => {
   const images = [...(event.clipboardData?.files ?? [])].filter(file =>
@@ -1014,7 +1051,7 @@ elements.prompt.addEventListener('paste', event => {
   )
   if (!images.length) return
   event.preventDefault()
-  addImageFiles(images)
+  addFiles(images)
 })
 elements.composer.addEventListener('dragover', event => {
   if (![...(event.dataTransfer?.items ?? [])].some(item => item.kind === 'file')) return
@@ -1029,7 +1066,7 @@ elements.composer.addEventListener('dragleave', event => {
 elements.composer.addEventListener('drop', event => {
   event.preventDefault()
   elements.composer.classList.remove('dragging')
-  addImageFiles([...(event.dataTransfer?.files ?? [])])
+  addFiles([...(event.dataTransfer?.files ?? [])])
 })
 elements.commandSearch.addEventListener('input', () => renderCommands(elements.commandSearch.value))
 elements.model.addEventListener('change', syncSelectedModel)

@@ -5,10 +5,10 @@ import {
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
   editPreview,
-  parseImageAttachments,
+  parseAttachments,
   permissionPresentation,
   permissionRules,
-  promptWithImages,
+  promptWithAttachments,
   sessionHistoryBlocks,
   sessionMessageText,
   visibleResultFallback,
@@ -75,14 +75,14 @@ describe('code change previews', () => {
   })
 })
 
-describe('image attachments', () => {
+describe('file attachments', () => {
   const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
   test('validates an image and builds a multimodal SDK user message', async () => {
-    const images = parseImageAttachments([
+    const images = parseAttachments([
       { name: 'captura.png', mediaType: 'image/png', data: pngSignature.toString('base64') },
     ])
-    const prepared = promptWithImages('Inspect this screenshot.', images)
+    const prepared = promptWithAttachments('Inspect this screenshot.', images)
     const messages = []
     for await (const message of prepared) messages.push(message)
     assert.equal(messages.length, 1)
@@ -101,7 +101,7 @@ describe('image attachments', () => {
 
   test('uses streaming input without images so the active permission mode can change', async () => {
     const messages = []
-    for await (const message of promptWithImages('Inspect the project.', [])) {
+    for await (const message of promptWithAttachments('Inspect the project.', [])) {
       messages.push(message)
     }
 
@@ -111,7 +111,7 @@ describe('image attachments', () => {
 
   test('marks steering input for immediate delivery to the active query', async () => {
     const messages = []
-    for await (const message of promptWithImages('Change direction.', [], 'now')) {
+    for await (const message of promptWithAttachments('Change direction.', [], 'now')) {
       messages.push(message)
     }
 
@@ -123,7 +123,7 @@ describe('image attachments', () => {
   test('rejects content that does not match the declared image format', () => {
     assert.throws(
       () =>
-        parseImageAttachments([
+        parseAttachments([
           {
             name: 'fake.png',
             mediaType: 'image/png',
@@ -131,6 +131,47 @@ describe('image attachments', () => {
           },
         ]),
       /does not match/,
+    )
+  })
+
+  test('sends PDFs and UTF-8 source files as native document blocks', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nexample')
+    const source = Buffer.from('const answer = 42\n', 'utf8')
+    const attachments = parseAttachments([
+      { name: 'requisitos.pdf', mediaType: 'application/pdf', data: pdf.toString('base64') },
+      { name: 'app.ts', mediaType: 'text/plain', data: source.toString('base64') },
+    ])
+    const messages = []
+    for await (const message of promptWithAttachments('Review these files.', attachments)) {
+      messages.push(message)
+    }
+
+    assert.deepEqual(messages[0]?.message.content, [
+      {
+        type: 'document',
+        title: 'requisitos.pdf',
+        source: { type: 'base64', media_type: 'application/pdf', data: pdf.toString('base64') },
+      },
+      {
+        type: 'document',
+        title: 'app.ts',
+        source: { type: 'text', media_type: 'text/plain', data: 'const answer = 42\n' },
+      },
+      { type: 'text', text: 'Review these files.' },
+    ])
+  })
+
+  test('rejects a file that only claims to be a PDF', () => {
+    assert.throws(
+      () =>
+        parseAttachments([
+          {
+            name: 'fake.pdf',
+            mediaType: 'application/pdf',
+            data: Buffer.from('not a pdf').toString('base64'),
+          },
+        ]),
+      /not a valid PDF/,
     )
   })
 })
@@ -216,6 +257,16 @@ describe('session history', () => {
               type: 'image',
               source: { type: 'base64', media_type: 'image/png', data: 'aW1hZ2U=' },
             },
+            {
+              type: 'document',
+              title: 'requirements.pdf',
+              source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' },
+            },
+            {
+              type: 'document',
+              title: 'app.ts',
+              source: { type: 'text', media_type: 'text/plain', data: 'const value = 1' },
+            },
             { type: 'text', text: 'Inspect this image' },
           ],
         },
@@ -245,7 +296,15 @@ describe('session history', () => {
       {
         type: 'user',
         text: 'Inspect this image',
-        images: [{ previewUrl: 'data:image/png;base64,aW1hZ2U=', name: 'Imagem da sessão' }],
+        attachments: [
+          {
+            previewUrl: 'data:image/png;base64,aW1hZ2U=',
+            name: 'Imagem da sessão',
+            mediaType: 'image/png',
+          },
+          { name: 'requirements.pdf', mediaType: 'application/pdf' },
+          { name: 'app.ts', mediaType: 'text/plain' },
+        ],
       },
       { type: 'assistant', text: 'I found the issue.', model: 'claude-sonnet-4-5' },
       {
