@@ -24,7 +24,7 @@ import {
   ModelTranslator,
   translationModel,
 } from './model-translator.js'
-import { createTranslationCache } from './translation-cache.js'
+import { createTranslationCache, type TranslationCache } from './translation-cache.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -33,6 +33,7 @@ const MAX_TEXT_BYTES = 2 * 1024 * 1024
 const MAX_ATTACHMENTS = 10
 const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024
 const MAX_BODY_BYTES = MAX_TOTAL_ATTACHMENT_BYTES * 1.4 + 1_000_000
+const SESSION_HISTORY_VERSION = 1
 const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
 const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 
@@ -105,6 +106,37 @@ export type SessionHistoryBlock =
     }
   | { type: 'assistant'; text: string; model?: string }
   | { type: 'activity'; toolName: string; details: string; diff?: EditPreview }
+
+export type PersistedSessionHistory = Array<Record<string, unknown>>
+
+function sessionHistoryCacheKey(sessionId: string): string {
+  return JSON.stringify(['claudebr-session-history', SESSION_HISTORY_VERSION, sessionId])
+}
+
+export async function readPersistedSessionHistory(
+  cache: TranslationCache,
+  sessionId: string,
+): Promise<PersistedSessionHistory | undefined> {
+  const serialized = await cache.get(sessionHistoryCacheKey(sessionId))
+  if (serialized === undefined) return undefined
+  try {
+    const value = JSON.parse(serialized) as unknown
+    if (!Array.isArray(value) || !value.every(event => event && typeof event === 'object')) {
+      return undefined
+    }
+    return value as PersistedSessionHistory
+  } catch {
+    return undefined
+  }
+}
+
+export async function writePersistedSessionHistory(
+  cache: TranslationCache,
+  sessionId: string,
+  history: PersistedSessionHistory,
+): Promise<void> {
+  await cache.set(sessionHistoryCacheKey(sessionId), JSON.stringify(history))
+}
 
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
@@ -503,6 +535,26 @@ export function createWebServer(config: WebConfig) {
   let busy = false
   let activeAbort: AbortController | undefined
   let activeQuery: Query | undefined
+  let activeHistorySessionId: string | undefined
+  let activeHistory: PersistedSessionHistory = []
+
+  const activateHistory = async (requestedSessionId: string): Promise<void> => {
+    if (activeHistorySessionId === requestedSessionId) return
+    activeHistory = (await readPersistedSessionHistory(translationCache, requestedSessionId)) ?? []
+    activeHistorySessionId = requestedSessionId
+  }
+
+  const appendHistory = async (
+    event: Record<string, unknown>,
+    persist = true,
+  ): Promise<void> => {
+    if (!sessionId) return
+    await activateHistory(sessionId)
+    activeHistory.push(event)
+    if (persist) {
+      await writePersistedSessionHistory(translationCache, sessionId, activeHistory)
+    }
+  }
 
   const loadCatalog = (): Promise<void> => {
     if (models.length) return Promise.resolve()
@@ -610,6 +662,8 @@ export function createWebServer(config: WebConfig) {
           return
         }
         sessionId = undefined
+        activeHistorySessionId = undefined
+        activeHistory = []
         sendJson(response, 200, { ok: true })
         return
       }
@@ -645,10 +699,10 @@ export function createWebServer(config: WebConfig) {
           return
         }
 
-        const history: Array<Record<string, unknown>> = []
-        const preferSnapshot = body.preferSnapshot === true
+        let history = await readPersistedSessionHistory(translationCache, requestedSessionId)
         let untranslatedHistoryBlocks = 0
-        if (!preferSnapshot) {
+        if (!history) {
+          history = []
           const transcript = await getSessionMessages(requestedSessionId, { dir: config.cwd })
           for (const block of sessionHistoryBlocks(transcript)) {
             if (block.type === 'activity') {
@@ -668,6 +722,7 @@ export function createWebServer(config: WebConfig) {
                 : { type: 'user', text: translated, attachments: block.attachments },
             )
           }
+          await writePersistedSessionHistory(translationCache, requestedSessionId, history)
         }
         const historyWarning =
           untranslatedHistoryBlocks > 0
@@ -675,11 +730,13 @@ export function createWebServer(config: WebConfig) {
               'foram exibidos no idioma original para evitar consumo de tokens.'
             : undefined
         sessionId = requestedSessionId
+        activeHistorySessionId = requestedSessionId
+        activeHistory = history
         translator.setFailureHandler()
         sendJson(response, 200, {
           session: selected,
           history,
-          preferSnapshot,
+          preferSnapshot: false,
           translationWarning,
           historyWarning,
           translationModel: selectedTranslationModel,
@@ -759,6 +816,14 @@ export function createWebServer(config: WebConfig) {
         }
         await translator.rememberTranslation(prompt, 'auto', 'pt', promptToTranslate)
         await activeQuery.streamInput(promptWithAttachments(prompt, attachments, 'now'))
+        await appendHistory({
+          type: 'user',
+          text: promptToTranslate,
+          attachments: attachments.map(attachment => ({
+            name: attachment.name,
+            mediaType: attachment.mediaType,
+          })),
+        })
         sendJson(response, 200, { ok: true })
         return
       }
@@ -833,6 +898,20 @@ export function createWebServer(config: WebConfig) {
           prompt = await translator.translate(promptToTranslate, 'pt', 'en')
         }
         await translator.rememberTranslation(prompt, 'auto', 'pt', promptToTranslate)
+
+        const userHistoryEvent = {
+          type: 'user',
+          text: promptToTranslate,
+          attachments: attachments.map(attachment => ({
+            name: attachment.name,
+            mediaType: attachment.mediaType,
+          })),
+        }
+        let userHistoryPersisted = false
+        if (sessionId) {
+          await appendHistory(userHistoryEvent)
+          userHistoryPersisted = true
+        }
 
         let printed = false
         try {
@@ -966,6 +1045,10 @@ export function createWebServer(config: WebConfig) {
           for await (const message of claudeQuery) {
             if ('session_id' in message && typeof message.session_id === 'string') {
               sessionId = message.session_id
+              if (!userHistoryPersisted) {
+                await appendHistory(userHistoryEvent)
+                userHistoryPersisted = true
+              }
             }
             if (message.type === 'system' && message.subtype === 'init') {
               activeModel = message.model
@@ -1015,6 +1098,11 @@ export function createWebServer(config: WebConfig) {
             if (message.type === 'system' && message.subtype === 'local_command_output') {
               const translated = await translator.translate(message.content, 'auto', 'pt')
               emit({ type: 'message', role: 'assistant', html: markdown.render(translated) })
+              await appendHistory({
+                type: 'assistant',
+                html: markdown.render(translated),
+                model: activeModel,
+              })
               printed = true
             }
             if (message.type === 'assistant') {
@@ -1028,14 +1116,21 @@ export function createWebServer(config: WebConfig) {
                     model: message.message.model,
                     requestedModel: requestedModelLabel,
                   })
+                  await appendHistory({
+                    type: 'assistant',
+                    html: markdown.render(translated),
+                    model: message.message.model,
+                  })
                   printed = true
                 } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
-                  emit({
+                  const activity = {
                     type: 'activity',
                     toolName: block.name,
                     details: toolSummary(block.input),
                     diff: editPreview(block.name, block.input),
-                  })
+                  }
+                  emit(activity)
+                  await appendHistory(activity, false)
                 }
               }
             }
@@ -1050,11 +1145,20 @@ export function createWebServer(config: WebConfig) {
                   model: activeModel,
                   requestedModel: requestedModelLabel,
                 })
+                await appendHistory({
+                  type: 'assistant',
+                  html: markdown.render(translated),
+                  model: activeModel,
+                })
               }
             }
             if (message.type === 'result' && message.subtype !== 'success') {
               emit({ type: 'error', message: message.errors.join('\n') })
             }
+          }
+          if (sessionId) {
+            await activateHistory(sessionId)
+            await writePersistedSessionHistory(translationCache, sessionId, activeHistory)
           }
           emit({ type: 'done', sessionId, permissionMode: activePermissionMode })
         } catch (error) {

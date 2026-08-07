@@ -22,9 +22,9 @@ substitui o Claude Code e não exige uma chave de API adicional.
 - retomada de sessões anteriores, equivalente a `claude --resume`;
 - retomada com Markdown, imagens, modelos, ferramentas e diffs reconstruídos com
   o mesmo visual da conversa ao vivo;
-- snapshot visual local no navegador para restaurar exatamente cores, cartões e
-  decisões das sessões usadas pela interface web;
-- imagens por arquivo, `Ctrl+V` ou arrastar e soltar;
+- histórico visual traduzido persistido no cache SQLite, sem depender do espaço
+  disponível no navegador;
+- imagens, PDFs e arquivos de texto/código por seleção ou arrastar e soltar;
 - progresso visual durante `/compact`;
 - prévia das alterações de código com remoções e adições destacadas;
 - suporte a Linux e Windows/PowerShell.
@@ -191,17 +191,18 @@ código. Linhas removidas aparecem em vermelho suave e linhas adicionadas em
 verde, usando a paleta escura da interface. A mesma prévia permanece no histórico
 do chat depois da execução.
 
-### Imagens
+### Arquivos
 
-É possível anexar uma imagem de três maneiras:
+É possível anexar arquivos pelo botão **Arquivo** ou arrastando-os para a caixa
+de mensagem. Capturas de imagem também podem ser coladas com `Ctrl+V`.
 
-- botão **Imagem**;
-- colar uma captura com `Ctrl+V`;
-- arrastar arquivos para a caixa de mensagem.
+- imagens PNG, JPEG/JPG/JFIF, GIF e WebP, com até 5 MB;
+- PDFs, com até 20 MB;
+- texto e código, como Markdown, JSON, YAML, CSV, Java, TypeScript, Python e SQL,
+  com até 2 MB.
 
-São aceitas até cinco imagens de 5 MB cada nos formatos PNG, JPEG/JPG/JFIF, GIF
-e WebP. As imagens seguem diretamente para o Claude como conteúdo multimodal;
-somente o texto é enviado ao tradutor.
+São aceitos até dez arquivos por mensagem. Eles seguem diretamente para o Claude;
+seu conteúdo não é enviado ao modelo tradutor.
 
 ### Retomar uma sessão
 
@@ -289,16 +290,13 @@ Nesse modo, o processo Windows não abre nem cria arquivo SQLite. O cache passa 
 ser obrigatório: se o contêiner estiver indisponível, o ClaudeBR interrompe a
 tradução antes de chamar o modelo, evitando consumo acidental de tokens.
 
-Os snapshots compatíveis no armazenamento do navegador continuam tendo prioridade.
-Ao retomar uma dessas sessões, o servidor nem percorre nem traduz o
-histórico novamente. O SQLite cobre retomadas sem snapshot e conserva o resultado
-para as próximas execuções. Retomar uma sessão nunca chama o modelo tradutor: se
-um trecho antigo não estiver no snapshot nem no SQLite, ele aparece no idioma
-original com um aviso, sem consumir tokens.
-
-O snapshot visual possui versão própria. Mudanças incompatíveis no formato do
-cache invalidam apenas o snapshot antigo; a conversa é reconstruída pelo SQLite e
-um novo snapshot é salvo automaticamente.
+O histórico visual traduzido é mantido no mesmo SQLite do cache e tem prioridade
+ao retomar uma sessão. Ele é atualizado assim que cada mensagem nova aparece, sem
+depender do `localStorage` do navegador. Na primeira retomada de um histórico ainda
+sem essa cópia persistente, o ClaudeBR o reconstrói somente com traduções que já
+existam no cache e salva o resultado. Retomar uma sessão nunca chama o modelo
+tradutor: um trecho antigo ausente do SQLite aparece no idioma original com um
+aviso, sem consumir tokens.
 
 Durante as interações novas, tanto cada resposta traduzida quanto a associação
 entre o prompt em inglês do transcript e o texto original em português são gravadas

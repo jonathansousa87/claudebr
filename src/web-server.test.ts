@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
+import { MemoryTranslationCache } from './translation-cache.js'
 import {
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
@@ -9,10 +10,12 @@ import {
   permissionPresentation,
   permissionRules,
   promptWithAttachments,
+  readPersistedSessionHistory,
   sessionHistoryBlocks,
   sessionMessageText,
   visibleResultFallback,
   webPermissionMode,
+  writePersistedSessionHistory,
 } from './web-server.js'
 
 describe('interactive questions', () => {
@@ -232,6 +235,19 @@ describe('plan approval', () => {
 })
 
 describe('session history', () => {
+  test('persists the rendered translated history independently from browser storage', async () => {
+    const cache = new MemoryTranslationCache()
+    const history = [
+      { type: 'user', text: 'Verifique o arquivo', attachments: [] },
+      { type: 'assistant', html: '<p>O arquivo está correto.</p>', model: 'sonnet' },
+    ]
+
+    await writePersistedSessionHistory(cache, 'session-123', history)
+
+    assert.deepEqual(await readPersistedSessionHistory(cache, 'session-123'), history)
+    assert.equal(await readPersistedSessionHistory(cache, 'another-session'), undefined)
+  })
+
   test('keeps only visible text blocks from transcript messages', () => {
     const entry = {
       message: {
