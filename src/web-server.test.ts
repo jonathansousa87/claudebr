@@ -427,6 +427,13 @@ async function withServer(overrides: Partial<Parameters<typeof createWebServer>[
     translate: false,
     resolvePermissionMode: async () => 'default',
     fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
+    createCodex: () => ({
+      probe: async () => ({ available: false, error: 'Codex desativado neste teste.' }),
+      listModels: async () => [],
+      startOrResumeThread: async () => 'codex-thread-test',
+      runTurn: async () => codexTurn(''),
+      close: () => undefined,
+    }),
     ...overrides,
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -644,6 +651,238 @@ describe('web server startup with a broken Codex', () => {
       assert.equal(response.status, 400)
       assert.match((await response.json() as { error: string }).error, /Modelo do Codex inválido/)
       assert.ok(Date.now() - started < 2_000, 'o turno não pode esperar a descoberta')
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('Impeccable web installation', () => {
+  test('reports provider installation status for the current project', async () => {
+    const running = await withServer({
+      impeccable: {
+        detect: async cwd => {
+          assert.equal(cwd, process.cwd())
+          return { installed: false, claude: true, codex: false }
+        },
+        install: async () => undefined,
+      },
+    })
+    try {
+      const response = await running.get('/api/impeccable')
+      assert.equal(response.status, 200)
+      assert.deepEqual(await response.json(), {
+        installed: false,
+        claude: true,
+        codex: false,
+        running: false,
+      })
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('streams installer progress and publishes the final status', async () => {
+    let installed = false
+    const running = await withServer({
+      impeccable: {
+        detect: async () => ({ installed, claude: installed, codex: installed }),
+        install: async (cwd, options) => {
+          assert.equal(cwd, process.cwd())
+          options.onOutput?.({ stream: 'stdout', text: 'Installing Claude and Codex\n' })
+          installed = true
+        },
+      },
+    })
+    try {
+      const response = await fetch(`${running.origin}/api/impeccable/install`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'install-impeccable' }),
+      })
+      const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+
+      assert.equal(response.status, 200)
+      assert.deepEqual(events.map(event => event.type), ['started', 'output', 'completed'])
+      assert.deepEqual(events.at(-1)?.status, { installed: true, claude: true, codex: true })
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('cancels an active installation explicitly', async () => {
+    let started!: () => void
+    const ready = new Promise<void>(resolve => { started = resolve })
+    const running = await withServer({
+      impeccable: {
+        detect: async () => ({ installed: false, claude: false, codex: false }),
+        install: async (_cwd, options) => {
+          started()
+          await new Promise<void>((_resolve, reject) => {
+            options.signal?.addEventListener('abort', () => reject(new Error('Instalação cancelada.')), { once: true })
+          })
+        },
+      },
+    })
+    try {
+      const installation = fetch(`${running.origin}/api/impeccable/install`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'install-impeccable' }),
+      })
+      await ready
+      const cancelled = await fetch(`${running.origin}/api/impeccable/cancel`, { method: 'POST' })
+      const response = await installation
+      const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+
+      assert.equal(cancelled.status, 200)
+      assert.equal(events.at(-1)?.type, 'cancelled')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('rejects a browser request that did not carry the explicit JSON confirmation', async () => {
+    let installCalls = 0
+    const running = await withServer({
+      impeccable: {
+        detect: async () => ({ installed: false, claude: false, codex: false }),
+        install: async () => { installCalls += 1 },
+      },
+    })
+    try {
+      const response = await fetch(`${running.origin}/api/impeccable/install`, { method: 'POST' })
+      assert.equal(response.status, 400)
+      assert.equal(installCalls, 0)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('code-review-graph web panel', () => {
+  const graphSnapshot = {
+    state: 'ready' as const,
+    graph: {
+      nodes: 246,
+      edges: 1776,
+      files: 13,
+      languages: ['typescript', 'javascript'],
+      lastUpdated: '2026-08-16T00:00:31',
+      builtOnBranch: 'main',
+      builtAtCommit: 'abc123',
+      currentBranch: 'main',
+      currentSha: 'abc123',
+    },
+  }
+
+  test('returns a graph snapshot without coupling it to the chat state', async () => {
+    let inspections = 0
+    const running = await withServer({
+      codeGraph: {
+        inspect: async cwd => {
+          assert.equal(cwd, process.cwd())
+          inspections += 1
+          return graphSnapshot
+        },
+        update: async () => undefined,
+      },
+    })
+    try {
+      const response = await running.get('/api/code-graph')
+
+      assert.equal(response.status, 200)
+      assert.deepEqual(await response.json(), { ...graphSnapshot, updating: false })
+      await running.get('/api/code-graph')
+      assert.equal(inspections, 2, 'cada consulta deve refletir o índice atual')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('streams an explicit update and returns the refreshed snapshot', async () => {
+    let inspections = 0
+    const running = await withServer({
+      codeGraph: {
+        inspect: async () => {
+          inspections += 1
+          return graphSnapshot
+        },
+        update: async (cwd, options) => {
+          assert.equal(cwd, process.cwd())
+          options.onOutput?.({ stream: 'stdout', text: '17 files updated\n' })
+        },
+      },
+    })
+    try {
+      const response = await fetch(`${running.origin}/api/code-graph/update`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'update-code-graph' }),
+      })
+      const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+
+      assert.equal(response.status, 200)
+      assert.deepEqual(events.map(event => event.type), ['started', 'output', 'completed'])
+      assert.deepEqual(events.at(-1)?.snapshot, graphSnapshot)
+      assert.equal(inspections, 1)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('does not update the graph without an explicit browser confirmation', async () => {
+    let updates = 0
+    const running = await withServer({
+      codeGraph: {
+        inspect: async () => graphSnapshot,
+        update: async () => { updates += 1 },
+      },
+    })
+    try {
+      const response = await fetch(`${running.origin}/api/code-graph/update`, { method: 'POST' })
+
+      assert.equal(response.status, 400)
+      assert.equal(updates, 0)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('cancels an active graph update explicitly', async () => {
+    let started!: () => void
+    const ready = new Promise<void>(resolve => { started = resolve })
+    const running = await withServer({
+      codeGraph: {
+        inspect: async () => graphSnapshot,
+        update: async (_cwd, options) => {
+          started()
+          await new Promise<void>((_resolve, reject) => {
+            options.signal?.addEventListener('abort', () => reject(new Error('Atualização cancelada.')), { once: true })
+          })
+        },
+      },
+    })
+    try {
+      const update = fetch(`${running.origin}/api/code-graph/update`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'update-code-graph' }),
+      })
+      await ready
+      const turn = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Analise o projeto.' }),
+      })
+      const cancellation = await fetch(`${running.origin}/api/code-graph/cancel`, { method: 'POST' })
+      const response = await update
+      const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line) as Record<string, unknown>)
+
+      assert.equal(turn.status, 409)
+      assert.match((await turn.json() as { error: string }).error, /grafo/i)
+      assert.equal(cancellation.status, 200)
+      assert.equal(events.at(-1)?.type, 'cancelled')
     } finally {
       await running.close()
     }

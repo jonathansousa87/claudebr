@@ -1,0 +1,53 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat >/dev/null || true; root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; [ -f \"$root/.code-review-graph/graph.db\" ] || exit 0; command -v code-review-graph >/dev/null 2>&1 || exit 0; code-review-graph update --skip-flows --repo \"$root\" || true",
+            "timeout": 30,
+            "statusMessage": "Atualizando o code-review-graph"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \".agents/skills/impeccable/scripts/hook.mjs\" ] || node \".agents/skills/impeccable/scripts/hook.mjs\"",
+            "timeout": 5,
+            "statusMessage": "Checking UI changes"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cat >/dev/null || true; root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; [ -f \"$root/.code-review-graph/graph.db\" ] || exit 0; command -v code-review-graph >/dev/null 2>&1 || exit 0; code-review-graph status --repo \"$root\" || true",
+            "timeout": 10,
+            "statusMessage": "Verificando o code-review-graph"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \".agents/skills/impeccable/scripts/hook.mjs\" ] || node \".agents/skills/impeccable/scripts/hook.mjs\"",
+            "timeout": 30,
+            "statusMessage": "Design deep pass"
+          }
+        ]
+      }
+    ]
+  }
+}

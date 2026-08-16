@@ -21,6 +21,14 @@ const elements = {
   commandList: document.querySelector('#command-list'),
   commandSearch: document.querySelector('#command-search'),
   commandCount: document.querySelector('#command-count'),
+  impeccable: document.querySelector('#impeccable-button'),
+  impeccableStatus: document.querySelector('#impeccable-status'),
+  graphButton: document.querySelector('#code-graph-button'),
+  graphStatus: document.querySelector('#code-graph-status'),
+  graphPanel: document.querySelector('#code-graph-panel'),
+  graphContent: document.querySelector('#code-graph-content'),
+  graphClose: document.querySelector('#code-graph-close'),
+  workspace: document.querySelector('#workspace'),
   backdrop: document.querySelector('#modal-backdrop'),
   modal: document.querySelector('#modal'),
   sidebar: document.querySelector('#sidebar'),
@@ -38,6 +46,9 @@ let translationWarningNode
 const codexReasoningNodes = new Map()
 let attachments = []
 let currentSessionId
+let impeccableState = { installed: false, claude: false, codex: false, running: false }
+let graphState = { loaded: false, open: false, updating: false, snapshot: undefined }
+let agentActivity = { claude: 'Aguardando nova tarefa', codex: 'Aguardando consenso' }
 const activeInteractionIds = new Set()
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const imageTypeByExtension = {
@@ -87,7 +98,249 @@ function setBusy(value) {
   elements.codexModel.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.attach.disabled = value
   elements.sessions.disabled = value
+  syncImpeccableControl()
+  syncGraphControl()
   elements.status.textContent = value ? 'Claude está trabalhando…' : 'Pronto'
+  if (value) updateAgentActivity('claude', 'Analisando a solicitação')
+  else updateAgentActivity('claude', 'Aguardando nova tarefa')
+}
+
+function syncImpeccableControl() {
+  const installed = impeccableState.installed === true
+  elements.impeccable.classList.toggle('installed', installed)
+  elements.impeccable.disabled = busy || impeccableState.running || installed
+  elements.impeccableStatus.textContent = installed
+    ? 'Instalado para Claude e Codex'
+    : impeccableState.running
+      ? 'Instalação em andamento…'
+      : impeccableState.claude || impeccableState.codex
+        ? 'Concluir instalação'
+        : 'Instalar neste projeto'
+}
+
+async function refreshImpeccableStatus() {
+  const response = await fetch('/api/impeccable')
+  const body = await response.json()
+  if (!response.ok) throw new Error(body.error || 'Não foi possível verificar o Impeccable.')
+  impeccableState = body
+  syncImpeccableControl()
+  return body
+}
+
+function syncGraphControl() {
+  const state = graphState.snapshot?.state
+  elements.graphButton.disabled = graphState.updating
+  elements.graphButton.setAttribute('aria-expanded', String(graphState.open))
+  elements.graphStatus.textContent = graphState.updating
+    ? 'Atualizando índice…'
+    : state === 'ready'
+      ? 'Índice pronto'
+      : state === 'stale'
+        ? 'Índice desatualizado'
+        : state === 'missing'
+          ? 'Índice não encontrado'
+            : state === 'error'
+              ? 'Falha ao consultar'
+              : 'Abrir análise de impacto'
+  const update = elements.graphContent.querySelector('[data-graph-update]')
+  if (update) update.disabled = busy || graphState.updating
+}
+
+function updateAgentActivity(agent, text) {
+  agentActivity[agent] = text
+  const target = elements.graphContent.querySelector(`[data-agent-activity="${agent}"]`)
+  if (target) target.textContent = text
+}
+
+function formatGraphDate(value) {
+  if (!value) return 'Data não informada'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(date)
+}
+
+function graphRisk(score = 0) {
+  if (score >= 0.75) return { label: 'Alto', tone: 'high' }
+  if (score >= 0.45) return { label: 'Médio', tone: 'medium' }
+  return { label: 'Baixo', tone: 'low' }
+}
+
+function graphFileList(files, emptyText) {
+  if (!files?.length) return `<p class="graph-empty">${escapeHtml(emptyText)}</p>`
+  return `<ul class="graph-file-list">${files.slice(0, 10).map(file => `<li><code title="${escapeHtml(file)}">${escapeHtml(file)}</code></li>`).join('')}</ul>`
+}
+
+function renderGraphPanel(snapshot = graphState.snapshot) {
+  if (!snapshot) return
+  const graph = snapshot.graph
+  const analysis = snapshot.analysis
+  if (!graph) {
+    const missing = snapshot.state === 'missing'
+    elements.graphContent.innerHTML = `
+      <div class="graph-state-message ${missing ? 'missing' : 'failure'}">
+        <strong>${missing ? 'Mapa ainda não disponível' : 'Não foi possível ler o mapa'}</strong>
+        <p>${escapeHtml(snapshot.error || 'O chat continua disponível. Tente consultar novamente.')}</p>
+        ${missing ? '<code>code-review-graph build</code>' : ''}
+        <button type="button" data-graph-retry>Consultar novamente</button>
+      </div>`
+    elements.graphContent.querySelector('[data-graph-retry]').addEventListener('click', () => refreshCodeGraph(true))
+    return
+  }
+
+  const risk = graphRisk(analysis?.riskScore)
+  const priorities = analysis?.reviewPriorities ?? []
+  const gaps = analysis?.testGaps ?? []
+  const commit = graph.builtAtCommit?.slice(0, 9) || '—'
+  const statusLabel = snapshot.state === 'stale' ? 'Desatualizado' : 'Sincronizado'
+  elements.graphContent.innerHTML = `
+    <div class="graph-index-state ${snapshot.state}">
+      <span class="graph-state-dot" aria-hidden="true"></span>
+      <div><strong>${statusLabel}</strong><small>${escapeHtml(formatGraphDate(graph.lastUpdated))}</small></div>
+      ${graphState.updating
+        ? '<button type="button" data-graph-cancel>Cancelar</button>'
+        : `<button type="button" data-graph-update ${busy ? 'disabled' : ''}>Atualizar grafo</button>`}
+    </div>
+    <dl class="graph-metrics">
+      <div><dt>Nós</dt><dd>${graph.nodes.toLocaleString('pt-BR')}</dd></div>
+      <div><dt>Arestas</dt><dd>${graph.edges.toLocaleString('pt-BR')}</dd></div>
+      <div><dt>Arquivos</dt><dd>${graph.files.toLocaleString('pt-BR')}</dd></div>
+      <div><dt>Risco</dt><dd class="risk-${risk.tone}">${risk.label} · ${(analysis?.riskScore ?? 0).toFixed(2)}</dd></div>
+    </dl>
+    <div class="graph-build-line"><span>${escapeHtml(graph.builtOnBranch || 'branch desconhecida')}</span><code title="${escapeHtml(graph.builtAtCommit)}">${escapeHtml(commit)}</code></div>
+    <section class="graph-section graph-agent-section">
+      <h3>Atividade dos agentes</h3>
+      <div class="graph-agent-row claude"><strong>Claude</strong><span data-agent-activity="claude">${escapeHtml(agentActivity.claude)}</span></div>
+      <div class="graph-agent-row codex"><strong>Codex</strong><span data-agent-activity="codex">${escapeHtml(agentActivity.codex)}</span></div>
+    </section>
+    ${snapshot.analysisError ? `<div class="graph-inline-warning"><strong>Índice disponível; análise parcial.</strong><span>${escapeHtml(snapshot.analysisError)}</span></div>` : ''}
+    ${analysis ? `
+      <section class="graph-section">
+        <div class="graph-section-heading"><h3>Alterações atuais</h3><span>${analysis.changedSymbols} símbolos</span></div>
+        ${graphFileList(analysis.changedFiles, 'Nenhum arquivo alterado detectado.')}
+      </section>
+      <section class="graph-section">
+        <div class="graph-section-heading"><h3>Raio de impacto</h3><span>${analysis.totalImpacted} nós · 2 saltos${analysis.impactTruncated ? '+' : ''}</span></div>
+        ${graphFileList(analysis.impactedFiles, 'Nenhum arquivo adicional afetado.')}
+      </section>
+      <section class="graph-section">
+        <div class="graph-section-heading"><h3>Prioridades de revisão</h3><span>${priorities.length}</span></div>
+        ${priorities.length ? `<ol class="graph-priority-list">${priorities.map(item => {
+          const itemRisk = graphRisk(item.riskScore)
+          return `<li><div><strong>${escapeHtml(item.name)}</strong><code title="${escapeHtml(item.file)}">${escapeHtml(item.file)}:${item.line}</code></div><span class="risk-${itemRisk.tone}">${item.riskScore.toFixed(2)}</span></li>`
+        }).join('')}</ol>` : '<p class="graph-empty">Nenhuma prioridade calculada.</p>'}
+      </section>
+      <section class="graph-section">
+        <div class="graph-section-heading"><h3>Testes relacionados</h3><span>${analysis.relatedTests.length}</span></div>
+        ${graphFileList(analysis.relatedTests, 'O grafo não relacionou testes às mudanças.')}
+      </section>
+      <section class="graph-section">
+        <div class="graph-section-heading"><h3>Lacunas de teste</h3><span>${gaps.length}</span></div>
+        ${gaps.length ? `<ul class="graph-gap-list">${gaps.map(gap => `<li><strong>${escapeHtml(gap.name)}</strong><code>${escapeHtml(gap.file)}:${gap.line}</code></li>`).join('')}</ul>` : '<p class="graph-empty success">Nenhuma lacuna indicada.</p>'}
+      </section>
+      ${analysis.contextSavings ? `<p class="graph-savings">Contexto poupado pelo grafo: <strong>${analysis.contextSavings.savedPercent}%</strong> · ${analysis.contextSavings.savedTokens.toLocaleString('pt-BR')} tokens estimados</p>` : ''}
+    ` : ''}
+    <pre class="graph-update-log ${graphState.updating ? '' : 'hidden'}" data-graph-log aria-live="polite"></pre>`
+
+  elements.graphContent.querySelector('[data-graph-update]')?.addEventListener('click', updateCodeGraphFromPanel)
+  elements.graphContent.querySelector('[data-graph-cancel]')?.addEventListener('click', cancelCodeGraphUpdate)
+}
+
+async function refreshCodeGraph(force = false) {
+  if (graphState.loaded && !force) return graphState.snapshot
+  elements.graphContent.innerHTML = '<div class="graph-skeleton" aria-label="Carregando mapa do código"><span></span><span></span><span></span><span></span></div>'
+  try {
+    const response = await fetch('/api/code-graph')
+    const snapshot = await response.json()
+    if (!response.ok) throw new Error(snapshot.error || 'Não foi possível consultar o mapa do código.')
+    graphState = { ...graphState, loaded: true, updating: snapshot.updating === true, snapshot }
+  } catch (error) {
+    graphState = {
+      ...graphState,
+      loaded: true,
+      snapshot: { state: 'error', error: error.message },
+    }
+  }
+  syncGraphControl()
+  renderGraphPanel()
+  return graphState.snapshot
+}
+
+async function updateCodeGraphFromPanel() {
+  if (busy || graphState.updating) return
+  graphState.updating = true
+  syncGraphControl()
+  renderGraphPanel()
+  const log = elements.graphContent.querySelector('[data-graph-log]')
+  try {
+    const response = await fetch('/api/code-graph/update', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ confirmation: 'update-code-graph' }),
+    })
+    if (!response.ok) {
+      const body = await response.json()
+      throw new Error(body.error || 'Não foi possível atualizar o grafo.')
+    }
+    await readNdjson(response, event => {
+      if (event.type === 'output' && log) {
+        log.textContent += event.text
+        log.scrollTop = log.scrollHeight
+      } else if (event.type === 'completed') {
+        graphState.snapshot = event.snapshot
+        graphState.loaded = true
+      } else if (event.type === 'failed' || event.type === 'cancelled') {
+        throw new Error(event.message || 'Atualização do grafo interrompida.')
+      }
+    })
+  } catch (error) {
+    if (log) log.textContent += `\n${error.message}`
+    graphState.snapshot = { ...graphState.snapshot, analysisError: error.message }
+  } finally {
+    graphState.updating = false
+    syncGraphControl()
+    renderGraphPanel()
+  }
+}
+
+async function cancelCodeGraphUpdate() {
+  const cancel = elements.graphContent.querySelector('[data-graph-cancel]')
+  if (cancel) {
+    cancel.disabled = true
+    cancel.textContent = 'Cancelando…'
+  }
+  try {
+    await fetch('/api/code-graph/cancel', { method: 'POST' })
+  } catch (error) {
+    if (cancel) {
+      cancel.disabled = false
+      cancel.textContent = 'Cancelar'
+    }
+    addError(error.message)
+  }
+}
+
+function setGraphPanelOpen(open) {
+  graphState.open = open
+  elements.workspace.classList.toggle('graph-open', open)
+  elements.graphPanel.setAttribute('aria-hidden', String(!open))
+  syncGraphControl()
+  if (open) void refreshCodeGraph()
+}
+
+async function readNdjson(response, onEvent) {
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) if (line.trim()) onEvent(JSON.parse(line))
+    if (done) break
+  }
+  if (buffer.trim()) onEvent(JSON.parse(buffer))
 }
 
 function removeWelcome() {
@@ -618,6 +871,100 @@ function closeModal() {
   elements.modal.replaceChildren()
 }
 
+async function showImpeccableInstaller() {
+  try {
+    await refreshImpeccableStatus()
+  } catch (error) {
+    addError(error.message)
+    return
+  }
+  if (impeccableState.installed) return
+
+  elements.modal.innerHTML = `
+    <div class="session-modal-heading">
+      <div>
+        <h2>Instalar Impeccable</h2>
+        <p class="modal-subtitle">Adiciona orientação de design ao Claude Code e ao Codex neste projeto.</p>
+      </div>
+      <button class="modal-close" type="button" aria-label="Fechar">×</button>
+    </div>
+    <div class="impeccable-project">${escapeHtml(state.cwd)}</div>
+    <ul class="impeccable-summary">
+      <li>Instala somente no projeto aberto, nunca globalmente.</li>
+      <li>Preserva skills e hooks não relacionados; não usa <code>--force</code>.</li>
+      <li>Baixa <code>impeccable@3.5.0</code> do npm e requer acesso à internet.</li>
+    </ul>
+    <pre class="impeccable-log hidden" aria-live="polite"></pre>
+    <p class="impeccable-result hidden" aria-live="polite"></p>
+    <div class="impeccable-actions">
+      <button type="button" data-impeccable-cancel class="danger hidden">Cancelar instalação</button>
+      <button type="button" data-impeccable-install class="primary">Instalar para Claude + Codex</button>
+    </div>`
+  elements.backdrop.classList.remove('hidden')
+
+  const close = elements.modal.querySelector('.modal-close')
+  const install = elements.modal.querySelector('[data-impeccable-install]')
+  const cancel = elements.modal.querySelector('[data-impeccable-cancel]')
+  const log = elements.modal.querySelector('.impeccable-log')
+  const result = elements.modal.querySelector('.impeccable-result')
+  let completed = false
+  close.addEventListener('click', closeModal)
+  cancel.addEventListener('click', async () => {
+    cancel.disabled = true
+    await fetch('/api/impeccable/cancel', { method: 'POST' })
+  })
+  install.addEventListener('click', async () => {
+    if (completed) {
+      closeModal()
+      return
+    }
+    impeccableState.running = true
+    syncImpeccableControl()
+    close.disabled = true
+    install.disabled = true
+    cancel.disabled = false
+    cancel.classList.remove('hidden')
+    log.classList.remove('hidden')
+    result.className = 'impeccable-result hidden'
+    log.textContent = 'Preparando instalação…\n'
+    try {
+      const response = await fetch('/api/impeccable/install', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'install-impeccable' }),
+      })
+      if (!response.ok) {
+        const body = await response.json()
+        throw new Error(body.error || 'Não foi possível iniciar a instalação.')
+      }
+      await readNdjson(response, event => {
+        if (event.type === 'output') {
+          log.textContent = `${log.textContent}${event.text}`.slice(-50_000)
+          log.scrollTop = log.scrollHeight
+        } else if (event.type === 'completed') {
+          impeccableState = { ...event.status, running: false }
+          completed = true
+          result.className = 'impeccable-result success'
+          result.textContent = 'Instalado. Reinicie Claude e Codex; no Codex, abra /hooks e aprove o hook deste projeto.'
+        } else if (event.type === 'failed' || event.type === 'cancelled') {
+          result.className = 'impeccable-result failure'
+          result.textContent = event.message || (event.type === 'cancelled' ? 'Instalação cancelada.' : 'A instalação falhou.')
+        }
+      })
+    } catch (error) {
+      result.className = 'impeccable-result failure'
+      result.textContent = error.message
+    } finally {
+      impeccableState.running = false
+      syncImpeccableControl()
+      close.disabled = false
+      cancel.classList.add('hidden')
+      install.disabled = false
+      install.textContent = completed ? 'Concluir' : 'Tentar novamente'
+    }
+  })
+}
+
 function resetConversation() {
   hideTyping()
   elements.conversation.replaceChildren()
@@ -1085,14 +1432,38 @@ function handleEvent(event) {
     renderModels()
   } else if (event.type === 'message') {
     addAssistantMessage(event.html, event.model, event.requestedModel)
+    updateAgentActivity('claude', 'Resposta recebida')
   }
-  else if (event.type === 'activity') addActivity(event)
-  else if (event.type === 'codex_message') addCodexMessage(event.html, event.round, event.model)
-  else if (event.type === 'codex_reasoning_delta') updateCodexReasoning(event)
-  else if (event.type === 'codex_reasoning_complete') updateCodexReasoning(event, true)
-  else if (event.type === 'codex_activity') addCodexActivity(event)
+  else if (event.type === 'activity') {
+    addActivity(event)
+    updateAgentActivity('claude', `Usando ${event.toolName}`)
+  }
+  else if (event.type === 'codex_message') {
+    addCodexMessage(event.html, event.round, event.model)
+    updateAgentActivity('codex', `Posição concluída · rodada ${event.round}`)
+  }
+  else if (event.type === 'codex_reasoning_delta') {
+    updateCodexReasoning(event)
+    updateAgentActivity('codex', `Raciocinando · rodada ${event.round}`)
+  }
+  else if (event.type === 'codex_reasoning_complete') {
+    updateCodexReasoning(event, true)
+    updateAgentActivity('codex', `Raciocínio concluído · rodada ${event.round}`)
+  }
+  else if (event.type === 'codex_activity') {
+    addCodexActivity(event)
+    updateAgentActivity('codex', `Usando ${event.name}`)
+  }
   else if (event.type === 'codex_warning') addError(`Codex: ${event.message}`)
-  else if (event.type === 'consensus') addConsensusStatus(event)
+  else if (event.type === 'consensus') {
+    addConsensusStatus(event)
+    if (event.phase === 'codex') updateAgentActivity('codex', `Analisando · rodada ${event.round}`)
+    if (event.phase === 'claude') updateAgentActivity('claude', `Revendo posição · rodada ${event.round}`)
+    if (event.phase === 'reached') {
+      updateAgentActivity('claude', 'Consenso alcançado')
+      updateAgentActivity('codex', 'Consenso alcançado')
+    }
+  }
   else if (event.type === 'compaction') updateCompaction(event)
   else if (event.type === 'translation_warning') showTranslationWarning(event)
   else if (event.type === 'interaction' && event.kind === 'permission') showPermission(event)
@@ -1110,6 +1481,8 @@ function handleEvent(event) {
     elements.activeSession.title = event.sessionId
     if (event.permissionMode) syncPermissionMode(event.permissionMode)
     if (compactionInProgress) updateCompaction({ phase: 'completed' })
+    updateAgentActivity('claude', 'Turno concluído')
+    updateAgentActivity('codex', 'Aguardando consenso')
   }
 }
 
@@ -1192,18 +1565,7 @@ async function sendPrompt(text) {
       const body = await response.json()
       throw new Error(body.error ?? 'Não foi possível conversar com o Claude.')
     }
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    while (true) {
-      const { done, value } = await reader.read()
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
-      for (const line of lines) if (line.trim()) handleEvent(JSON.parse(line))
-      if (done) break
-    }
-    if (buffer.trim()) handleEvent(JSON.parse(buffer))
+    await readNdjson(response, handleEvent)
   } catch (error) {
     if (compactionInProgress) updateCompaction({ phase: 'failed', error: error.message })
     addError(error.message)
@@ -1299,6 +1661,9 @@ elements.permissionMode.addEventListener('change', async () => {
   }
 })
 elements.sessions.addEventListener('click', showSessions)
+elements.impeccable.addEventListener('click', showImpeccableInstaller)
+elements.graphButton.addEventListener('click', () => setGraphPanelOpen(!graphState.open))
+elements.graphClose.addEventListener('click', () => setGraphPanelOpen(false))
 elements.menu.addEventListener('click', () => elements.sidebar.classList.toggle('open'))
 document.querySelectorAll('[data-prompt]').forEach(button => {
   button.addEventListener('click', () => sendPrompt(button.dataset.prompt))
@@ -1320,7 +1685,14 @@ if (state.sessionId) {
 elements.commandCount.textContent = String(commands.length)
 renderCommands()
 renderModels()
+syncGraphControl()
 if (state.catalogError) {
   elements.status.textContent = 'Não foi possível carregar os modelos'
   addError(`Catálogo do Claude Code: ${state.catalogError}`)
+}
+try {
+  await refreshImpeccableStatus()
+} catch (error) {
+  elements.impeccableStatus.textContent = 'Não foi possível verificar'
+  elements.impeccable.title = error.message
 }

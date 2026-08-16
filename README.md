@@ -16,6 +16,7 @@ substitui o Claude Code e não exige uma chave de API adicional.
 - debate opcional Claude ↔ Codex, com rodadas de contraponto até um consenso explícito;
 - retomada conjunta: cada sessão do Claude mantém sua própria thread persistente do Codex;
 - raciocínio resumido e atividades do Codex exibidos no mesmo histórico, quando disponibilizados;
+- instalação por projeto do Impeccable para Claude Code e Codex, com confirmação e progresso visível;
 - tradução em blocos para não perder contextos grandes;
 - preservação de código, caminhos, URLs, comandos e identificadores;
 - perguntas interativas do `AskUserQuestion`;
@@ -207,6 +208,49 @@ que a busca termina. Um prompt enviado antes disso roda somente com o Claude e
 avisa no chat. A disponibilidade do Codex é medida uma única vez, na abertura do
 servidor: se ele estiver ausente ou travado nesse momento, reinicie o `claudebr`
 para tentar novamente depois de resolver o problema.
+
+### Impeccable por projeto
+
+Em **Ferramentas do projeto**, na barra lateral, use **Impeccable** para instalar
+a skill de design no projeto aberto. Antes de executar qualquer comando, o
+ClaudeBR mostra o caminho que será alterado e pede confirmação. A saída do
+instalador aparece no próprio modal e a execução pode ser cancelada.
+
+A instalação equivale ao comando oficial não interativo:
+
+```text
+npx --yes impeccable@3.5.0 install -y --providers=claude,codex --scope=project
+```
+
+Ela cria a variante do Claude em `.claude/skills/impeccable` e a variante do
+Codex em `.agents/skills/impeccable`, além dos hooks locais suportados pelo
+Impeccable. O ClaudeBR não usa `--force`: configurações e hooks não relacionados
+devem ser preservados, e um manifesto inválido faz a instalação falhar em vez de
+ser substituído silenciosamente.
+
+Depois da instalação, reinicie Claude Code e Codex. No Codex, abra `/hooks` e
+aprove o hook do projeto. O botão fica desabilitado quando as duas variantes já
+estão instaladas.
+
+### Mapa do código
+
+Em **Ferramentas do projeto**, abra **Mapa do código** para consultar o índice
+local do `code-review-graph` sem sair da conversa. O painel mostra se o índice
+está sincronizado com o commit atual, data da última atualização, quantidade de
+nós, arestas e arquivos, risco das mudanças, arquivos alterados e impactados,
+prioridades de revisão, testes relacionados e lacunas de teste. A atividade de
+Claude e Codex continua identificada separadamente no mesmo painel.
+
+A consulta é somente leitura. **Atualizar grafo** é uma ação separada e
+explícita, equivalente a:
+
+```text
+code-review-graph update --repo <projeto> --brief
+```
+
+A saída fica visível durante a atualização. O ClaudeBR limita tempo e tamanho da
+resposta do processo; se a ferramenta ou o índice não estiver disponível, o
+painel explica o problema e o chat continua funcionando normalmente.
 
 ### Permissões
 

@@ -34,6 +34,18 @@ import {
   type CodexStreamEvent,
   type CodexTurnResult,
 } from './codex-app-server.js'
+import {
+  detectImpeccable,
+  installImpeccable,
+  type ImpeccableStatus,
+  type InstallOptions as ImpeccableInstallOptions,
+} from './impeccable-installer.js'
+import {
+  inspectCodeGraph,
+  updateCodeGraph,
+  type CodeGraphSnapshot,
+  type UpdateCodeGraphOptions,
+} from './code-graph.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -125,6 +137,16 @@ export type CodexDiscovery = {
   models: CodexModelInfo[]
 }
 
+export type ImpeccableService = {
+  detect(cwd: string): Promise<ImpeccableStatus>
+  install(cwd: string, options: ImpeccableInstallOptions): Promise<void>
+}
+
+export type CodeGraphService = {
+  inspect(cwd: string): Promise<CodeGraphSnapshot>
+  update(cwd: string, options: UpdateCodeGraphOptions): Promise<void>
+}
+
 type WebConfig = {
   cwd: string
   model?: string
@@ -134,6 +156,8 @@ type WebConfig = {
   createCodex?: (cwd: string) => CodexClient
   fetchClaudeCatalog?: () => Promise<ClaudeCatalog>
   resolvePermissionMode?: () => Promise<PermissionMode>
+  impeccable?: ImpeccableService
+  codeGraph?: CodeGraphService
 }
 
 type InteractionResponse = {
@@ -768,6 +792,14 @@ export function createWebServer(config: WebConfig) {
   const fetchCatalog = config.fetchClaudeCatalog ?? (() => fetchClaudeCatalogFromSdk(config))
   const resolvePermissionMode =
     config.resolvePermissionMode ?? (() => resolvePermissionModeFromSettings(config))
+  const impeccable = config.impeccable ?? {
+    detect: detectImpeccable,
+    install: installImpeccable,
+  }
+  const codeGraph = config.codeGraph ?? {
+    inspect: inspectCodeGraph,
+    update: updateCodeGraph,
+  }
   // Published atomically: `available` only appears once both the probe and the
   // model list have settled, so the client never sees an empty model picker.
   let codexState: CodexDiscovery = { status: 'checking', available: false, models: [] }
@@ -800,6 +832,15 @@ export function createWebServer(config: WebConfig) {
   let activeQuery: Query | undefined
   let activeHistorySessionId: string | undefined
   let activeHistory: PersistedSessionHistory = []
+  let impeccableAbort: AbortController | undefined
+  let codeGraphAbort: AbortController | undefined
+  let codeGraphSnapshot: CodeGraphSnapshot | undefined
+
+  const readCodeGraph = async (refresh = false): Promise<CodeGraphSnapshot> => {
+    if (!refresh && codeGraphSnapshot) return codeGraphSnapshot
+    codeGraphSnapshot = await codeGraph.inspect(config.cwd)
+    return codeGraphSnapshot
+  }
 
   const activateHistory = async (requestedSessionId: string): Promise<void> => {
     if (activeHistorySessionId === requestedSessionId) return
@@ -906,6 +947,147 @@ export function createWebServer(config: WebConfig) {
         // Polled while discovery is running. It never touches the Claude
         // catalog, so polling cannot restart the SDK.
         sendJson(response, 200, codexState)
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/impeccable') {
+        sendJson(response, 200, {
+          ...await impeccable.detect(config.cwd),
+          running: Boolean(impeccableAbort),
+        })
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/code-graph') {
+        const snapshot = codeGraphAbort && codeGraphSnapshot
+          ? codeGraphSnapshot
+          : await readCodeGraph(true)
+        sendJson(response, 200, {
+          ...snapshot,
+          updating: Boolean(codeGraphAbort),
+        })
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/api/code-graph/update') {
+        const contentType = request.headers['content-type'] ?? ''
+        if (!contentType.toLowerCase().startsWith('application/json')) {
+          sendJson(response, 400, { error: 'A atualização exige confirmação JSON explícita.' })
+          return
+        }
+        const updateRequest = await readJson(request)
+        if (updateRequest.confirmation !== 'update-code-graph') {
+          sendJson(response, 400, { error: 'Confirmação da atualização inválida.' })
+          return
+        }
+        if (busy || impeccableAbort) {
+          sendJson(response, 409, { error: 'Aguarde a atividade atual terminar antes de atualizar o grafo.' })
+          return
+        }
+        if (codeGraphAbort) {
+          sendJson(response, 409, { error: 'A atualização do grafo já está em andamento.' })
+          return
+        }
+
+        const controller = new AbortController()
+        codeGraphAbort = controller
+        response.writeHead(200, {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+        })
+        const emit = (event: Record<string, unknown>) => response.write(`${JSON.stringify(event)}\n`)
+        const disconnect = () => {
+          if (!response.writableEnded) controller.abort()
+        }
+        response.once('close', disconnect)
+        emit({ type: 'started' })
+        try {
+          await codeGraph.update(config.cwd, {
+            signal: controller.signal,
+            onOutput: event => emit({ type: 'output', ...event }),
+          })
+          const snapshot = await readCodeGraph(true)
+          emit({ type: 'completed', snapshot })
+        } catch (error) {
+          emit({
+            type: controller.signal.aborted ? 'cancelled' : 'failed',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        } finally {
+          response.removeListener('close', disconnect)
+          if (codeGraphAbort === controller) codeGraphAbort = undefined
+          response.end()
+        }
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/api/code-graph/cancel') {
+        const cancelled = Boolean(codeGraphAbort)
+        codeGraphAbort?.abort()
+        sendJson(response, 200, { ok: true, cancelled })
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/api/impeccable/install') {
+        const contentType = request.headers['content-type'] ?? ''
+        if (!contentType.toLowerCase().startsWith('application/json')) {
+          sendJson(response, 400, { error: 'A instalação exige confirmação JSON explícita.' })
+          return
+        }
+        const installationRequest = await readJson(request)
+        if (installationRequest.confirmation !== 'install-impeccable') {
+          sendJson(response, 400, { error: 'Confirmação da instalação inválida.' })
+          return
+        }
+        if (busy) {
+          sendJson(response, 409, { error: 'Aguarde o turno atual terminar antes de instalar o Impeccable.' })
+          return
+        }
+        if (impeccableAbort) {
+          sendJson(response, 409, { error: 'A instalação do Impeccable já está em andamento.' })
+          return
+        }
+        const current = await impeccable.detect(config.cwd)
+        if (current.installed) {
+          sendJson(response, 409, { error: 'O Impeccable já está instalado para Claude e Codex.' })
+          return
+        }
+
+        const controller = new AbortController()
+        impeccableAbort = controller
+        response.writeHead(200, {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-cache, no-transform',
+          connection: 'keep-alive',
+        })
+        const emit = (event: Record<string, unknown>) => response.write(`${JSON.stringify(event)}\n`)
+        const disconnect = () => {
+          if (!response.writableEnded) controller.abort()
+        }
+        response.once('close', disconnect)
+        emit({ type: 'started' })
+        try {
+          await impeccable.install(config.cwd, {
+            signal: controller.signal,
+            onOutput: event => emit({ type: 'output', ...event }),
+          })
+          const status = await impeccable.detect(config.cwd)
+          if (!status.installed) {
+            throw new Error('O instalador terminou sem instalar o Impeccable para Claude e Codex.')
+          }
+          emit({ type: 'completed', status })
+        } catch (error) {
+          emit({
+            type: controller.signal.aborted ? 'cancelled' : 'failed',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        } finally {
+          response.removeListener('close', disconnect)
+          if (impeccableAbort === controller) impeccableAbort = undefined
+          response.end()
+        }
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/api/impeccable/cancel') {
+        const cancelled = Boolean(impeccableAbort)
+        impeccableAbort?.abort()
+        sendJson(response, 200, { ok: true, cancelled })
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/sessions') {
@@ -1051,6 +1233,14 @@ export function createWebServer(config: WebConfig) {
         return
       }
       if (request.method === 'POST' && url.pathname === '/api/turn') {
+        if (impeccableAbort) {
+          sendJson(response, 409, { error: 'Aguarde a instalação do Impeccable terminar.' })
+          return
+        }
+        if (codeGraphAbort) {
+          sendJson(response, 409, { error: 'Aguarde a atualização do grafo terminar.' })
+          return
+        }
         if (busy) {
           sendJson(response, 409, { error: 'Claude is already processing a message' })
           return
@@ -1371,6 +1561,8 @@ export function createWebServer(config: WebConfig) {
   })
 
   server.on('close', () => {
+    impeccableAbort?.abort()
+    codeGraphAbort?.abort()
     codex.close()
     void translationCache.close?.()
   })
