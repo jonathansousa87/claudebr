@@ -1,12 +1,37 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
+  PORTUGUESE_RESPONSE_INSTRUCTIONS,
   Translator,
   protectTechnicalText,
   restoreTechnicalText,
   splitForTranslation,
   utf8ByteLength,
+  translateUserInput,
 } from './translator.js'
+
+describe('one-way translation flow', () => {
+  test('translates regular prompts and only the arguments of slash commands', async () => {
+    const calls: string[] = []
+    const translator = {
+      translate: async (input: string) => {
+        calls.push(input)
+        return `EN:${input}`
+      },
+    }
+
+    assert.equal(await translateUserInput(translator, 'corrija os testes'), 'EN:corrija os testes')
+    assert.equal(await translateUserInput(translator, '/review este arquivo'), '/review EN:este arquivo')
+    assert.equal(await translateUserInput(translator, '/compact'), '/compact')
+    assert.deepEqual(calls, ['corrija os testes', 'este arquivo'])
+  })
+
+  test('requires every user-facing answer and interaction in Brazilian Portuguese', () => {
+    assert.match(PORTUGUESE_RESPONSE_INSTRUCTIONS, /Always respond.*Brazilian Portuguese/)
+    assert.match(PORTUGUESE_RESPONSE_INSTRUCTIONS, /question, option label, permission description/)
+    assert.match(PORTUGUESE_RESPONSE_INSTRUCTIONS, /Never switch to English/)
+  })
+})
 
 describe('technical text protection', () => {
   test('preserves code, paths, flags, URLs and identifiers', () => {

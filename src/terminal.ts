@@ -34,19 +34,10 @@ export class TerminalInteraction {
     const answers: Record<string, string> = {}
 
     for (const question of questions) {
-      const title = await this.translator.translate(question.question, 'auto', 'pt')
-      process.stdout.write(`\n? ${title}\n`)
+      process.stdout.write(`\n? ${question.question}\n`)
 
-      const translatedOptions = await Promise.all(
-        (question.options ?? []).map(async option => ({
-          original: option,
-          label: await this.translator.translate(option.label, 'auto', 'pt'),
-          description: option.description
-            ? await this.translator.translate(option.description, 'auto', 'pt')
-            : '',
-        })),
-      )
-      translatedOptions.forEach((option, index) => {
+      const options = question.options ?? []
+      options.forEach((option, index) => {
         const detail = option.description ? ` — ${option.description}` : ''
         process.stdout.write(`  ${index + 1}) ${option.label}${detail}\n`)
       })
@@ -58,11 +49,11 @@ export class TerminalInteraction {
       const indexes = rawAnswer
         .split(',')
         .map(value => Number(value.trim()) - 1)
-        .filter(index => Number.isInteger(index) && translatedOptions[index])
+        .filter(index => Number.isInteger(index) && options[index])
 
       if (indexes.length > 0) {
         answers[question.question] = indexes
-          .map(index => translatedOptions[index]!.original.label)
+          .map(index => options[index]!.label)
           .join(', ')
       } else {
         answers[question.question] = await this.translator.translate(rawAnswer, 'pt', 'en')
@@ -109,10 +100,6 @@ export class TerminalInteraction {
   }
 
   private async printPermissionDetails(input: Record<string, unknown>): Promise<void> {
-    const shown = { ...input }
-    if (typeof shown.description === 'string') {
-      shown.description = await this.translator.translate(shown.description, 'auto', 'pt')
-    }
-    process.stdout.write(`${JSON.stringify(shown, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify(input, null, 2)}\n`)
   }
 }

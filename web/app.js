@@ -10,12 +10,14 @@ const elements = {
   status: document.querySelector('#session-status'),
   activeModel: document.querySelector('#active-model'),
   activeMode: document.querySelector('#active-mode'),
+  codexStatus: document.querySelector('#codex-status'),
   activeSession: document.querySelector('#active-session'),
   sessions: document.querySelector('#sessions-button'),
   cwd: document.querySelector('#working-directory'),
   model: document.querySelector('#model-select'),
-  translationModel: document.querySelector('#translation-model-select'),
   permissionMode: document.querySelector('#permission-mode-select'),
+  consensus: document.querySelector('#consensus-select'),
+  codexModel: document.querySelector('#codex-model-select'),
   commandList: document.querySelector('#command-list'),
   commandSearch: document.querySelector('#command-search'),
   commandCount: document.querySelector('#command-count'),
@@ -28,10 +30,12 @@ const elements = {
 let busy = false
 let commands = []
 let models = []
+let codexModels = []
 let typingNode
 let compactionNode
 let compactionInProgress = false
 let translationWarningNode
+const codexReasoningNodes = new Map()
 let attachments = []
 let currentSessionId
 const activeInteractionIds = new Set()
@@ -79,7 +83,8 @@ function setBusy(value) {
     ? '<span>Parar</span><span aria-hidden="true">■</span>'
     : '<span>Enviar</span><span aria-hidden="true">↑</span>'
   elements.model.disabled = value
-  elements.translationModel.disabled = value
+  elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
+  elements.codexModel.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.attach.disabled = value
   elements.sessions.disabled = value
   elements.status.textContent = value ? 'Claude está trabalhando…' : 'Pronto'
@@ -264,6 +269,85 @@ function addAssistantMessage(html, model, requestedModel) {
   scrollToBottom()
 }
 
+function addCodexMessage(html, round, model) {
+  hideTyping()
+  removeWelcome()
+  const row = document.createElement('div')
+  row.className = 'message-row assistant-row codex-row'
+  row.innerHTML = '<div class="avatar codex-avatar">X</div>'
+  const card = document.createElement('div')
+  card.className = 'message-card codex-message-card'
+  card.innerHTML = html
+  const badge = document.createElement('div')
+  badge.className = 'response-model codex-badge'
+  badge.textContent = `Codex${model ? ` · ${model}` : ''} · rodada ${round}`
+  card.append(badge)
+  row.append(card)
+  elements.conversation.append(row)
+  scrollToBottom()
+}
+
+function codexReasoningCard(round) {
+  let card = codexReasoningNodes.get(round)
+  if (card?.isConnected) return card
+  removeWelcome()
+  card = document.createElement('details')
+  card.className = 'codex-reasoning'
+  card.open = true
+  card.innerHTML = `
+    <summary><span class="reasoning-pulse"></span>Raciocínio disponibilizado pelo Codex · rodada ${round}</summary>
+    <section class="reasoning-section reasoning-summary"><strong>Resumo</strong><pre></pre></section>
+    <section class="reasoning-section reasoning-raw hidden"><strong>Detalhes brutos disponibilizados</strong><pre></pre></section>`
+  codexReasoningNodes.set(round, card)
+  elements.conversation.append(card)
+  return card
+}
+
+function updateCodexReasoning(event, complete = false) {
+  const card = codexReasoningCard(event.round)
+  const section = card.querySelector(event.raw ? '.reasoning-raw' : '.reasoning-summary')
+  section.classList.remove('hidden')
+  const pre = section.querySelector('pre')
+  if (complete) {
+    card.querySelector('.reasoning-summary pre').textContent = event.text || ''
+    const rawSection = card.querySelector('.reasoning-raw')
+    rawSection.querySelector('pre').textContent = event.rawText || ''
+    rawSection.classList.toggle('hidden', !event.rawText)
+    card.classList.add('completed')
+    card.querySelector('summary').lastChild.textContent = `Raciocínio do Codex · rodada ${event.round}`
+  } else {
+    pre.append(document.createTextNode(event.delta || ''))
+  }
+  scrollToBottom()
+}
+
+function addCodexActivity(event) {
+  addActivity({
+    toolName: event.name,
+    details: event.details,
+    agent: 'Codex',
+  })
+}
+
+function addConsensusStatus(event) {
+  removeWelcome()
+  const labels = {
+    preparing: 'Claude preparando a posição inicial · Codex aguardando',
+    started: `Debate Claude ↔ Codex iniciado · até ${event.rounds} rodadas`,
+    codex: `Codex analisando a posição do Claude · rodada ${event.round}`,
+    claude: `Claude revendo a posição após o Codex · rodada ${event.round}`,
+    reached: `Consenso alcançado na rodada ${event.round}`,
+    finalizing: 'Consenso alcançado · Claude concluindo pelo harness normal',
+    impasse: `Sem consenso após ${event.rounds} rodadas`,
+    unavailable: `Codex indisponível · ${event.message || 'use Somente Claude'}`,
+  }
+  const card = document.createElement('div')
+  card.className = `consensus-status ${event.phase}`
+  card.textContent = labels[event.phase] || 'Estado do debate atualizado.'
+  elements.conversation.append(card)
+  scrollToBottom()
+}
+
 function addActivity(event) {
   const details = document.createElement('details')
   details.className = 'activity-card'
@@ -274,7 +358,7 @@ function addActivity(event) {
     summary.textContent = `${event.toolName} · ${event.diff.path}`
     details.append(summary, createDiffPreview(event.diff))
   } else {
-    summary.textContent = `Claude usou ${event.toolName}`
+    summary.textContent = `${event.agent || 'Claude'} usou ${event.toolName}`
     const pre = document.createElement('pre')
     pre.textContent = event.details
     details.append(summary, pre)
@@ -377,12 +461,8 @@ function showTranslationWarning(event) {
     translationWarningNode.className = 'translation-warning'
     elements.conversation.append(translationWarningNode)
   }
-  const historyOnly = event.kind === 'history'
-  translationWarningNode.innerHTML = historyOnly
-    ? `<strong>Histórico parcialmente traduzido</strong>
-       <span>${escapeHtml(event.message)}</span>`
-    : `<strong>O modelo de tradução falhou</strong>
-       <span>${escapeHtml(event.model || elements.translationModel.value)} não concluiu esta tradução. ${escapeHtml(event.message || 'O texto original foi preservado.')}</span>`
+  translationWarningNode.innerHTML = `<strong>A tradução do prompt falhou</strong>
+    <span>O Google não concluiu a tradução para inglês. ${escapeHtml(event.message || 'O texto original foi preservado e enviado ao Claude.')}</span>`
   scrollToBottom()
 }
 
@@ -434,27 +514,81 @@ function renderModels() {
   syncSelectedModel()
 }
 
-function renderTranslationModels(defaultModel) {
-  const stored = localStorage.getItem('claudebr:translation-model')
-  const selected = stored || elements.translationModel.value || defaultModel
-  elements.translationModel.replaceChildren()
+function selectedCodexModelLabel() {
+  if (!elements.codexModel.value) {
+    const defaultModel = codexModels.find(model => model.isDefault)
+    return defaultModel?.displayName ? `${defaultModel.displayName} · padrão` : 'padrão'
+  }
+  const selected = codexModels.find(model => model.id === elements.codexModel.value)
+  return selected?.displayName || elements.codexModel.value
+}
+
+function syncCodexControls() {
+  const available = elements.consensus.dataset.available === 'true'
+  elements.codexModel.disabled = busy || !available || elements.consensus.value !== 'on'
+  if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
+}
+
+// Single place that turns a Codex discovery snapshot into interface state, so
+// "checking", "available" and "unavailable" can never disagree with each other.
+function applyCodexState(codex) {
+  const status = codex?.status || (codex?.available === true ? 'available' : 'unavailable')
+  const available = status === 'available'
+  codexModels = codex?.models ?? []
+  elements.consensus.dataset.available = String(available)
+  elements.codexStatus.classList.toggle('unavailable', !available)
+  elements.codexStatus.textContent = available
+    ? 'Disponível · padrão · somente leitura'
+    : status === 'checking'
+      ? 'Verificando…'
+      : 'Indisponível'
+  elements.codexStatus.title = available
+    ? 'A mesma thread do Codex será retomada junto com a sessão do Claude.'
+    : status === 'checking'
+      ? 'Procurando o Codex; o modo Somente Claude já está disponível.'
+      : codex?.error || 'Codex não encontrado.'
+  // While checking, the selector stays disabled, so the saved preference is
+  // only applied once discovery settles and cannot overwrite a user choice.
+  if (status !== 'checking') {
+    const savedConsensus = localStorage.getItem('claudebr:consensus')
+    elements.consensus.value = available && savedConsensus !== 'off' ? 'on' : 'off'
+  }
+  elements.consensus.disabled = !available
+  renderCodexModels()
+  return status
+}
+
+async function pollCodexState() {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    let snapshot
+    try {
+      snapshot = await fetch('/api/codex').then(response => response.json())
+    } catch {
+      return
+    }
+    if (applyCodexState(snapshot) !== 'checking') return
+  }
+}
+
+function renderCodexModels() {
+  const saved = localStorage.getItem('claudebr:codex-model') || ''
+  elements.codexModel.replaceChildren()
   const defaultOption = document.createElement('option')
-  defaultOption.value = 'default'
-  defaultOption.textContent = 'Padrão do settings.json'
-  elements.translationModel.append(defaultOption)
-  for (const model of models) {
-    if (!model.value || model.value === 'default') continue
+  defaultOption.value = ''
+  defaultOption.textContent = 'Padrão do Codex'
+  elements.codexModel.append(defaultOption)
+  for (const model of codexModels) {
     const option = document.createElement('option')
-    option.value = model.value
-    option.textContent = model.displayName || model.value
-    option.title = model.description || model.resolvedModel || model.value
-    elements.translationModel.append(option)
+    option.value = model.id
+    option.textContent = model.displayName || model.id
+    if (model.isDefault) option.textContent += ' · padrão'
+    elements.codexModel.append(option)
   }
-  if ([...elements.translationModel.options].some(option => option.value === selected)) {
-    elements.translationModel.value = selected
-  } else if (defaultModel) {
-    elements.translationModel.value = defaultModel
+  if ([...elements.codexModel.options].some(option => option.value === saved)) {
+    elements.codexModel.value = saved
   }
+  syncCodexControls()
 }
 
 function syncSelectedModel() {
@@ -489,6 +623,7 @@ function resetConversation() {
   elements.conversation.replaceChildren()
   elements.welcome = null
   translationWarningNode = undefined
+  codexReasoningNodes.clear()
 }
 
 function sessionTitle(session) {
@@ -501,6 +636,10 @@ function renderHistory(history) {
     if (event.type === 'assistant') addAssistantMessage(event.html, event.model)
     else if (event.type === 'activity') addActivity(event)
     else if (event.type === 'user') addUserMessage(event.text, event.attachments ?? event.images)
+    else if (event.type === 'codex_message') addCodexMessage(event.html, event.round, event.model)
+    else if (event.type === 'codex_reasoning') updateCodexReasoning(event, true)
+    else if (event.type === 'codex_activity') addCodexActivity(event)
+    else if (event.type === 'consensus') addConsensusStatus(event)
   }
   if (!history.length) {
     const note = document.createElement('div')
@@ -514,23 +653,12 @@ async function resumeSession(sessionId) {
   const response = await fetch('/api/sessions/resume', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      sessionId,
-      translationModel: elements.translationModel.value,
-    }),
+    body: JSON.stringify({ sessionId }),
   })
   const body = await response.json()
   if (!response.ok) throw new Error(body.error || 'Não foi possível retomar a sessão.')
   renderHistory(body.history)
   currentSessionId = sessionId
-  if (body.translationWarning) {
-    showTranslationWarning({
-      model: body.translationModel,
-      message: body.translationWarning,
-    })
-  } else if (body.historyWarning) {
-    showTranslationWarning({ kind: 'history', message: body.historyWarning })
-  }
   elements.activeSession.textContent = sessionTitle(body.session)
   elements.activeSession.title = sessionTitle(body.session)
   elements.status.textContent = 'Sessão retomada · envie uma mensagem para continuar'
@@ -640,7 +768,7 @@ function createInteractionCard(event, kind) {
 function finishInteraction(card, event, message, state = 'answered') {
   activeInteractionIds.delete(event.id)
   card.classList.add('interaction-resolved', state)
-  card.querySelectorAll('button, input').forEach(control => {
+  card.querySelectorAll('button, input, select, textarea').forEach(control => {
     control.disabled = true
   })
   const result = document.createElement('div')
@@ -661,7 +789,7 @@ function expireActiveInteractions(message = 'Interação encerrada.') {
     const card = elements.conversation.querySelector(`[data-interaction-id="${CSS.escape(id)}"]`)
     if (!card) continue
     card.classList.add('interaction-resolved', 'expired')
-    card.querySelectorAll('button, input').forEach(control => {
+    card.querySelectorAll('button, input, select, textarea').forEach(control => {
       control.disabled = true
     })
     const result = document.createElement('div')
@@ -829,6 +957,121 @@ function showQuestions(event) {
   scrollToBottom()
 }
 
+function showCodexElicitation(event) {
+  const card = createInteractionCard(event, 'codex-elicitation')
+  const form = document.createElement('form')
+  const heading = document.createElement('div')
+  heading.className = 'interaction-heading'
+  heading.innerHTML = `
+    <div>
+      <h2>O Codex precisa de uma resposta</h2>
+      <p class="interaction-subtitle"></p>
+    </div>
+    <button class="interaction-close" type="button" data-elicitation-cancel aria-label="Não responder">×</button>`
+  heading.querySelector('.interaction-subtitle').textContent = `${event.serverName}: ${event.message}`
+  form.append(heading)
+
+  if (event.mode === 'url' && event.url) {
+    const link = document.createElement('a')
+    link.className = 'elicitation-url'
+    link.href = event.url
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.textContent = 'Abrir página solicitada pelo servidor MCP'
+    form.append(link)
+  }
+
+  const schema = event.requestedSchema && typeof event.requestedSchema === 'object'
+    ? event.requestedSchema
+    : {}
+  const properties = schema.properties && typeof schema.properties === 'object'
+    ? schema.properties
+    : {}
+  const required = new Set(Array.isArray(schema.required) ? schema.required : [])
+
+  for (const [name, rawDefinition] of Object.entries(properties)) {
+    const definition = rawDefinition && typeof rawDefinition === 'object' ? rawDefinition : {}
+    const block = document.createElement('label')
+    block.className = 'elicitation-field'
+    const title = document.createElement('strong')
+    title.textContent = definition.title || name
+    block.append(title)
+    if (definition.description) {
+      const description = document.createElement('span')
+      description.textContent = definition.description
+      block.append(description)
+    }
+
+    let input
+    if (Array.isArray(definition.enum)) {
+      input = document.createElement('select')
+      for (const value of definition.enum) {
+        const option = document.createElement('option')
+        option.value = String(value)
+        option.textContent = String(value)
+        input.append(option)
+      }
+    } else if (definition.type === 'boolean') {
+      input = document.createElement('select')
+      input.innerHTML = '<option value="true">Sim</option><option value="false">Não</option>'
+    } else {
+      input = document.createElement('input')
+      input.type = definition.type === 'integer' || definition.type === 'number' ? 'number' : 'text'
+      if (definition.default !== undefined) input.value = String(definition.default)
+    }
+    input.dataset.elicitationKey = name
+    input.dataset.elicitationType = definition.type || 'string'
+    input.required = required.has(name)
+    block.append(input)
+    form.append(block)
+  }
+
+  const actions = document.createElement('div')
+  actions.className = 'interaction-actions'
+  actions.innerHTML = `
+    <button class="danger" type="button" data-elicitation-cancel>Não responder</button>
+    <button class="primary" type="submit">Continuar</button>`
+  form.append(actions)
+
+  form.querySelectorAll('[data-elicitation-cancel]').forEach(button => {
+    button.addEventListener('click', async () => {
+      form.querySelectorAll('button').forEach(control => { control.disabled = true })
+      try {
+        await replyToInteraction(event.id, { choice: 'deny' })
+        finishInteraction(card, event, 'Pergunta do Codex recusada.', 'denied')
+      } catch (error) {
+        addError(error.message)
+        finishInteraction(card, event, 'Esta pergunta não está mais disponível.', 'expired')
+      }
+    })
+  })
+  form.addEventListener('submit', async submitEvent => {
+    submitEvent.preventDefault()
+    form.querySelectorAll('button').forEach(control => { control.disabled = true })
+    const content = {}
+    for (const input of form.querySelectorAll('[data-elicitation-key]')) {
+      let value = input.value
+      if (input.dataset.elicitationType === 'boolean') value = value === 'true'
+      else if (input.dataset.elicitationType === 'integer') value = Number.parseInt(value, 10)
+      else if (input.dataset.elicitationType === 'number') value = Number(value)
+      content[input.dataset.elicitationKey] = value
+    }
+    try {
+      await replyToInteraction(event.id, {
+        choice: 'once',
+        content: event.mode === 'url' ? null : content,
+      })
+      finishInteraction(card, event, 'Resposta enviada ao Codex.')
+    } catch (error) {
+      addError(error.message)
+      finishInteraction(card, event, 'Esta pergunta não está mais disponível.', 'expired')
+    }
+  })
+  card.append(form)
+  enableArrowNavigation(form, '[data-elicitation-key]')
+  scrollToBottom()
+}
+
 function handleEvent(event) {
   if (event.type === 'metadata') {
     elements.activeModel.textContent = event.model
@@ -844,10 +1087,17 @@ function handleEvent(event) {
     addAssistantMessage(event.html, event.model, event.requestedModel)
   }
   else if (event.type === 'activity') addActivity(event)
+  else if (event.type === 'codex_message') addCodexMessage(event.html, event.round, event.model)
+  else if (event.type === 'codex_reasoning_delta') updateCodexReasoning(event)
+  else if (event.type === 'codex_reasoning_complete') updateCodexReasoning(event, true)
+  else if (event.type === 'codex_activity') addCodexActivity(event)
+  else if (event.type === 'codex_warning') addError(`Codex: ${event.message}`)
+  else if (event.type === 'consensus') addConsensusStatus(event)
   else if (event.type === 'compaction') updateCompaction(event)
   else if (event.type === 'translation_warning') showTranslationWarning(event)
   else if (event.type === 'interaction' && event.kind === 'permission') showPermission(event)
   else if (event.type === 'interaction' && event.kind === 'question') showQuestions(event)
+  else if (event.type === 'interaction' && event.kind === 'codex_elicitation') showCodexElicitation(event)
   else if (event.type === 'status') elements.status.textContent = event.text
   else if (event.type === 'permission_mode') syncPermissionMode(event.permissionMode)
   else if (event.type === 'error') {
@@ -885,12 +1135,12 @@ async function steerPrompt(text) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         prompt,
-        translationModel: elements.translationModel.value,
         attachments: payloadAttachments,
       }),
     })
     const body = await response.json()
     if (!response.ok) throw new Error(body.error || 'Não foi possível enviar ao turno ativo.')
+    if (body.translationWarning) showTranslationWarning({ message: body.translationWarning })
     row.querySelector('.delivery-label').textContent = 'Enviada ao turno ativo'
     elements.status.textContent = 'Mensagem incorporada · Claude continua trabalhando…'
   } catch (error) {
@@ -932,8 +1182,9 @@ async function sendPrompt(text) {
       body: JSON.stringify({
         prompt,
         model: elements.model.value,
-        translationModel: elements.translationModel.value,
         permissionMode: elements.permissionMode.value,
+        consensus: elements.consensus.value === 'on',
+        codexModel: elements.codexModel.value,
         attachments: payloadAttachments,
       }),
     })
@@ -1019,8 +1270,13 @@ elements.composer.addEventListener('drop', event => {
 })
 elements.commandSearch.addEventListener('input', () => renderCommands(elements.commandSearch.value))
 elements.model.addEventListener('change', syncSelectedModel)
-elements.translationModel.addEventListener('change', () => {
-  localStorage.setItem('claudebr:translation-model', elements.translationModel.value)
+elements.consensus.addEventListener('change', () => {
+  localStorage.setItem('claudebr:consensus', elements.consensus.value)
+  syncCodexControls()
+})
+elements.codexModel.addEventListener('change', () => {
+  localStorage.setItem('claudebr:codex-model', elements.codexModel.value)
+  syncCodexControls()
 })
 elements.permissionMode.addEventListener('change', async () => {
   const previousMode = elements.activeMode.dataset.mode || 'default'
@@ -1055,6 +1311,7 @@ elements.cwd.title = state.cwd
 commands = state.commands ?? []
 models = state.models ?? []
 syncPermissionMode(state.permissionMode || 'default')
+if (applyCodexState(state.codex) === 'checking') void pollCodexState()
 if (state.sessionId) {
   currentSessionId = state.sessionId
   elements.activeSession.textContent = `Sessão ${state.sessionId.slice(0, 8)}`
@@ -1063,7 +1320,6 @@ if (state.sessionId) {
 elements.commandCount.textContent = String(commands.length)
 renderCommands()
 renderModels()
-renderTranslationModels(state.translationModel)
 if (state.catalogError) {
   elements.status.textContent = 'Não foi possível carregar os modelos'
   addError(`Catálogo do Claude Code: ${state.catalogError}`)

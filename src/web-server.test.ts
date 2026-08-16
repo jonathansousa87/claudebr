@@ -1,22 +1,68 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ModelInfo, PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import type { AddressInfo } from 'node:net'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
+import { CodexAppServer, type CodexTurnResult } from './codex-app-server.js'
 import { MemoryTranslationCache } from './translation-cache.js'
 import {
+  createWebServer,
+  runConsensusDebate,
+  type ConsensusDebate,
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
+  codexElicitationResult,
+  consensusPreparationPrompt,
   editPreview,
   parseAttachments,
   permissionPresentation,
   permissionRules,
   promptWithAttachments,
+  readCodexThreadMapping,
   readPersistedSessionHistory,
+  requestedCodexModel,
   sessionHistoryBlocks,
   sessionMessageText,
   visibleResultFallback,
   webPermissionMode,
+  writeCodexThreadMapping,
   writePersistedSessionHistory,
 } from './web-server.js'
+
+describe('Claude and Codex orchestration', () => {
+  test('keeps Codex startup under the server orchestrator', () => {
+    const prompt = consensusPreparationPrompt('Revise as alterações atuais.')
+
+    assert.match(prompt, /não execute nem invoque o comando `codex`/i)
+    assert.match(prompt, /orquestrador iniciará o Codex/i)
+    assert.match(prompt, /TAREFA DO USUÁRIO:\nRevise as alterações atuais\./)
+  })
+
+  test('accepts only Codex models advertised by app-server', () => {
+    const models = [{ id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true }]
+
+    assert.equal(requestedCodexModel('', models), undefined)
+    assert.equal(requestedCodexModel('gpt-5.6-sol', models), 'gpt-5.6-sol')
+    assert.throws(() => requestedCodexModel('modelo-inexistente', models), /Modelo do Codex inválido/)
+  })
+
+  test('maps browser answers to the Codex elicitation protocol without granting permissions', () => {
+    assert.deepEqual(codexElicitationResult({ choice: 'once', content: { scope: 'current' } }), {
+      action: 'accept',
+      content: { scope: 'current' },
+    })
+    assert.deepEqual(codexElicitationResult({ choice: 'deny' }), {
+      action: 'decline',
+      content: null,
+    })
+    assert.deepEqual(codexElicitationResult({ choice: 'once', content: null }), {
+      action: 'accept',
+      content: null,
+    })
+  })
+})
 
 describe('interactive questions', () => {
   test('forces AskUserQuestion through the web permission callback in every mode', async () => {
@@ -212,6 +258,19 @@ describe('web permission scopes', () => {
   })
 })
 
+describe('Codex thread mapping', () => {
+  test('maps one persistent Codex thread to each Claude session', async () => {
+    const cache = new MemoryTranslationCache()
+
+    await writeCodexThreadMapping(cache, 'claude-session-a', 'codex-thread-a')
+    await writeCodexThreadMapping(cache, 'claude-session-b', 'codex-thread-b')
+
+    assert.equal(await readCodexThreadMapping(cache, 'claude-session-a'), 'codex-thread-a')
+    assert.equal(await readCodexThreadMapping(cache, 'claude-session-b'), 'codex-thread-b')
+    assert.equal(await readCodexThreadMapping(cache, 'claude-session-c'), undefined)
+  })
+})
+
 describe('plan approval', () => {
   test('renders ExitPlanMode Markdown instead of escaped JSON', () => {
     const presentation = permissionPresentation('ExitPlanMode', {
@@ -235,7 +294,7 @@ describe('plan approval', () => {
 })
 
 describe('session history', () => {
-  test('persists the rendered translated history independently from browser storage', async () => {
+  test('persists the rendered history independently from browser storage', async () => {
     const cache = new MemoryTranslationCache()
     const history = [
       { type: 'user', text: 'Verifique o arquivo', attachments: [] },
@@ -337,5 +396,256 @@ describe('session history', () => {
         },
       },
     ])
+  })
+})
+
+/** A Codex process that accepts the handshake and then goes silent. */
+function unresponsiveCodexProcess(): ChildProcessWithoutNullStreams {
+  const child = new EventEmitter() as EventEmitter & {
+    stdin: PassThrough
+    stdout: PassThrough
+    stderr: PassThrough
+    kill: () => boolean
+  }
+  child.stdin = new PassThrough()
+  child.stdout = new PassThrough()
+  child.stderr = new PassThrough()
+  child.kill = () => true
+  child.stdin.resume()
+  return child as unknown as ChildProcessWithoutNullStreams
+}
+
+type RunningServer = {
+  origin: string
+  get: (path: string) => Promise<Response>
+  close: () => Promise<void>
+}
+
+async function withServer(overrides: Partial<Parameters<typeof createWebServer>[0]>): Promise<RunningServer> {
+  const server = createWebServer({
+    cwd: process.cwd(),
+    translate: false,
+    resolvePermissionMode: async () => 'default',
+    fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
+    ...overrides,
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  const origin = `http://127.0.0.1:${port}`
+  return {
+    origin,
+    get: path => fetch(`${origin}${path}`),
+    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+  }
+}
+
+function codexTurn(text: string): CodexTurnResult {
+  return { text, reasoning: '', rawReasoning: '', status: 'completed' }
+}
+
+type DebateRecord = {
+  phases: string[]
+  claudePrompts: string[]
+  codexPrompts: string[]
+  debate: ConsensusDebate
+}
+
+function recordedDebate(
+  replies: string[],
+  overrides: Partial<ConsensusDebate> = {},
+): DebateRecord {
+  const phases: string[] = []
+  const claudePrompts: string[] = []
+  const codexPrompts: string[] = []
+  return {
+    phases,
+    claudePrompts,
+    codexPrompts,
+    debate: {
+      codex: {
+        startOrResumeThread: async () => 'codex-thread-1',
+        runTurn: async (_threadId, prompt) => {
+          codexPrompts.push(prompt)
+          return codexTurn(replies[codexPrompts.length - 1] ?? replies[replies.length - 1] ?? '')
+        },
+      },
+      cache: new MemoryTranslationCache(),
+      sessionId: 'sessao-claude',
+      prompt: 'Revise as alterações atuais.',
+      claudePosition: 'Posição inicial do Claude.',
+      runClaudeRound: async prompt => {
+        claudePrompts.push(prompt)
+        return `Posição revisada ${claudePrompts.length}`
+      },
+      emit: event => {
+        if (event.type === 'consensus') phases.push(String(event.phase))
+      },
+      appendHistory: async () => undefined,
+      requestElicitation: async () => ({}),
+      ...overrides,
+    },
+  }
+}
+
+describe('Claude and Codex consensus loop', () => {
+  test('finishes the original task once Codex agrees', async () => {
+    const recorded = recordedDebate(['Concordo com a solução.\nCONSENSO: SIM'])
+
+    await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(recorded.phases, ['started', 'codex', 'reached', 'finalizing'])
+    assert.equal(recorded.codexPrompts.length, 1)
+    assert.equal(recorded.claudePrompts.length, 1)
+    assert.match(recorded.claudePrompts[0] ?? '', /chegaram a consenso/)
+  })
+
+  test('stops at an impasse after three rounds instead of faking agreement', async () => {
+    const recorded = recordedDebate(['Ainda discordo.\nCONSENSO: NÃO'])
+
+    await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(recorded.phases, [
+      'started', 'codex', 'claude', 'codex', 'claude', 'codex', 'impasse',
+    ])
+    assert.equal(recorded.codexPrompts.length, 3)
+    // Two revision rounds, and no round that concludes the user's task.
+    assert.equal(recorded.claudePrompts.length, 2)
+    assert.equal(recorded.claudePrompts.some(prompt => /chegaram a consenso/.test(prompt)), false)
+  })
+
+  test('resumes the Codex thread already mapped to the Claude session', async () => {
+    const cache = new MemoryTranslationCache()
+    await writeCodexThreadMapping(cache, 'sessao-claude', 'codex-thread-antiga')
+    const requested: Array<string | undefined> = []
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      cache,
+      codex: {
+        startOrResumeThread: async threadId => {
+          requested.push(threadId)
+          return threadId ?? 'codex-thread-nova'
+        },
+        runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
+      },
+    })
+
+    await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(requested, ['codex-thread-antiga'])
+    assert.equal(await readCodexThreadMapping(cache, 'sessao-claude'), 'codex-thread-antiga')
+  })
+
+  test('persists the replacement thread when Codex refuses the mapped one', async () => {
+    const cache = new MemoryTranslationCache()
+    await writeCodexThreadMapping(cache, 'sessao-claude', 'codex-thread-antiga')
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      cache,
+      codex: {
+        startOrResumeThread: async () => 'codex-thread-nova',
+        runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
+      },
+    })
+
+    await runConsensusDebate(recorded.debate)
+
+    assert.equal(await readCodexThreadMapping(cache, 'sessao-claude'), 'codex-thread-nova')
+  })
+})
+
+describe('web server startup with a broken Codex', () => {
+  test('serves the initial state without waiting for Codex discovery', async () => {
+    let catalogLoads = 0
+    // The production request timeout: the endpoint must be fast because it does
+    // not wait for discovery, not because the timeout was shortened.
+    const running = await withServer({
+      createCodex: () => new CodexAppServer(process.cwd(), unresponsiveCodexProcess),
+      fetchClaudeCatalog: async () => {
+        catalogLoads += 1
+        return { commands: [], models: [{ value: 'default', displayName: 'Padrão' } as unknown as ModelInfo] }
+      },
+    })
+    try {
+      const started = Date.now()
+      const response = await running.get('/api/state')
+      const state = (await response.json()) as { codex: { status: string; models: unknown[] } }
+
+      assert.equal(response.status, 200)
+      assert.equal(state.codex.status, 'checking')
+      assert.deepEqual(state.codex.models, [])
+      assert.ok(Date.now() - started < 2_000, 'a carga inicial não pode esperar a descoberta')
+
+      // Polling uses /api/codex, which never touches the Claude catalog.
+      const polled = await running.get('/api/codex')
+      assert.equal((await polled.json() as { status: string }).status, 'checking')
+      assert.equal(catalogLoads, 1)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('reports the settled Codex snapshot on /api/codex', async () => {
+    const running = await withServer({
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true }],
+        startOrResumeThread: async () => 'codex-thread-1',
+        runTurn: async () => codexTurn(''),
+        close: () => undefined,
+      }),
+    })
+    try {
+      const settled = (await (await running.get('/api/codex')).json()) as {
+        status: string
+        available: boolean
+        models: Array<{ id: string }>
+      }
+
+      assert.equal(settled.status, 'available')
+      assert.equal(settled.available, true)
+      // available is only published once the model list settled with it.
+      assert.deepEqual(settled.models.map(model => model.id), ['gpt-5.6-sol'])
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('keeps the configured permission mode when the Claude catalog fails', async () => {
+    const running = await withServer({
+      resolvePermissionMode: async () => 'plan',
+      fetchClaudeCatalog: async () => {
+        throw new Error('Claude Code não respondeu.')
+      },
+    })
+    try {
+      const response = await running.get('/api/state')
+      const state = (await response.json()) as { permissionMode: string; catalogError?: string }
+
+      assert.equal(response.status, 200)
+      assert.equal(state.permissionMode, 'plan')
+      assert.match(state.catalogError ?? '', /não respondeu/)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('validates a turn without waiting for Codex discovery', async () => {
+    const running = await withServer({
+      createCodex: () => new CodexAppServer(process.cwd(), unresponsiveCodexProcess),
+    })
+    try {
+      const started = Date.now()
+      const response = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Revise o projeto.', codexModel: 'modelo-inexistente' }),
+      })
+
+      // Rejected before any Claude query starts, so this proves the handler no
+      // longer awaits discovery; it does not exercise a full turn.
+      assert.equal(response.status, 400)
+      assert.match((await response.json() as { error: string }).error, /Modelo do Codex inválido/)
+      assert.ok(Date.now() - started < 2_000, 'o turno não pode esperar a descoberta')
+    } finally {
+      await running.close()
+    }
   })
 })

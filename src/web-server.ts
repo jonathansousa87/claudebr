@@ -20,11 +20,20 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import {
-  DEFAULT_TRANSLATION_MODEL,
-  ModelTranslator,
-  translationModel,
-} from './model-translator.js'
+  PORTUGUESE_RESPONSE_INSTRUCTIONS,
+  Translator,
+  translateUserInput,
+} from './translator.js'
 import { createTranslationCache, type TranslationCache } from './translation-cache.js'
+import {
+  CodexAppServer,
+  extractConsensus,
+  type CodexModelInfo,
+  type CodexServerRequest,
+  type CodexServerRequestHandler,
+  type CodexStreamEvent,
+  type CodexTurnResult,
+} from './codex-app-server.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -34,8 +43,28 @@ const MAX_ATTACHMENTS = 10
 const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024
 const MAX_BODY_BYTES = MAX_TOTAL_ATTACHMENT_BYTES * 1.4 + 1_000_000
 const SESSION_HISTORY_VERSION = 1
+const CODEX_THREAD_MAPPING_VERSION = 1
+const MAX_CONSENSUS_ROUNDS = 3
 const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
 const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
+
+export function consensusPreparationPrompt(prompt: string): string {
+  return 'Antes de executar ou concluir a tarefa, formule uma posição técnica completa para debater com o ' +
+    'Codex. Investigue o projeto com as ferramentas de leitura necessárias, mas não edite arquivos nesta ' +
+    'etapa. Não execute nem invoque o comando `codex`, o Codex CLI ou o app-server por ferramentas: o ' +
+    'orquestrador iniciará o Codex automaticamente depois que sua posição estiver pronta. Explicite a solução ' +
+    'proposta, riscos, evidências e validações. Responda em português do Brasil.\n\n' +
+    `TAREFA DO USUÁRIO:\n${prompt}`
+}
+
+export function requestedCodexModel(value: unknown, models: CodexModelInfo[]): string | undefined {
+  if (value === undefined || value === '') return undefined
+  if (typeof value !== 'string') throw new Error('Modelo do Codex inválido.')
+  const selected = value.trim()
+  if (!selected) return undefined
+  if (!models.some(model => model.id === selected)) throw new Error('Modelo do Codex inválido.')
+  return selected
+}
 
 type ImageMediaType = (typeof IMAGE_MEDIA_TYPES)[number]
 
@@ -68,18 +97,55 @@ export async function askUserQuestionPermissionHook(): Promise<HookJSONOutput> {
   }
 }
 
+/** The part of CodexAppServer the web server actually depends on. */
+export type CodexClient = {
+  probe(signal?: AbortSignal): Promise<{ available: boolean; error?: string }>
+  listModels(signal?: AbortSignal): Promise<CodexModelInfo[]>
+  startOrResumeThread(threadId?: string, signal?: AbortSignal): Promise<string>
+  runTurn(
+    threadId: string,
+    prompt: string,
+    onEvent: (event: CodexStreamEvent) => void,
+    signal?: AbortSignal,
+    model?: string,
+    onRequest?: CodexServerRequestHandler,
+  ): Promise<CodexTurnResult>
+  close(): void
+}
+
+export type ClaudeCatalog = {
+  commands: SlashCommand[]
+  models: ModelInfo[]
+}
+
+export type CodexDiscovery = {
+  status: 'checking' | 'available' | 'unavailable'
+  available: boolean
+  error?: string
+  models: CodexModelInfo[]
+}
+
 type WebConfig = {
   cwd: string
   model?: string
-  translationModel?: string
   translationCacheUrl?: string
   translate: boolean
+  // Seams for tests: all default to the real Codex and Claude integrations.
+  createCodex?: (cwd: string) => CodexClient
+  fetchClaudeCatalog?: () => Promise<ClaudeCatalog>
+  resolvePermissionMode?: () => Promise<PermissionMode>
 }
 
 type InteractionResponse = {
   choice?: 'once' | 'session' | 'always' | 'deny'
   reason?: string
   answers?: Array<{ selected?: number[]; text?: string }>
+  content?: Record<string, unknown> | null
+}
+
+export function codexElicitationResult(response: InteractionResponse): Record<string, unknown> {
+  if (response.choice === 'deny') return { action: 'decline', content: null }
+  return { action: 'accept', content: response.content === null ? null : response.content ?? {} }
 }
 
 export function cancelledQuestionResult(
@@ -111,6 +177,26 @@ export type PersistedSessionHistory = Array<Record<string, unknown>>
 
 function sessionHistoryCacheKey(sessionId: string): string {
   return JSON.stringify(['claudebr-session-history', SESSION_HISTORY_VERSION, sessionId])
+}
+
+function codexThreadCacheKey(sessionId: string): string {
+  return JSON.stringify(['claudebr-codex-thread', CODEX_THREAD_MAPPING_VERSION, sessionId])
+}
+
+export async function readCodexThreadMapping(
+  cache: TranslationCache,
+  sessionId: string,
+): Promise<string | undefined> {
+  const value = await cache.get(codexThreadCacheKey(sessionId))
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+export async function writeCodexThreadMapping(
+  cache: TranslationCache,
+  sessionId: string,
+  threadId: string,
+): Promise<void> {
+  await cache.set(codexThreadCacheKey(sessionId), threadId)
 }
 
 export async function readPersistedSessionHistory(
@@ -508,23 +594,200 @@ export function sessionHistoryBlocks(entries: SessionMessage[]): SessionHistoryB
   return history
 }
 
+export type ConsensusDebate = {
+  codex: Pick<CodexClient, 'startOrResumeThread' | 'runTurn'>
+  cache: TranslationCache
+  sessionId: string
+  /** The user task, already translated, as sent to Claude. */
+  prompt: string
+  /** Claude's opening position, produced before Codex joins. */
+  claudePosition: string
+  runClaudeRound: (prompt: string) => Promise<string>
+  emit: (event: StreamEvent) => void
+  appendHistory: (event: Record<string, unknown>, persist?: boolean) => Promise<void>
+  requestElicitation: (event: StreamEvent) => Promise<InteractionResponse>
+  signal?: AbortSignal
+  model?: string
+  displayModel?: string
+  maxRounds?: number
+}
+
+export async function runConsensusDebate(debate: ConsensusDebate): Promise<void> {
+  const { codex, cache, sessionId, prompt, emit, appendHistory } = debate
+  const maxRounds = debate.maxRounds ?? MAX_CONSENSUS_ROUNDS
+  let claudePosition = debate.claudePosition
+
+  let codexThreadId = await readCodexThreadMapping(cache, sessionId)
+  const resolvedThreadId = await codex.startOrResumeThread(codexThreadId, debate.signal)
+  if (resolvedThreadId !== codexThreadId) {
+    codexThreadId = resolvedThreadId
+    await writeCodexThreadMapping(cache, sessionId, codexThreadId)
+  }
+  emit({ type: 'consensus', phase: 'started', rounds: maxRounds, threadId: codexThreadId })
+
+  let reachedConsensus = false
+  let latestCodexPosition = ''
+  for (let round = 1; round <= maxRounds; round += 1) {
+    emit({ type: 'consensus', phase: 'codex', round, model: debate.displayModel })
+    let reasoning = ''
+    let rawReasoning = ''
+    const activities: Array<Record<string, unknown>> = []
+    const codexPrompt =
+      `Tarefa original do usuário:\n${prompt}\n\nPosição mais recente do Claude Code:\n${claudePosition}\n\n` +
+      'Converse tecnicamente com o Claude: verifique o projeto em modo somente leitura, confronte a posição, ' +
+      'aponte divergências com evidências e proponha uma solução comum. Não concorde apenas para encerrar.'
+    const onCodexEvent = (event: CodexStreamEvent) => {
+      if (event.type === 'reasoning') {
+        if (event.raw) rawReasoning += event.delta
+        else reasoning += event.delta
+        emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw, round })
+      } else if (event.type === 'activity') {
+        const activity = { type: 'codex_activity', name: event.name, details: toolSummary(event.details), round }
+        activities.push(activity)
+        emit(activity)
+      } else if (event.type === 'diff') {
+        const activity = { type: 'codex_activity', name: 'diff', details: event.diff, round }
+        activities.push(activity)
+        emit(activity)
+      } else if (event.type === 'plan') {
+        const activity = { type: 'codex_activity', name: 'plano', details: toolSummary(event.plan), round }
+        activities.push(activity)
+        emit(activity)
+      } else if (event.type === 'warning') {
+        emit({ type: 'codex_warning', message: event.message, round })
+      }
+    }
+    const onCodexRequest = async (request: CodexServerRequest): Promise<Record<string, unknown>> => {
+      const params = request.params
+      const response = await debate.requestElicitation({
+        type: 'interaction',
+        kind: 'codex_elicitation',
+        serverName: typeof params.serverName === 'string' ? params.serverName : 'MCP',
+        mode: typeof params.mode === 'string' ? params.mode : 'form',
+        message: typeof params.message === 'string' ? params.message : 'O Codex precisa de uma resposta.',
+        requestedSchema:
+          params.requestedSchema && typeof params.requestedSchema === 'object'
+            ? params.requestedSchema
+            : { type: 'object', properties: {} },
+        url: typeof params.url === 'string' ? params.url : undefined,
+        round,
+      })
+      return codexElicitationResult(response)
+    }
+    const codexResult = await codex.runTurn(
+      codexThreadId,
+      codexPrompt,
+      onCodexEvent,
+      debate.signal,
+      debate.model,
+      onCodexRequest,
+    )
+    const parsed = extractConsensus(codexResult.text)
+    latestCodexPosition = parsed.text
+    for (const activity of activities) await appendHistory(activity, false)
+    const finalReasoning = reasoning || codexResult.reasoning
+    const finalRawReasoning = rawReasoning || codexResult.rawReasoning
+    if (finalReasoning || finalRawReasoning) {
+      const thought = {
+        type: 'codex_reasoning', text: finalReasoning, rawText: finalRawReasoning,
+        round, model: debate.displayModel,
+      }
+      emit({ ...thought, type: 'codex_reasoning_complete' })
+      await appendHistory(thought)
+    }
+    if (parsed.text) {
+      const codexMessage = {
+        type: 'codex_message', html: markdown.render(parsed.text), round,
+        model: debate.displayModel,
+      }
+      emit(codexMessage)
+      await appendHistory(codexMessage)
+    }
+    if (parsed.agreed === true) {
+      reachedConsensus = true
+      emit({ type: 'consensus', phase: 'reached', round })
+      await appendHistory({ type: 'consensus', phase: 'reached', round })
+      break
+    }
+    if (round < maxRounds) {
+      emit({ type: 'consensus', phase: 'claude', round: round + 1 })
+      claudePosition = await debate.runClaudeRound(
+        'O Codex respondeu à sua posição anterior com a análise abaixo. Dialogue com ele: avalie cada ' +
+          'divergência com base no projeto, corrija sua solução quando ele tiver razão e defenda com ' +
+          'evidências quando discordar. Produza uma posição revisada completa em português do Brasil.\n\n' +
+          `ANÁLISE DO CODEX:\n${parsed.text}`,
+      )
+    }
+  }
+  if (reachedConsensus) {
+    emit({ type: 'consensus', phase: 'finalizing' })
+    await debate.runClaudeRound(
+      'Você e o Codex chegaram a consenso. Agora conclua a tarefa original usando a solução acordada. ' +
+        'Se a tarefa pedir mudanças, implemente-as e valide-as, respeitando o modo e todas as permissões ' +
+        'do usuário. Se pedir apenas análise, apresente a resposta final. Não mencione instruções internas.\n\n' +
+        `ÚLTIMA POSIÇÃO DO CODEX:\n${latestCodexPosition}`,
+    )
+  } else {
+    emit({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
+    await appendHistory({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
+  }
+}
+
+/**
+ * Resolved on its own so that a catalog failure can never silently relax the
+ * mode configured in settings.json. Never rejects.
+ */
+async function resolvePermissionModeFromSettings(config: WebConfig): Promise<PermissionMode> {
+  try {
+    const resolved = await resolveSettings({ cwd: config.cwd })
+    const effective = filterEscalatingDefaultMode(resolved)
+    return webPermissionMode(effective.permissions?.defaultMode) ?? 'default'
+  } catch {
+    return 'default'
+  }
+}
+
+async function fetchClaudeCatalogFromSdk(config: WebConfig): Promise<ClaudeCatalog> {
+  async function* emptyPrompt() {}
+  const catalogQuery = query({
+    prompt: emptyPrompt(),
+    options: { cwd: config.cwd, model: config.model },
+  })
+  try {
+    const initialization = await catalogQuery.initializationResult()
+    return { commands: initialization.commands, models: initialization.models }
+  } finally {
+    catalogQuery.close()
+  }
+}
+
 export function createWebServer(config: WebConfig) {
   const pending = new Map<string, PendingInteraction>()
-  const translators = new Map<string, ModelTranslator>()
   const translationCache = createTranslationCache(config.translationCacheUrl)
-  const translatorFor = (model: string): ModelTranslator => {
-    const existing = translators.get(model)
-    if (existing) return existing
-    const translator = new ModelTranslator(
-      config.cwd,
-      model,
-      config.translate,
-      undefined,
-      translationCache,
-    )
-    translators.set(model, translator)
-    return translator
-  }
+  const codex = config.createCodex?.(config.cwd) ?? new CodexAppServer(config.cwd)
+  const fetchCatalog = config.fetchClaudeCatalog ?? (() => fetchClaudeCatalogFromSdk(config))
+  const resolvePermissionMode =
+    config.resolvePermissionMode ?? (() => resolvePermissionModeFromSettings(config))
+  // Published atomically: `available` only appears once both the probe and the
+  // model list have settled, so the client never sees an empty model picker.
+  let codexState: CodexDiscovery = { status: 'checking', available: false, models: [] }
+  void Promise.all([codex.probe(), codex.listModels().catch(() => [] as CodexModelInfo[])])
+    .then(([probe, models]) => {
+      codexState = {
+        status: probe.available ? 'available' : 'unavailable',
+        available: probe.available,
+        error: probe.error,
+        models,
+      }
+    })
+    .catch(error => {
+      codexState = {
+        status: 'unavailable',
+        available: false,
+        error: error instanceof Error ? error.message : String(error),
+        models: [],
+      }
+    })
   let sessionId: string | undefined
   let activeModel = config.model ?? 'Padrão do Claude Code'
   let activePermissionMode: PermissionMode = 'default'
@@ -560,22 +823,13 @@ export function createWebServer(config: WebConfig) {
     if (models.length) return Promise.resolve()
     if (catalogPromise) return catalogPromise
     catalogPromise = (async () => {
-      async function* emptyPrompt() {}
-      const catalogQuery = query({
-        prompt: emptyPrompt(),
-        options: { cwd: config.cwd, model: config.model },
-      })
+      // Applied before and independently of the catalog: losing the configured
+      // mode would silently run turns with more permission than asked for.
+      activePermissionMode = await resolvePermissionMode()
       try {
-        try {
-          const resolved = await resolveSettings({ cwd: config.cwd })
-          const effective = filterEscalatingDefaultMode(resolved)
-          activePermissionMode = webPermissionMode(effective.permissions?.defaultMode) ?? 'default'
-        } catch {
-          activePermissionMode = 'default'
-        }
-        const initialization = await catalogQuery.initializationResult()
-        commands = initialization.commands
-        models = initialization.models
+        const catalog = await fetchCatalog()
+        commands = catalog.commands
+        models = catalog.models
         const configured = config.model
           ? models.find(model => model.value === config.model)
           : models.find(model => model.value === 'default')
@@ -584,7 +838,6 @@ export function createWebServer(config: WebConfig) {
       } catch (error) {
         catalogError = error instanceof Error ? error.message : String(error)
       } finally {
-        catalogQuery.close()
         catalogPromise = undefined
       }
     })()
@@ -633,6 +886,8 @@ export function createWebServer(config: WebConfig) {
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/state') {
+        // Codex discovery is deliberately not awaited: a stuck app-server would
+        // otherwise freeze the first page load for the whole request timeout.
         await loadCatalog()
         sendJson(response, 200, {
           cwd: config.cwd,
@@ -640,11 +895,17 @@ export function createWebServer(config: WebConfig) {
           permissionMode: activePermissionMode,
           commands,
           models,
-          translationModel: config.translationModel ?? DEFAULT_TRANSLATION_MODEL,
           busy,
           sessionId,
           catalogError,
+          codex: codexState,
         })
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/codex') {
+        // Polled while discovery is running. It never touches the Claude
+        // catalog, so polling cannot restart the SDK.
+        sendJson(response, 200, codexState)
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/sessions') {
@@ -673,19 +934,6 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const body = await readJson(request)
-        const selectedTranslationModel =
-          body.translationModel === undefined
-            ? config.translationModel ?? DEFAULT_TRANSLATION_MODEL
-            : translationModel(body.translationModel)
-        if (!selectedTranslationModel) {
-          sendJson(response, 400, { error: 'Invalid translation model' })
-          return
-        }
-        const translator = translatorFor(selectedTranslationModel)
-        let translationWarning: string | undefined
-        translator.setFailureHandler(failure => {
-          translationWarning = failure.message
-        })
         const requestedSessionId =
           typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
         const sessions = await listSessions({
@@ -700,7 +948,6 @@ export function createWebServer(config: WebConfig) {
         }
 
         let history = await readPersistedSessionHistory(translationCache, requestedSessionId)
-        let untranslatedHistoryBlocks = 0
         if (!history) {
           history = []
           const transcript = await getSessionMessages(requestedSessionId, { dir: config.cwd })
@@ -709,37 +956,25 @@ export function createWebServer(config: WebConfig) {
               history.push(block)
               continue
             }
-            const cached = await translator.translationFromCache(block.text, 'auto', 'pt')
-            const translated = cached ?? block.text
-            if (cached === undefined) untranslatedHistoryBlocks += 1
             history.push(
               block.type === 'assistant'
                 ? {
                     type: 'assistant',
-                    html: markdown.render(translated),
+                    html: markdown.render(block.text),
                     model: block.model,
                   }
-                : { type: 'user', text: translated, attachments: block.attachments },
+                : { type: 'user', text: block.text, attachments: block.attachments },
             )
           }
           await writePersistedSessionHistory(translationCache, requestedSessionId, history)
         }
-        const historyWarning =
-          untranslatedHistoryBlocks > 0
-            ? `${untranslatedHistoryBlocks} trecho(s) antigo(s) ainda não estavam no cache e ` +
-              'foram exibidos no idioma original para evitar consumo de tokens.'
-            : undefined
         sessionId = requestedSessionId
         activeHistorySessionId = requestedSessionId
         activeHistory = history
-        translator.setFailureHandler()
         sendJson(response, 200, {
           session: selected,
           history,
           preferSnapshot: false,
-          translationWarning,
-          historyWarning,
-          translationModel: selectedTranslationModel,
         })
         return
       }
@@ -795,26 +1030,14 @@ export function createWebServer(config: WebConfig) {
           sendJson(response, 400, { error: 'Prompt or attachment is required' })
           return
         }
-        const selectedTranslationModel =
-          body.translationModel === undefined
-            ? config.translationModel ?? DEFAULT_TRANSLATION_MODEL
-            : translationModel(body.translationModel)
-        if (!selectedTranslationModel) {
-          sendJson(response, 400, { error: 'Invalid translation model' })
-          return
-        }
-        const translator = translatorFor(selectedTranslationModel)
         const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
-        let prompt = promptToTranslate
-        if (promptToTranslate.startsWith('/')) {
-          const match = /^(\/\S+)(?:\s+([\s\S]+))?$/.exec(promptToTranslate)
-          if (match?.[2]) {
-            prompt = `${match[1]} ${await translator.translate(match[2], 'pt', 'en')}`
-          }
-        } else {
-          prompt = await translator.translate(promptToTranslate, 'pt', 'en')
-        }
-        await translator.rememberTranslation(prompt, 'auto', 'pt', promptToTranslate)
+        const translator = new Translator(fetch, config.translate)
+        let translationWarning: string | undefined
+        translator.setFailureHandler(failure => {
+          translationWarning = failure.message
+        })
+        const prompt = await translateUserInput(translator, promptToTranslate)
+        translator.setFailureHandler()
         await activeQuery.streamInput(promptWithAttachments(prompt, attachments, 'now'))
         await appendHistory({
           type: 'user',
@@ -824,7 +1047,7 @@ export function createWebServer(config: WebConfig) {
             mediaType: attachment.mediaType,
           })),
         })
-        sendJson(response, 200, { ok: true })
+        sendJson(response, 200, { ok: true, translationWarning })
         return
       }
       if (request.method === 'POST' && url.pathname === '/api/turn') {
@@ -855,16 +1078,17 @@ export function createWebServer(config: WebConfig) {
           sendJson(response, 400, { error: 'Invalid permission mode' })
           return
         }
-        const selectedTranslationModel =
-          body.translationModel === undefined
-            ? config.translationModel ?? DEFAULT_TRANSLATION_MODEL
-            : translationModel(body.translationModel)
-        if (!selectedTranslationModel) {
-          sendJson(response, 400, { error: 'Invalid translation model' })
+        // Snapshot, never the discovery promise: awaiting it here would block
+        // the turn for the whole request timeout, out of reach of "Stop".
+        const codexModels = codexState.models
+        let selectedCodexModel: string | undefined
+        try {
+          selectedCodexModel = requestedCodexModel(body.codexModel, codexModels)
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
         }
-        const translator = translatorFor(selectedTranslationModel)
-
+        const effectiveCodexModel = selectedCodexModel ?? codexModels.find(model => model.isDefault)?.id
         busy = true
         activeAbort = new AbortController()
         response.writeHead(200, {
@@ -873,10 +1097,10 @@ export function createWebServer(config: WebConfig) {
           connection: 'keep-alive',
         })
         const emit = (event: StreamEvent) => response.write(`${JSON.stringify(event)}\n`)
+        const translator = new Translator(fetch, config.translate)
         translator.setFailureHandler(failure => {
           emit({
             type: 'translation_warning',
-            model: selectedTranslationModel,
             message: failure.message,
           })
         })
@@ -888,16 +1112,7 @@ export function createWebServer(config: WebConfig) {
           'default'
 
         const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
-        let prompt = promptToTranslate
-        if (promptToTranslate.startsWith('/')) {
-          const match = /^(\/\S+)(?:\s+([\s\S]+))?$/.exec(promptToTranslate)
-          if (match?.[2]) {
-            prompt = `${match[1]} ${await translator.translate(match[2], 'pt', 'en')}`
-          }
-        } else {
-          prompt = await translator.translate(promptToTranslate, 'pt', 'en')
-        }
-        await translator.rememberTranslation(prompt, 'auto', 'pt', promptToTranslate)
+        const prompt = await translateUserInput(translator, promptToTranslate)
 
         const userHistoryEvent = {
           type: 'user',
@@ -913,29 +1128,32 @@ export function createWebServer(config: WebConfig) {
           userHistoryPersisted = true
         }
 
-        let printed = false
         try {
-          const claudeQuery = query({
-            prompt: promptWithAttachments(prompt, attachments),
-            options: {
-              abortController: activeAbort,
-              cwd: config.cwd,
-              model: requestedModel,
-              permissionMode: requestedPermissionMode,
-              resume: sessionId,
-              hooks: {
-                PreToolUse: [
-                  {
-                    matcher: 'AskUserQuestion',
-                    hooks: [askUserQuestionPermissionHook],
-                  },
-                ],
-              },
-              canUseTool: async (toolName, input, context): Promise<PermissionResult> => {
-                if (toolName === 'AskUserQuestion') {
-                  const rawQuestions = Array.isArray(input.questions) ? input.questions : []
-                  const questions = await Promise.all(
-                    rawQuestions.map(async raw => {
+          const runClaudeRound = async (
+            roundPrompt: string | AsyncIterable<SDKUserMessage>,
+          ): Promise<string> => {
+            let roundText = ''
+            let roundPrinted = false
+            const claudeQuery = query({
+              prompt: roundPrompt,
+              options: {
+                abortController: activeAbort,
+                cwd: config.cwd,
+                model: requestedModel,
+                permissionMode: requestedPermissionMode,
+                resume: sessionId,
+                systemPrompt: {
+                  type: 'preset',
+                  preset: 'claude_code',
+                  append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
+                },
+                hooks: {
+                  PreToolUse: [{ matcher: 'AskUserQuestion', hooks: [askUserQuestionPermissionHook] }],
+                },
+                canUseTool: async (toolName, input, context): Promise<PermissionResult> => {
+                  if (toolName === 'AskUserQuestion') {
+                    const rawQuestions = Array.isArray(input.questions) ? input.questions : []
+                    const questions = rawQuestions.map(raw => {
                       const question = raw as {
                         question?: string
                         header?: string
@@ -944,217 +1162,186 @@ export function createWebServer(config: WebConfig) {
                       }
                       return {
                         header: question.header,
-                        question: await translator.translate(question.question ?? '', 'auto', 'pt'),
+                        question: question.question ?? '',
                         multiSelect: question.multiSelect ?? false,
-                        options: await Promise.all(
-                          (question.options ?? []).map(async option => ({
-                            label: await translator.translate(option.label, 'auto', 'pt'),
-                            description: await translator.translate(
-                              option.description ?? '',
-                              'auto',
-                              'pt',
-                            ),
-                          })),
-                        ),
+                        options: (question.options ?? []).map(option => ({
+                          label: option.label,
+                          description: option.description ?? '',
+                        })),
                       }
-                    }),
-                  )
+                    })
+                    const reply = await waitForInteraction(
+                      { type: 'interaction', kind: 'question', questions },
+                      emit,
+                    )
+                    const cancelled = cancelledQuestionResult(reply.choice)
+                    if (cancelled) return cancelled
+                    const answers: Record<string, string> = {}
+                    for (let index = 0; index < rawQuestions.length; index += 1) {
+                      const original = rawQuestions[index] as {
+                        question: string
+                        options?: Array<{ label: string }>
+                      }
+                      const answer = reply.answers?.[index]
+                      answers[original.question] = answer?.text?.trim()
+                        ? await translator.translate(answer.text.trim(), 'pt', 'en')
+                        : (answer?.selected ?? [])
+                            .map(optionIndex => original.options?.[optionIndex]?.label)
+                            .filter((label): label is string => Boolean(label))
+                            .join(', ')
+                    }
+                    return { behavior: 'allow', updatedInput: { ...input, answers } }
+                  }
+
+                  const presentation = permissionPresentation(toolName, input)
+                  const rules = permissionRules(context.suggestions)
                   const reply = await waitForInteraction(
-                    { type: 'interaction', kind: 'question', questions },
+                    {
+                      type: 'interaction',
+                      kind: 'permission',
+                      toolName,
+                      details: presentation.details,
+                      planHtml: presentation.planHtml,
+                      diff: editPreview(toolName, input),
+                      canSession: rules.session.length > 0,
+                      canPersist: rules.persistent.length > 0,
+                    },
                     emit,
                   )
-                  const cancelled = cancelledQuestionResult(reply.choice)
-                  if (cancelled) return cancelled
-                  const answers: Record<string, string> = {}
-                  for (let index = 0; index < rawQuestions.length; index += 1) {
-                    const original = rawQuestions[index] as {
-                      question: string
-                      options?: Array<{ label: string }>
-                    }
-                    const answer = reply.answers?.[index]
-                    if (answer?.text?.trim()) {
-                      answers[original.question] = await translator.translate(
-                        answer.text.trim(),
-                        'pt',
-                        'en',
-                      )
-                    } else {
-                      answers[original.question] = (answer?.selected ?? [])
-                        .map(optionIndex => original.options?.[optionIndex]?.label)
-                        .filter((label): label is string => Boolean(label))
-                        .join(', ')
-                    }
+                  if (reply.choice === 'once') return { behavior: 'allow', updatedInput: input }
+                  if (reply.choice === 'session' && rules.session.length) {
+                    return { behavior: 'allow', updatedInput: input, updatedPermissions: rules.session }
                   }
-                  return { behavior: 'allow', updatedInput: { ...input, answers } }
-                }
-
-                const shown = { ...input }
-                if (typeof shown.description === 'string') {
-                  shown.description = await translator.translate(shown.description, 'auto', 'pt')
-                }
-                const presentation = permissionPresentation(toolName, shown)
-                const rules = permissionRules(context.suggestions)
-                const reply = await waitForInteraction(
-                  {
-                    type: 'interaction',
-                    kind: 'permission',
-                    toolName,
-                    details: presentation.details,
-                    planHtml: presentation.planHtml,
-                    diff: editPreview(toolName, input),
-                    canSession: rules.session.length > 0,
-                    canPersist: rules.persistent.length > 0,
-                  },
-                  emit,
-                )
-                if (reply.choice === 'once') return { behavior: 'allow', updatedInput: input }
-                if (reply.choice === 'session' && rules.session.length) {
-                  return {
-                    behavior: 'allow',
-                    updatedInput: input,
-                    updatedPermissions: rules.session,
+                  if (reply.choice === 'always' && rules.persistent.length) {
+                    return { behavior: 'allow', updatedInput: input, updatedPermissions: rules.persistent }
                   }
-                }
-                if (reply.choice === 'always' && rules.persistent.length) {
-                  return {
-                    behavior: 'allow',
-                    updatedInput: input,
-                    updatedPermissions: rules.persistent,
-                  }
-                }
-                const reason = reply.reason?.trim()
-                  ? await translator.translate(reply.reason.trim(), 'pt', 'en')
-                  : 'User denied this action.'
-                return { behavior: 'deny', message: reason }
+                  const reason = reply.reason?.trim()
+                    ? await translator.translate(reply.reason.trim(), 'pt', 'en')
+                    : 'User denied this action.'
+                  return { behavior: 'deny', message: reason }
+                },
               },
-            },
-          })
-          activeQuery = claudeQuery
-          const initialization = await claudeQuery.initializationResult()
-          commands = initialization.commands
-          models = initialization.models
-          emit({
-            type: 'metadata',
-            model: activeModel,
-            permissionMode: requestedPermissionMode,
-            commands,
-            models,
-            cwd: config.cwd,
-          })
+            })
+            activeQuery = claudeQuery
+            const initialization = await claudeQuery.initializationResult()
+            commands = initialization.commands
+            models = initialization.models
+            emit({
+              type: 'metadata',
+              model: activeModel,
+              permissionMode: requestedPermissionMode,
+              commands,
+              models,
+              cwd: config.cwd,
+            })
 
-          for await (const message of claudeQuery) {
-            if ('session_id' in message && typeof message.session_id === 'string') {
-              sessionId = message.session_id
-              if (!userHistoryPersisted) {
-                await appendHistory(userHistoryEvent)
-                userHistoryPersisted = true
-              }
-            }
-            if (message.type === 'system' && message.subtype === 'init') {
-              activeModel = message.model
-              activePermissionMode = message.permissionMode
-              emit({
-                type: 'metadata',
-                model: activeModel,
-                permissionMode: activePermissionMode,
-                commands,
-                models,
-                cwd: message.cwd,
-                claudeVersion: message.claude_code_version,
-              })
-            }
-            if (message.type === 'system' && message.subtype === 'api_retry') {
-              emit({
-                type: 'status',
-                text: `Reconectando (${message.attempt}/${message.max_retries})…`,
-              })
-            }
-            if (message.type === 'system' && message.subtype === 'status') {
-              if (message.permissionMode) {
-                activePermissionMode = message.permissionMode
-                emit({ type: 'permission_mode', permissionMode: activePermissionMode })
-              }
-              if (message.status === 'compacting') {
-                emit({ type: 'compaction', phase: 'started' })
-              }
-              if (message.compact_result) {
-                emit({
-                  type: 'compaction',
-                  phase: message.compact_result === 'success' ? 'completed' : 'failed',
-                  error: message.compact_error,
-                })
-              }
-            }
-            if (message.type === 'system' && message.subtype === 'compact_boundary') {
-              emit({
-                type: 'compaction',
-                phase: 'completed',
-                trigger: message.compact_metadata.trigger,
-                preTokens: message.compact_metadata.pre_tokens,
-                postTokens: message.compact_metadata.post_tokens,
-                durationMs: message.compact_metadata.duration_ms,
-              })
-            }
-            if (message.type === 'system' && message.subtype === 'local_command_output') {
-              const translated = await translator.translate(message.content, 'auto', 'pt')
-              emit({ type: 'message', role: 'assistant', html: markdown.render(translated) })
-              await appendHistory({
-                type: 'assistant',
-                html: markdown.render(translated),
-                model: activeModel,
-              })
-              printed = true
-            }
-            if (message.type === 'assistant') {
-              for (const block of message.message.content) {
-                if (block.type === 'text') {
-                  const translated = await translator.translate(block.text, 'auto', 'pt')
-                  emit({
-                    type: 'message',
-                    role: 'assistant',
-                    html: markdown.render(translated),
-                    model: message.message.model,
-                    requestedModel: requestedModelLabel,
-                  })
-                  await appendHistory({
-                    type: 'assistant',
-                    html: markdown.render(translated),
-                    model: message.message.model,
-                  })
-                  printed = true
-                } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
-                  const activity = {
-                    type: 'activity',
-                    toolName: block.name,
-                    details: toolSummary(block.input),
-                    diff: editPreview(block.name, block.input),
-                  }
-                  emit(activity)
-                  await appendHistory(activity, false)
+            for await (const message of claudeQuery) {
+              if ('session_id' in message && typeof message.session_id === 'string') {
+                sessionId = message.session_id
+                if (!userHistoryPersisted) {
+                  await appendHistory(userHistoryEvent)
+                  userHistoryPersisted = true
                 }
               }
-            }
-            if (message.type === 'result' && message.subtype === 'success' && !printed) {
-              const fallback = visibleResultFallback(message.result)
-              if (fallback) {
-                const translated = await translator.translate(fallback, 'auto', 'pt')
+              if (message.type === 'system' && message.subtype === 'init') {
+                activeModel = message.model
+                activePermissionMode = message.permissionMode
                 emit({
-                  type: 'message',
-                  role: 'assistant',
-                  html: markdown.render(translated),
-                  model: activeModel,
-                  requestedModel: requestedModelLabel,
-                })
-                await appendHistory({
-                  type: 'assistant',
-                  html: markdown.render(translated),
-                  model: activeModel,
+                  type: 'metadata', model: activeModel, permissionMode: activePermissionMode,
+                  commands, models, cwd: message.cwd, claudeVersion: message.claude_code_version,
                 })
               }
+              if (message.type === 'system' && message.subtype === 'api_retry') {
+                emit({ type: 'status', text: `Claude reconectando (${message.attempt}/${message.max_retries})…` })
+              }
+              if (message.type === 'system' && message.subtype === 'status') {
+                if (message.permissionMode) {
+                  activePermissionMode = message.permissionMode
+                  emit({ type: 'permission_mode', permissionMode: activePermissionMode })
+                }
+                if (message.status === 'compacting') emit({ type: 'compaction', phase: 'started' })
+                if (message.compact_result) {
+                  emit({ type: 'compaction', phase: message.compact_result === 'success' ? 'completed' : 'failed', error: message.compact_error })
+                }
+              }
+              if (message.type === 'system' && message.subtype === 'compact_boundary') {
+                emit({ type: 'compaction', phase: 'completed', trigger: message.compact_metadata.trigger,
+                  preTokens: message.compact_metadata.pre_tokens, postTokens: message.compact_metadata.post_tokens,
+                  durationMs: message.compact_metadata.duration_ms })
+              }
+              if (message.type === 'system' && message.subtype === 'local_command_output') {
+                roundText += `${roundText ? '\n' : ''}${message.content}`
+                emit({ type: 'message', role: 'assistant', html: markdown.render(message.content) })
+                await appendHistory({ type: 'assistant', html: markdown.render(message.content), model: activeModel })
+                roundPrinted = true
+              }
+              if (message.type === 'assistant') {
+                for (const block of message.message.content) {
+                  if (block.type === 'text') {
+                    const visible = extractConsensus(block.text).text
+                    roundText += `${roundText ? '\n' : ''}${visible}`
+                    emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
+                      model: message.message.model, requestedModel: requestedModelLabel })
+                    await appendHistory({ type: 'assistant', html: markdown.render(visible), model: message.message.model })
+                    roundPrinted = true
+                  } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
+                    const activity = { type: 'activity', toolName: block.name,
+                      details: toolSummary(block.input), diff: editPreview(block.name, block.input) }
+                    emit(activity)
+                    await appendHistory(activity, false)
+                  }
+                }
+              }
+              if (message.type === 'result' && message.subtype === 'success' && !roundPrinted) {
+                const fallback = visibleResultFallback(message.result)
+                if (fallback) {
+                  const visible = extractConsensus(fallback).text
+                  roundText = visible
+                  emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
+                    model: activeModel, requestedModel: requestedModelLabel })
+                  await appendHistory({ type: 'assistant', html: markdown.render(visible), model: activeModel })
+                }
+              }
+              if (message.type === 'result' && message.subtype !== 'success') {
+                throw new Error(message.errors.join('\n'))
+              }
             }
-            if (message.type === 'result' && message.subtype !== 'success') {
-              emit({ type: 'error', message: message.errors.join('\n') })
-            }
+            activeQuery = undefined
+            return roundText.trim()
+          }
+
+          const consensusRequested = body.consensus !== false && !/^\s*\//.test(rawPrompt)
+          const codexStatus = codexState
+          const consensusActive = consensusRequested && codexStatus.available
+          const firstClaudePrompt = consensusActive
+            ? consensusPreparationPrompt(prompt)
+            : prompt
+          if (consensusActive) emit({ type: 'consensus', phase: 'preparing' })
+          let claudePosition = await runClaudeRound(promptWithAttachments(firstClaudePrompt, attachments))
+          if (consensusActive && sessionId && claudePosition) {
+            await runConsensusDebate({
+              codex,
+              cache: translationCache,
+              sessionId,
+              prompt,
+              claudePosition,
+              runClaudeRound,
+              emit,
+              appendHistory,
+              requestElicitation: event => waitForInteraction(event, emit),
+              signal: activeAbort.signal,
+              model: selectedCodexModel,
+              displayModel: effectiveCodexModel,
+            })
+          } else if (consensusRequested && !codexStatus.available) {
+            emit({
+              type: 'consensus',
+              phase: 'unavailable',
+              message:
+                codexStatus.status === 'checking'
+                  ? 'A verificação do Codex ainda não terminou; esta rodada seguiu apenas com o Claude.'
+                  : codexStatus.error,
+            })
           }
           if (sessionId) {
             await activateHistory(sessionId)
@@ -1183,6 +1370,9 @@ export function createWebServer(config: WebConfig) {
     }
   })
 
-  server.on('close', () => void translationCache.close?.())
+  server.on('close', () => {
+    codex.close()
+    void translationCache.close?.()
+  })
   return server
 }

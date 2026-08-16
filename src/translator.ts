@@ -22,7 +22,21 @@ export type TranslationFailure = {
 }
 
 export const PORTUGUESE_RESPONSE_INSTRUCTIONS =
-  'Always communicate with the user in natural Brazilian Portuguese. Write all user-facing prose, plans, questions, option labels, permission descriptions, and summaries in Brazilian Portuguese. Preserve code, commands, paths, identifiers, and quoted source text exactly when appropriate.'
+  'Always respond in natural Brazilian Portuguese, regardless of the language of the user prompt. Write every user-facing response, progress update, plan, question, option label, permission description, explanation, and summary in Brazilian Portuguese. Never switch to English unless the user explicitly asks for English. Preserve code, commands, paths, identifiers, error messages, logs, and quoted source text exactly when appropriate.'
+
+export type InputTranslator = {
+  translate(input: string, from: Language, to: Language): Promise<string>
+}
+
+export async function translateUserInput(
+  translator: InputTranslator,
+  input: string,
+): Promise<string> {
+  if (!input.startsWith('/')) return translator.translate(input, 'pt', 'en')
+  const match = /^(\/\S+)(?:\s+([\s\S]+))?$/.exec(input)
+  if (!match?.[2]) return input
+  return `${match[1]} ${await translator.translate(match[2], 'pt', 'en')}`
+}
 
 type ProtectedText = {
   text: string

@@ -5,7 +5,11 @@ import { createInterface } from 'node:readline/promises'
 import { resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { TerminalInteraction } from './terminal.js'
-import { PORTUGUESE_RESPONSE_INSTRUCTIONS, Translator } from './translator.js'
+import {
+  PORTUGUESE_RESPONSE_INSTRUCTIONS,
+  Translator,
+  translateUserInput,
+} from './translator.js'
 
 type CliConfig = {
   cwd: string
@@ -35,7 +39,7 @@ function printHelp(): void {
   process.stdout.write(`claudebr [opções] [prompt]\n\n`)
   process.stdout.write('  --cwd <diretório>  diretório de trabalho do Claude\n')
   process.stdout.write('  --model <modelo>   modelo ou alias do Claude Code\n')
-  process.stdout.write('  --no-translate     não traduz entrada nem saída\n')
+  process.stdout.write('  --no-translate     não traduz o prompt de entrada\n')
   process.stdout.write('  -h, --help         mostra esta ajuda\n')
 }
 
@@ -69,9 +73,7 @@ async function main(): Promise<void> {
   let sessionId: string | undefined
 
   const runTurn = async (portuguesePrompt: string): Promise<void> => {
-    const prompt = portuguesePrompt.startsWith('/')
-      ? portuguesePrompt
-      : await translator.translate(portuguesePrompt, 'pt', 'en')
+    const prompt = await translateUserInput(translator, portuguesePrompt)
     let printed = false
     let sawResult = false
 
@@ -81,13 +83,11 @@ async function main(): Promise<void> {
         cwd: config.cwd,
         model: config.model,
         resume: sessionId,
-        systemPrompt: config.translate
-          ? {
-              type: 'preset',
-              preset: 'claude_code',
-              append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
-            }
-          : undefined,
+        systemPrompt: {
+          type: 'preset',
+          preset: 'claude_code',
+          append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
+        },
         canUseTool: async (toolName, input, context) => {
           const safeInput = input as Record<string, unknown>
           if (toolName === 'AskUserQuestion') {
@@ -107,16 +107,14 @@ async function main(): Promise<void> {
       }
       if (message.type === 'assistant') {
         for (const block of textBlocks(message)) {
-          const translated = await translator.translate(block, 'auto', 'pt')
-          process.stdout.write(`${printed ? '\n' : ''}${translated.trim()}\n`)
+          process.stdout.write(`${printed ? '\n' : ''}${block.trim()}\n`)
           printed = true
         }
       }
       // Some Claude Code/SDK combinations only expose the final text on the
       // result event. Keep this fallback so a successful turn is never blank.
       if (message.type === 'result' && message.subtype === 'success' && !printed) {
-        const translated = await translator.translate(message.result, 'auto', 'pt')
-        process.stdout.write(`${translated.trim()}\n`)
+        process.stdout.write(`${message.result.trim()}\n`)
         printed = true
       }
       if (message.type === 'result' && message.subtype !== 'success') {

@@ -22,10 +22,13 @@ afterEach(() => {
 })
 
 describe('questions', () => {
-  test('returns the original English label selected through the Portuguese UI', async () => {
+  test('returns a selected label without translating model output', async () => {
+    const failOnTranslation = (async () => {
+      throw new Error('output must not be sent to Google')
+    }) as unknown as typeof fetch
     const interaction = new TerminalInteraction(
       fakeTerminal(['2']),
-      new Translator(fetch, false),
+      new Translator(failOnTranslation),
     )
     const result = await interaction.handleQuestion({
       questions: [
@@ -64,12 +67,15 @@ describe('questions', () => {
 })
 
 describe('permissions', () => {
-  test('allows a tool once without changing its input', async () => {
+  test('allows a tool once without translating its description or changing its input', async () => {
+    const failOnTranslation = (async () => {
+      throw new Error('output must not be sent to Google')
+    }) as unknown as typeof fetch
     const interaction = new TerminalInteraction(
       fakeTerminal(['1']),
-      new Translator(fetch, false),
+      new Translator(failOnTranslation),
     )
-    const input = { command: 'bun test' }
+    const input = { command: 'bun test', description: 'Executar os testes' }
     assert.deepEqual(await interaction.handlePermission('Bash', input, {}), {
       behavior: 'allow',
       updatedInput: input,

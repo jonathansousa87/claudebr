@@ -1,8 +1,9 @@
 # claudebr
 
 Interface web local para usar o Claude Code em português. O texto escrito no
-chat é traduzido para inglês antes de chegar ao Claude; respostas, perguntas e
-pedidos de permissão são apresentados em português.
+chat é traduzido para inglês antes de chegar ao Claude. O Claude recebe uma
+instrução fixa para produzir respostas, perguntas, planos e descrições em
+português do Brasil, sem usar um segundo modelo para traduzir a saída.
 
 O projeto usa a instalação e a autenticação local do Claude Code. Ele não
 substitui o Claude Code e não exige uma chave de API adicional.
@@ -10,8 +11,11 @@ substitui o Claude Code e não exige uma chave de API adicional.
 ## Recursos
 
 - chat local no navegador com Markdown, tabelas e blocos de código;
-- tradução PT → EN dos prompts e EN → PT das respostas por um modelo econômico
-  selecionável;
+- tradução gratuita PT → EN dos prompts pela API pública do Google Translate;
+- respostas diretas em português do Brasil, sem custo adicional de tradução;
+- debate opcional Claude ↔ Codex, com rodadas de contraponto até um consenso explícito;
+- retomada conjunta: cada sessão do Claude mantém sua própria thread persistente do Codex;
+- raciocínio resumido e atividades do Codex exibidos no mesmo histórico, quando disponibilizados;
 - tradução em blocos para não perder contextos grandes;
 - preservação de código, caminhos, URLs, comandos e identificadores;
 - perguntas interativas do `AskUserQuestion`;
@@ -22,7 +26,7 @@ substitui o Claude Code e não exige uma chave de API adicional.
 - retomada de sessões anteriores, equivalente a `claude --resume`;
 - retomada com Markdown, imagens, modelos, ferramentas e diffs reconstruídos com
   o mesmo visual da conversa ao vivo;
-- histórico visual traduzido persistido no cache SQLite, sem depender do espaço
+- histórico visual persistido no cache SQLite, sem depender do espaço
   disponível no navegador;
 - imagens, PDFs e arquivos de texto/código por seleção ou arrastar e soltar;
 - progresso visual durante `/compact`;
@@ -34,6 +38,7 @@ substitui o Claude Code e não exige uma chave de API adicional.
 - Node.js 22.13 ou superior;
 - npm;
 - Claude Code instalado e autenticado.
+- Codex CLI instalado e autenticado, opcional para o modo **Claude + Codex**.
 
 Confirme as instalações:
 
@@ -42,6 +47,8 @@ node --version
 npm --version
 claude --version
 claude auth status
+codex --version
+codex login status
 ```
 
 ## Instalação no Windows com PowerShell
@@ -96,11 +103,10 @@ claudebr [opções]
 
 --cwd <diretório>  projeto em que o Claude trabalhará
 --model <modelo>   modelo ou alias inicial do Claude Code
---translation-model <modelo>  modelo de tradução inicial
---translation-cache-url <URL>  serviço de cache SQLite local, por exemplo http://localhost:4318
+--translation-cache-url <URL>  serviço de histórico SQLite local, por exemplo http://localhost:4318
 --port <porta>     porta do servidor local; padrão 4317
 --no-open          inicia sem abrir o navegador
---no-translate     desativa a tradução de texto
+--no-translate     desativa a tradução dos prompts de entrada
 -h, --help         mostra a ajuda
 ```
 
@@ -118,8 +124,9 @@ do cache.
 
 ## Como usar o chat
 
-Escreva normalmente em português. O prompt é traduzido para inglês, enviado ao
-Claude e a resposta volta traduzida para português.
+Escreva normalmente em português. O prompt é traduzido para inglês e enviado ao
+Claude. A resposta não passa por um tradutor: a própria sessão do Claude Code é
+instruída a responder sempre em português do Brasil.
 
 O seletor **Modelo** fica na caixa de mensagem. A interface mostra o modelo
 solicitado e o nome reportado pela API abaixo de cada nova resposta. Perguntar ao
@@ -127,27 +134,6 @@ próprio modelo “qual modelo você é?” não é uma verificação confiável
 proxy ou roteador compatível com a API Anthropic está configurado, como o
 OmniRoute, o nome devolvido pela API também pode ser apenas um identificador
 lógico: somente os registros do roteador confirmam o backend físico escolhido.
-
-O seletor **Tradutor** escolhe um modelo separado apenas para traduzir prompts,
-respostas, perguntas e justificativas de permissão. Ele mostra o mesmo catálogo
-de modelos disponibilizado pelo Claude Code e pelo roteador configurado. Assim,
-um combo econômico criado no OmniRoute aparecerá automaticamente na lista, sem
-precisar alterar o ClaudeBR.
-
-A escolha fica salva neste navegador e pode ser alterada entre turnos. A opção
-**Padrão do settings.json** usa o modelo padrão configurado no Claude Code. Para
-definir diretamente um modelo ou alias inicial ao iniciar o servidor, use, por
-exemplo:
-
-```text
-claudebr --translation-model meu-combo-traducao
-```
-
-Por exemplo, se o `settings.json` mapear
-`ANTHROPIC_DEFAULT_FABLE_MODEL` para `traducao`, escolha **Fable** no campo
-**Tradutor**. Esse alias será resolvido pelo Claude Code para o combo `traducao`.
-O campo **Modelo** é independente; nele você pode manter **Sonnet**, **Opus** ou
-outro modelo para o trabalho principal.
 
 ### Modos
 
@@ -173,6 +159,54 @@ uma quebra de linha. A mensagem usa `streamInput` com prioridade imediata e rece
 o selo **Enviada ao turno ativo**; o Claude a incorpora no próximo ponto seguro da
 análise ou execução, sem esperar o turno inteiro terminar. O botão principal
 permanece como **Parar** durante a execução.
+
+### Debate Claude + Codex
+
+O seletor **Agentes** oferece **Claude + Codex** quando o executável `codex` está
+instalado, autenticado e disponível no mesmo terminal. A autenticação é a normal
+do Codex CLI; não é necessário configurar outra chave no ClaudeBR:
+
+```text
+codex login
+codex login status
+```
+
+O seletor **Codex** é preenchido pelo catálogo `model/list` do próprio Codex
+instalado. **Padrão do Codex** respeita o modelo definido no `config.toml`; uma
+escolha explícita é guardada no navegador e aplicada aos próximos turnos, inclusive
+quando a thread vinculada à sessão do Claude é retomada.
+
+Nesse modo, o Claude primeiro investiga o projeto e formula uma posição sem
+editar arquivos. O Codex recebe a tarefa e essa posição, investiga o mesmo
+projeto em modo somente leitura e apresenta contrapontos. O diálogo pode durar
+até três rodadas. Quando o Codex confirma explicitamente que concorda com a
+posição revisada, o Claude conclui a tarefa pelo harness normal, respeitando o
+modo ativo e todas as permissões do usuário. Se não houver acordo, a interface
+mostra um impasse em vez de fingir consenso. Use **Somente Claude** para evitar a
+latência e o consumo adicional de uma segunda execução.
+
+O painel mostra os resumos de raciocínio e detalhes brutos que o app-server do
+Codex efetivamente transmitir. Isso não expõe raciocínio interno oculto e pode
+variar conforme o modelo e a configuração. Comandos locais iniciados por `/`,
+como `/compact`, são tratados diretamente pelo Claude Code e não abrem debate.
+
+O Codex atua apenas como cérebro de análise: recebe sandbox somente leitura e
+política sem aprovação. Qualquer solicitação de comando privilegiado, alteração
+de arquivo ou permissão adicional feita por ele é negada pelo ClaudeBR.
+perguntas estruturadas (`mcpServer/elicitation/request`) de servidores MCP são
+mostradas no chat para o usuário responder ou recusar; elas não concedem acesso
+de escrita ao Codex.
+Somente o Claude executa a solução final, passando pelo fluxo de permissões visível no
+chat.
+
+Se o Codex não responder, o ClaudeBR desiste da requisição, encerra o processo do
+app-server e segue funcionando em **Somente Claude** — a interface nunca fica
+travada esperando. A página abre sem aguardar essa verificação: o indicador do
+Codex mostra **Verificando…** e passa a **Disponível** ou **Indisponível** assim
+que a busca termina. Um prompt enviado antes disso roda somente com o Claude e
+avisa no chat. A disponibilidade do Codex é medida uma única vez, na abertura do
+servidor: se ele estiver ausente ou travado nesse momento, reinicie o `claudebr`
+para tentar novamente depois de resolver o problema.
 
 ### Permissões
 
@@ -202,7 +236,7 @@ de mensagem. Capturas de imagem também podem ser coladas com `Ctrl+V`.
   com até 2 MB.
 
 São aceitos até dez arquivos por mensagem. Eles seguem diretamente para o Claude;
-seu conteúdo não é enviado ao modelo tradutor.
+seu conteúdo não é enviado ao Google Translate.
 
 ### Retomar uma sessão
 
@@ -212,6 +246,10 @@ histórico é carregado e a próxima mensagem usa o mesmo `sessionId`, como em:
 ```text
 claude --resume
 ```
+
+Se essa sessão já participou de um debate, o ClaudeBR também recupera o ID da
+thread correspondente do Codex. As mensagens, atividades, raciocínio
+disponibilizado e estados de consenso permanecem formatados no histórico visual.
 
 Use **Iniciar nova conversa** para começar outra sessão. Isso não apaga os
 históricos existentes.
@@ -243,30 +281,32 @@ npm run terminal  abre a interface antiga de terminal para diagnóstico
 
 ## Tradução e privacidade
 
-A interface web usa o modelo escolhido no seletor **Tradutor** por meio da mesma
-configuração local do Claude Code, incluindo roteadores configurados no
-`settings.json`, como o OmniRoute. O modelo principal recebe o prompt em inglês;
-a resposta dele é traduzida de volta para português pelo modelo econômico.
+Somente textos escritos pelo usuário são enviados à API pública e não oficial do
+Google Translate: prompts comuns, argumentos de comandos `/`, respostas livres a
+perguntas e motivos de recusa. Código, comandos, caminhos, URLs e identificadores
+são protegidos por marcadores e restaurados depois. Anexos nunca são enviados ao
+Google.
 
-As traduções usam sessões efêmeras, sem ferramentas, e são enfileiradas para não
-sobrecarregar o roteador. Textos grandes são divididos em blocos de até 24 KB e
-traduções concluídas são mantidas em um cache SQLite local persistente, com
-descarte automático das entradas mais antigas. Assim, retomar uma sessão ou
-reiniciar o ClaudeBR não consome tokens traduzindo novamente o mesmo texto. O
-código, comandos, caminhos e URLs são substituídos por marcadores antes da
-tradução e restaurados depois. Se o tradutor falhar, a interface avisa e preserva
-o texto original; essa falha não é guardada no cache, permitindo uma nova tentativa.
+Respostas, perguntas, planos, descrições de permissão e saídas locais não passam
+pelo Google nem por um modelo tradutor. O Claude Code recebe uma instrução de
+sistema para produzi-los diretamente em português do Brasil. Isso elimina o custo
+de tokens que existia ao traduzir toda a saída com outro modelo.
 
-O banco guarda no máximo 10 mil traduções. Sem configuração adicional, ele fica
-em `%LOCALAPPDATA%\claudebr\translations.sqlite` no Windows ou em
-`${XDG_CACHE_HOME:-~/.cache}/claudebr/translations.sqlite` no Linux.
+Textos de entrada grandes são divididos em blocos de até 3.500 bytes UTF-8. A API
+pública do Google não possui garantia de disponibilidade e pode responder com
+HTTP 429. Nesse caso, o ClaudeBR mostra um aviso e preserva o bloco original; a
+sessão ainda consegue responder em português por causa da instrução de sistema.
+Use `--no-translate` para não enviar prompts ao Google.
 
-As chaves usam JSON e hash SHA-256, sem caracteres NUL. Bancos criados pela
-primeira versão do cache são compatíveis: as traduções antigas são recuperadas pelo
-hash preservado e migradas automaticamente na primeira leitura.
+Considere a política de privacidade da sua organização antes de enviar conteúdo
+sensível: o texto do prompt passa pelo Google e depois pelo provedor configurado
+no Claude Code. Quando **Claude + Codex** estiver ativo, a tarefa traduzida e as
+posições do debate também seguem para o provedor configurado no Codex; os anexos
+continuam seguindo somente para o provedor do Claude Code.
 
-Em uma máquina Windows na qual o ClaudeBR não pode criar o SQLite, execute o cache
-isolado pelo Docker no WSL:
+O SQLite é usado para preservar o histórico visual formatado das sessões, não
+para traduzir respostas. Em uma máquina Windows na qual o ClaudeBR não pode criar
+o SQLite, execute o armazenamento isolado pelo Docker no WSL:
 
 ```bash
 docker compose up -d translation-cache
@@ -283,33 +323,18 @@ npm install
 claudebr
 ```
 
-O argumento `--translation-cache-url` continua disponível para substituir o
-endereço padrão quando necessário.
+O nome legado `--translation-cache-url` foi mantido por compatibilidade e pode
+substituir o endereço padrão quando necessário.
 
-Nesse modo, o processo Windows não abre nem cria arquivo SQLite. O cache passa a
-ser obrigatório: se o contêiner estiver indisponível, o ClaudeBR interrompe a
-tradução antes de chamar o modelo, evitando consumo acidental de tokens.
+Nesse modo, o processo Windows não abre nem cria arquivo SQLite. O histórico
+visual é mantido no SQLite e tem prioridade ao retomar uma sessão. Ele é
+atualizado assim que cada mensagem nova aparece, sem
+depender do `localStorage` do navegador. Na primeira retomada sem essa cópia, o
+ClaudeBR reconstrói o visual diretamente do transcript. Mensagens novas guardam o
+prompt original em português e a resposta direta do Claude exatamente como foram
+mostrados.
 
-O histórico visual traduzido é mantido no mesmo SQLite do cache e tem prioridade
-ao retomar uma sessão. Ele é atualizado assim que cada mensagem nova aparece, sem
-depender do `localStorage` do navegador. Na primeira retomada de um histórico ainda
-sem essa cópia persistente, o ClaudeBR o reconstrói somente com traduções que já
-existam no cache e salva o resultado. Retomar uma sessão nunca chama o modelo
-tradutor: um trecho antigo ausente do SQLite aparece no idioma original com um
-aviso, sem consumir tokens.
-
-Durante as interações novas, tanto cada resposta traduzida quanto a associação
-entre o prompt em inglês do transcript e o texto original em português são gravadas
-no SQLite. Por isso, essas mensagens novas reaparecem em português ao retomar a
-sessão, sem chamar novamente o tradutor.
-
-Planos apresentados por `ExitPlanMode` já seguem as instruções em português da
-sessão e são renderizados diretamente como Markdown. Eles não passam novamente
-pelo tradutor, preservando espaços, quebras de linha e termos técnicos.
-
-As imagens não são enviadas ao modelo tradutor, mas são enviadas ao modelo
-principal. Prompts, respostas, perguntas e descrições de permissão passam pelo
-tradutor selecionado. Avalie esse fluxo antes de usar informações sensíveis.
-
-O comando legado `npm run terminal` ainda usa o tradutor público do Google; a
-seleção de modelos descrita acima se aplica à interface web.
+Planos apresentados por `ExitPlanMode` seguem a mesma instrução em português e
+são renderizados diretamente como Markdown, preservando espaços, quebras de linha
+e termos técnicos. O comando legado `npm run terminal` usa o mesmo fluxo de
+tradução somente da entrada.
