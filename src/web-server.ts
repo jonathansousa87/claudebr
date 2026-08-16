@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import MarkdownIt from 'markdown-it'
 import {
@@ -10,12 +11,9 @@ import {
   query,
   resolveSettings,
   type ModelInfo,
-  type HookJSONOutput,
   type PermissionMode,
   type PermissionResult,
-  type PermissionUpdate,
   type Query,
-  type SessionMessage,
   type SlashCommand,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
@@ -29,7 +27,6 @@ import {
   CodexAppServer,
   extractConsensus,
   type CodexModelInfo,
-  type CodexServerRequest,
   type CodexServerRequestHandler,
   type CodexStreamEvent,
   type CodexTurnResult,
@@ -61,6 +58,7 @@ import {
 import {
   buildProviderModelCatalog,
   localModelsPath,
+  publishPrimaryModels,
   readLocalModels,
   resolveProviderModelSelection,
   validateLocalModelInput,
@@ -85,68 +83,81 @@ import {
   type WorkflowEventInput,
   type WorkflowSessionStore,
 } from './workflow-sessions.js'
+import {
+  askUserQuestionPermissionHook,
+  cancelledQuestionResult,
+  codexElicitationResult,
+  consensusPreparationPrompt,
+  editPreview,
+  parseAttachments,
+  permissionPresentation,
+  permissionRules,
+  promptWithAttachments,
+  readCodexThreadMapping,
+  readPersistedSessionHistory,
+  requestedCodexModel,
+  sessionHistoryBlocks,
+  sessionMessageText,
+  toolSummary,
+  visibleResultFallback,
+  webPermissionMode,
+  writeCodexThreadMapping,
+  writePersistedSessionHistory,
+  type FileAttachment,
+  type InteractionResponse,
+  type PersistedSessionHistory,
+} from './web-protocol.js'
+import {
+  CONSENSUS_PREPARATION_POLICY,
+  runConsensusDebate,
+  type ClaudeConsensusPolicy,
+  type ConsensusDebate,
+} from './consensus-debate.js'
+
+export { runConsensusDebate } from './consensus-debate.js'
+export type { ConsensusDebate } from './consensus-debate.js'
+
+export {
+  askUserQuestionPermissionHook,
+  cancelledQuestionResult,
+  codexElicitationResult,
+  consensusPreparationPrompt,
+  editPreview,
+  parseAttachments,
+  parseImageAttachments,
+  permissionPresentation,
+  permissionRules,
+  promptWithAttachments,
+  promptWithImages,
+  readCodexThreadMapping,
+  readPersistedSessionHistory,
+  requestedCodexModel,
+  sessionHistoryBlocks,
+  sessionMessageText,
+  visibleResultFallback,
+  webPermissionMode,
+  writeCodexThreadMapping,
+  writePersistedSessionHistory,
+} from './web-protocol.js'
+export type {
+  EditPreview,
+  FileAttachment,
+  ImageAttachment,
+  PersistedSessionHistory,
+  SessionHistoryBlock,
+} from './web-protocol.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024
-const MAX_PDF_BYTES = 20 * 1024 * 1024
-const MAX_TEXT_BYTES = 2 * 1024 * 1024
-const MAX_ATTACHMENTS = 10
-const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024
-const MAX_BODY_BYTES = MAX_TOTAL_ATTACHMENT_BYTES * 1.4 + 1_000_000
-const SESSION_HISTORY_VERSION = 1
-const CODEX_THREAD_MAPPING_VERSION = 1
-const MAX_CONSENSUS_ROUNDS = 3
-const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
-const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
-
-export function consensusPreparationPrompt(prompt: string): string {
-  return 'Antes de executar ou concluir a tarefa, formule uma posição técnica completa para debater com o ' +
-    'Codex. Investigue o projeto com as ferramentas de leitura necessárias, mas não edite arquivos nesta ' +
-    'etapa. Não execute nem invoque o comando `codex`, o Codex CLI ou o app-server por ferramentas: o ' +
-    'orquestrador iniciará o Codex automaticamente depois que sua posição estiver pronta. Explicite a solução ' +
-    'proposta, riscos, evidências e validações. Responda em português do Brasil.\n\n' +
-    `TAREFA DO USUÁRIO:\n${prompt}`
-}
-
-export function requestedCodexModel(value: unknown, models: CodexModelInfo[]): string | undefined {
-  if (value === undefined || value === '') return undefined
-  if (typeof value !== 'string') throw new Error('Modelo do Codex inválido.')
-  const selected = value.trim()
-  if (!selected) return undefined
-  if (!models.some(model => model.id === selected)) throw new Error('Modelo do Codex inválido.')
-  return selected
-}
-
-type ImageMediaType = (typeof IMAGE_MEDIA_TYPES)[number]
-
-export type EditPreview = {
-  path: string
-  operation: 'edit' | 'write' | 'notebook'
-  removed: string[]
-  added: string[]
-  truncated: boolean
-}
-
-export type ImageAttachment = {
-  name: string
-  mediaType: ImageMediaType
-  data: string
-}
-
-export type FileAttachment =
-  | ImageAttachment
-  | { name: string; mediaType: 'application/pdf'; data: string }
-  | { name: string; mediaType: 'text/plain'; data: string }
-
-export async function askUserQuestionPermissionHook(): Promise<HookJSONOutput> {
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'ask',
-      permissionDecisionReason: 'The web client must render this question for the user.',
-    },
-  }
-}
+const WEB_JAVASCRIPT_MODULES = new Map([
+  ['/app.js', 'app.js'],
+  ['/conversation-scroll.js', 'conversation-scroll.js'],
+  ['/code-graph-panel.js', 'code-graph-panel.js'],
+  ['/impeccable-controller.js', 'impeccable-controller.js'],
+  ['/interactions.js', 'interactions.js'],
+  ['/provider-model-manager.js', 'provider-model-manager.js'],
+  ['/prompt-library.js', 'prompt-library.js'],
+])
+const MAX_BODY_BYTES = 25 * 1024 * 1024 * 1.4 + 1_000_000
 
 /** The part of CodexAppServer the web server actually depends on. */
 export type CodexClient = {
@@ -210,106 +221,18 @@ type WebConfig = {
   createQuery?: typeof query
 }
 
-type InteractionResponse = {
-  choice?: 'once' | 'session' | 'always' | 'deny'
-  reason?: string
-  answers?: Array<{ selected?: number[]; text?: string }>
-  content?: Record<string, unknown> | null
-}
-
-export function codexElicitationResult(response: InteractionResponse): Record<string, unknown> {
-  if (response.choice === 'deny') return { action: 'decline', content: null }
-  return { action: 'accept', content: response.content === null ? null : response.content ?? {} }
-}
-
-export function cancelledQuestionResult(
-  choice: InteractionResponse['choice'],
-): PermissionResult | undefined {
-  if (choice !== 'deny') return undefined
-  return {
-    behavior: 'deny',
-    message: 'The user chose not to answer these questions. Continue without an answer.',
-  }
-}
-
 type PendingInteraction = {
   resolve: (value: InteractionResponse) => void
 }
 
 type StreamEvent = Record<string, unknown> & { type: string }
 
-export type SessionHistoryBlock =
-  | {
-      type: 'user'
-      text: string
-      attachments: Array<{ previewUrl?: string; name: string; mediaType: string }>
-    }
-  | { type: 'assistant'; text: string; model?: string }
-  | { type: 'activity'; toolName: string; details: string; diff?: EditPreview }
-
-export type PersistedSessionHistory = Array<Record<string, unknown>>
-
-function sessionHistoryCacheKey(sessionId: string): string {
-  return JSON.stringify(['claudebr-session-history', SESSION_HISTORY_VERSION, sessionId])
-}
-
-function codexThreadCacheKey(sessionId: string): string {
-  return JSON.stringify(['claudebr-codex-thread', CODEX_THREAD_MAPPING_VERSION, sessionId])
-}
-
-export async function readCodexThreadMapping(
-  cache: TranslationCache,
-  sessionId: string,
-): Promise<string | undefined> {
-  const value = await cache.get(codexThreadCacheKey(sessionId))
-  return typeof value === 'string' && value.trim() ? value : undefined
-}
-
-export async function writeCodexThreadMapping(
-  cache: TranslationCache,
-  sessionId: string,
-  threadId: string,
-): Promise<void> {
-  await cache.set(codexThreadCacheKey(sessionId), threadId)
-}
-
-export async function readPersistedSessionHistory(
-  cache: TranslationCache,
-  sessionId: string,
-): Promise<PersistedSessionHistory | undefined> {
-  const serialized = await cache.get(sessionHistoryCacheKey(sessionId))
-  if (serialized === undefined) return undefined
-  try {
-    const value = JSON.parse(serialized) as unknown
-    if (!Array.isArray(value) || !value.every(event => event && typeof event === 'object')) {
-      return undefined
-    }
-    return value as PersistedSessionHistory
-  } catch {
-    return undefined
-  }
-}
-
-export async function writePersistedSessionHistory(
-  cache: TranslationCache,
-  sessionId: string,
-  history: PersistedSessionHistory,
-): Promise<void> {
-  await cache.set(sessionHistoryCacheKey(sessionId), JSON.stringify(history))
-}
-
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
-
-export function permissionPresentation(
-  toolName: string,
-  input: Record<string, unknown>,
-): { details: Record<string, unknown>; planHtml?: string } {
-  const details = { ...input }
-  if (toolName !== 'ExitPlanMode' || typeof details.plan !== 'string') return { details }
-  const planHtml = markdown.render(details.plan)
-  delete details.plan
-  return { details, planHtml }
-}
+const AUTOMATIC_IMPLEMENTATION_PROMPT =
+  'Continue the implementation using the agreed plan in the transferred context. ' +
+  'Do not repeat the analysis or reopen decisions that were already settled. ' +
+  'Inspect only what is necessary to execute the plan, implement it incrementally, ' +
+  'preserve unrelated behavior, and run the relevant tests and repository quality check.'
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -326,485 +249,6 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
     chunks.push(buffer)
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>
-}
-
-function toolSummary(input: unknown): string {
-  const serialized = JSON.stringify(input, null, 2) ?? ''
-  return serialized.length > 4_000 ? `${serialized.slice(0, 4_000)}\n…` : serialized
-}
-
-function previewLines(value: string): { lines: string[]; truncated: boolean } {
-  const allLines = value.replaceAll('\r\n', '\n').split('\n')
-  const truncated = allLines.length > 300 || value.length > 60_000
-  return { lines: allLines.slice(0, 300), truncated }
-}
-
-export function editPreview(toolName: string, input: unknown): EditPreview | undefined {
-  if (!input || typeof input !== 'object') return undefined
-  const value = input as Record<string, unknown>
-
-  if (
-    toolName === 'Edit' &&
-    typeof value.file_path === 'string' &&
-    typeof value.old_string === 'string' &&
-    typeof value.new_string === 'string'
-  ) {
-    const removed = previewLines(value.old_string)
-    const added = previewLines(value.new_string)
-    return {
-      path: value.file_path,
-      operation: 'edit',
-      removed: removed.lines,
-      added: added.lines,
-      truncated: removed.truncated || added.truncated,
-    }
-  }
-
-  if (
-    toolName === 'Write' &&
-    typeof value.file_path === 'string' &&
-    typeof value.content === 'string'
-  ) {
-    const added = previewLines(value.content)
-    return {
-      path: value.file_path,
-      operation: 'write',
-      removed: [],
-      added: added.lines,
-      truncated: added.truncated,
-    }
-  }
-
-  if (toolName === 'NotebookEdit' && typeof value.notebook_path === 'string') {
-    const added = previewLines(typeof value.new_source === 'string' ? value.new_source : '')
-    return {
-      path: value.notebook_path,
-      operation: 'notebook',
-      removed: [],
-      added: added.lines,
-      truncated: added.truncated,
-    }
-  }
-
-  return undefined
-}
-
-function hasImageSignature(bytes: Buffer, mediaType: ImageMediaType): boolean {
-  if (mediaType === 'image/png') {
-    return bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-  }
-  if (mediaType === 'image/jpeg') {
-    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
-  }
-  if (mediaType === 'image/gif') {
-    const header = bytes.subarray(0, 6).toString('ascii')
-    return header === 'GIF87a' || header === 'GIF89a'
-  }
-  return (
-    bytes.length >= 12 &&
-    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
-  )
-}
-
-export function parseAttachments(value: unknown): FileAttachment[] {
-  if (value === undefined) return []
-  if (!Array.isArray(value)) throw new Error('Attachments must be an array')
-  if (value.length > MAX_ATTACHMENTS) {
-    throw new Error(`You can attach at most ${MAX_ATTACHMENTS} files`)
-  }
-
-  let totalBytes = 0
-  return value.map((item, index) => {
-    if (!item || typeof item !== 'object') throw new Error(`Attachment ${index + 1} is invalid`)
-    const candidate = item as { name?: unknown; mediaType?: unknown; data?: unknown }
-    const supportedMediaType =
-      typeof candidate.mediaType === 'string' &&
-      (IMAGE_MEDIA_TYPES.some(mediaType => mediaType === candidate.mediaType) ||
-        candidate.mediaType === 'application/pdf' ||
-        candidate.mediaType === 'text/plain')
-    if (!supportedMediaType) {
-      throw new Error(`Attachment ${index + 1} has an unsupported format`)
-    }
-    if (
-      typeof candidate.data !== 'string' ||
-      !candidate.data.length ||
-      candidate.data.length % 4 !== 0 ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(candidate.data)
-    ) {
-      throw new Error(`Attachment ${index + 1} has invalid Base64 data`)
-    }
-    const bytes = Buffer.from(candidate.data, 'base64')
-    if (!bytes.length) throw new Error(`Attachment ${index + 1} is empty`)
-    const mediaType = candidate.mediaType as FileAttachment['mediaType']
-    const maxBytes =
-      mediaType === 'application/pdf'
-        ? MAX_PDF_BYTES
-        : mediaType === 'text/plain'
-          ? MAX_TEXT_BYTES
-          : MAX_IMAGE_BYTES
-    if (bytes.length > maxBytes) {
-      throw new Error(
-        `Attachment ${index + 1} must be no larger than ${maxBytes / 1024 / 1024} MB`,
-      )
-    }
-    totalBytes += bytes.length
-    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) throw new Error('Attached files are too large')
-    if (
-      IMAGE_MEDIA_TYPES.some(imageType => imageType === mediaType) &&
-      !hasImageSignature(bytes, mediaType as ImageMediaType)
-    ) {
-      throw new Error(`Attachment ${index + 1} does not match its declared format`)
-    }
-    if (mediaType === 'application/pdf' && bytes.subarray(0, 5).toString('ascii') !== '%PDF-') {
-      throw new Error(`Attachment ${index + 1} is not a valid PDF`)
-    }
-    if (mediaType === 'text/plain') {
-      try {
-        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-        if (text.includes('\0')) throw new Error('binary content')
-      } catch {
-        throw new Error(`Attachment ${index + 1} is not valid UTF-8 text`)
-      }
-    }
-    const name =
-      typeof candidate.name === 'string' && candidate.name.trim()
-        ? candidate.name.trim().slice(0, 200)
-        : `attachment-${index + 1}`
-    return { name, mediaType, data: candidate.data }
-  })
-}
-
-export function promptWithAttachments(
-  prompt: string,
-  attachments: FileAttachment[],
-  priority?: SDKUserMessage['priority'],
-): AsyncIterable<SDKUserMessage> {
-  return (async function* attachmentPrompt() {
-    const content: SDKUserMessage['message']['content'] = attachments.length
-      ? [
-          ...attachments.map(attachment =>
-            IMAGE_MEDIA_TYPES.some(mediaType => mediaType === attachment.mediaType)
-              ? {
-                  type: 'image' as const,
-                  source: {
-                    type: 'base64' as const,
-                    media_type: attachment.mediaType as ImageMediaType,
-                    data: attachment.data,
-                  },
-                }
-              : {
-                  type: 'document' as const,
-                  title: attachment.name,
-                  source:
-                    attachment.mediaType === 'application/pdf'
-                      ? {
-                          type: 'base64' as const,
-                          media_type: 'application/pdf' as const,
-                          data: attachment.data,
-                        }
-                      : {
-                          type: 'text' as const,
-                          media_type: 'text/plain' as const,
-                          data: Buffer.from(attachment.data, 'base64').toString('utf8'),
-                        },
-                },
-          ),
-          { type: 'text' as const, text: prompt },
-        ]
-      : prompt
-    yield {
-      type: 'user',
-      message: { role: 'user', content },
-      parent_tool_use_id: null,
-      ...(priority ? { priority } : {}),
-    }
-  })()
-}
-
-/** Backward-compatible aliases for integrations that used the image-only API. */
-export const parseImageAttachments = parseAttachments
-export const promptWithImages = promptWithAttachments
-
-export function webPermissionMode(value: unknown): PermissionMode | undefined {
-  return typeof value === 'string' && WEB_PERMISSION_MODES.some(mode => mode === value)
-    ? (value as PermissionMode)
-    : undefined
-}
-
-export function permissionRules(suggestions: PermissionUpdate[] = []): {
-  session: PermissionUpdate[]
-  persistent: PermissionUpdate[]
-} {
-  return {
-    session: suggestions.filter(suggestion => suggestion.destination === 'session'),
-    persistent: suggestions.filter(suggestion => suggestion.destination === 'localSettings'),
-  }
-}
-
-export function sessionMessageText(entry: SessionMessage): string {
-  if (!entry.message || typeof entry.message !== 'object') return ''
-  const content = (entry.message as { content?: unknown }).content
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .filter(
-      (block): block is { type: 'text'; text: string } =>
-        Boolean(
-          block &&
-            typeof block === 'object' &&
-            (block as { type?: unknown }).type === 'text' &&
-            typeof (block as { text?: unknown }).text === 'string',
-        ),
-    )
-    .map(block => block.text)
-    .join('\n\n')
-    .trim()
-}
-
-export function visibleResultFallback(result: string): string | undefined {
-  const normalized = result.trim()
-  if (!normalized || /^no response (?:was )?requested[.!]?$/i.test(normalized)) return undefined
-  return normalized
-}
-
-export function sessionHistoryBlocks(entries: SessionMessage[]): SessionHistoryBlock[] {
-  const history: SessionHistoryBlock[] = []
-  for (const entry of entries) {
-    if (!entry.message || typeof entry.message !== 'object') continue
-    const message = entry.message as { content?: unknown; model?: unknown }
-    const content =
-      typeof message.content === 'string'
-        ? [{ type: 'text', text: message.content }]
-        : Array.isArray(message.content)
-          ? message.content
-          : []
-
-    if (entry.type === 'user') {
-      const text = content
-        .flatMap(block => {
-          if (!block || typeof block !== 'object') return []
-          const value = block as { type?: unknown; text?: unknown }
-          return value.type === 'text' && typeof value.text === 'string' ? [value.text] : []
-        })
-        .join('\n\n')
-        .trim()
-      const attachments = content.flatMap(block => {
-        if (!block || typeof block !== 'object') return []
-        const value = block as {
-          type?: unknown
-          source?: { type?: unknown; media_type?: unknown; data?: unknown }
-        }
-        if (value.type === 'image' && value.source?.type === 'base64') {
-          if (
-            typeof value.source.media_type === 'string' &&
-            IMAGE_MEDIA_TYPES.some(mediaType => mediaType === value.source?.media_type) &&
-            typeof value.source.data === 'string'
-          ) {
-            return [
-              {
-                previewUrl: `data:${value.source.media_type};base64,${value.source.data}`,
-                name: 'Imagem da sessão',
-                mediaType: value.source.media_type,
-              },
-            ]
-          }
-          return []
-        }
-        if (value.type !== 'document') return []
-        const document = block as {
-          title?: unknown
-          source?: { type?: unknown; media_type?: unknown; data?: unknown }
-        }
-        if (document.source?.media_type === 'application/pdf') {
-          return [
-            {
-              name: typeof document.title === 'string' ? document.title : 'Documento.pdf',
-              mediaType: 'application/pdf',
-            },
-          ]
-        }
-        if (document.source?.media_type === 'text/plain') {
-          return [
-            {
-              name:
-                typeof document.title === 'string' ? document.title : 'Documento de texto',
-              mediaType: 'text/plain',
-            },
-          ]
-        }
-        return []
-      })
-      if (text || attachments.length) history.push({ type: 'user', text, attachments })
-      continue
-    }
-
-    if (entry.type !== 'assistant') continue
-    const model = typeof message.model === 'string' ? message.model : undefined
-    for (const block of content) {
-      if (!block || typeof block !== 'object') continue
-      const value = block as {
-        type?: unknown
-        text?: unknown
-        name?: unknown
-        input?: unknown
-      }
-      if (value.type === 'text' && typeof value.text === 'string' && value.text.trim()) {
-        history.push({ type: 'assistant', text: value.text, model })
-      } else if (
-        value.type === 'tool_use' &&
-        typeof value.name === 'string' &&
-        value.name !== 'AskUserQuestion'
-      ) {
-        history.push({
-          type: 'activity',
-          toolName: value.name,
-          details: toolSummary(value.input),
-          diff: editPreview(value.name, value.input),
-        })
-      }
-    }
-  }
-  return history
-}
-
-export type ConsensusDebate = {
-  codex: Pick<CodexClient, 'startOrResumeThread' | 'runTurn'>
-  cache: TranslationCache
-  sessionId: string
-  /** The user task, already translated, as sent to Claude. */
-  prompt: string
-  /** Claude's opening position, produced before Codex joins. */
-  claudePosition: string
-  runClaudeRound: (prompt: string) => Promise<string>
-  emit: (event: StreamEvent) => void
-  appendHistory: (event: Record<string, unknown>, persist?: boolean) => Promise<void>
-  requestElicitation: (event: StreamEvent) => Promise<InteractionResponse>
-  signal?: AbortSignal
-  model?: string
-  displayModel?: string
-  maxRounds?: number
-}
-
-export async function runConsensusDebate(debate: ConsensusDebate): Promise<void> {
-  const { codex, cache, sessionId, prompt, emit, appendHistory } = debate
-  const maxRounds = debate.maxRounds ?? MAX_CONSENSUS_ROUNDS
-  let claudePosition = debate.claudePosition
-
-  let codexThreadId = await readCodexThreadMapping(cache, sessionId)
-  const resolvedThreadId = await codex.startOrResumeThread(codexThreadId, debate.signal)
-  if (resolvedThreadId !== codexThreadId) {
-    codexThreadId = resolvedThreadId
-    await writeCodexThreadMapping(cache, sessionId, codexThreadId)
-  }
-  emit({ type: 'consensus', phase: 'started', rounds: maxRounds, threadId: codexThreadId })
-
-  let reachedConsensus = false
-  let latestCodexPosition = ''
-  for (let round = 1; round <= maxRounds; round += 1) {
-    emit({ type: 'consensus', phase: 'codex', round, model: debate.displayModel })
-    let reasoning = ''
-    let rawReasoning = ''
-    const activities: Array<Record<string, unknown>> = []
-    const codexPrompt =
-      `Tarefa original do usuário:\n${prompt}\n\nPosição mais recente do Claude Code:\n${claudePosition}\n\n` +
-      'Converse tecnicamente com o Claude: verifique o projeto em modo somente leitura, confronte a posição, ' +
-      'aponte divergências com evidências e proponha uma solução comum. Não concorde apenas para encerrar.'
-    const onCodexEvent = (event: CodexStreamEvent) => {
-      if (event.type === 'reasoning') {
-        if (event.raw) rawReasoning += event.delta
-        else reasoning += event.delta
-        emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw, round })
-      } else if (event.type === 'activity') {
-        const activity = { type: 'codex_activity', name: event.name, details: toolSummary(event.details), round }
-        activities.push(activity)
-        emit(activity)
-      } else if (event.type === 'diff') {
-        const activity = { type: 'codex_activity', name: 'diff', details: event.diff, round }
-        activities.push(activity)
-        emit(activity)
-      } else if (event.type === 'plan') {
-        const activity = { type: 'codex_activity', name: 'plano', details: toolSummary(event.plan), round }
-        activities.push(activity)
-        emit(activity)
-      } else if (event.type === 'warning') {
-        emit({ type: 'codex_warning', message: event.message, round })
-      }
-    }
-    const onCodexRequest = async (request: CodexServerRequest): Promise<Record<string, unknown>> => {
-      const params = request.params
-      const response = await debate.requestElicitation({
-        type: 'interaction',
-        kind: 'codex_elicitation',
-        serverName: typeof params.serverName === 'string' ? params.serverName : 'MCP',
-        mode: typeof params.mode === 'string' ? params.mode : 'form',
-        message: typeof params.message === 'string' ? params.message : 'O Codex precisa de uma resposta.',
-        requestedSchema:
-          params.requestedSchema && typeof params.requestedSchema === 'object'
-            ? params.requestedSchema
-            : { type: 'object', properties: {} },
-        url: typeof params.url === 'string' ? params.url : undefined,
-        round,
-      })
-      return codexElicitationResult(response)
-    }
-    const codexResult = await codex.runTurn(
-      codexThreadId,
-      codexPrompt,
-      onCodexEvent,
-      debate.signal,
-      debate.model,
-      onCodexRequest,
-    )
-    const parsed = extractConsensus(codexResult.text)
-    latestCodexPosition = parsed.text
-    for (const activity of activities) await appendHistory(activity, false)
-    const finalReasoning = reasoning || codexResult.reasoning
-    const finalRawReasoning = rawReasoning || codexResult.rawReasoning
-    if (finalReasoning || finalRawReasoning) {
-      const thought = {
-        type: 'codex_reasoning', text: finalReasoning, rawText: finalRawReasoning,
-        round, model: debate.displayModel,
-      }
-      emit({ ...thought, type: 'codex_reasoning_complete' })
-      await appendHistory(thought)
-    }
-    if (parsed.text) {
-      const codexMessage = {
-        type: 'codex_message', html: markdown.render(parsed.text), round,
-        model: debate.displayModel,
-      }
-      emit(codexMessage)
-      await appendHistory(codexMessage)
-    }
-    if (parsed.agreed === true) {
-      reachedConsensus = true
-      emit({ type: 'consensus', phase: 'reached', round })
-      await appendHistory({ type: 'consensus', phase: 'reached', round })
-      break
-    }
-    if (round < maxRounds) {
-      emit({ type: 'consensus', phase: 'claude', round: round + 1 })
-      claudePosition = await debate.runClaudeRound(
-        'O Codex respondeu à sua posição anterior com a análise abaixo. Dialogue com ele: avalie cada ' +
-          'divergência com base no projeto, corrija sua solução quando ele tiver razão e defenda com ' +
-          'evidências quando discordar. Produza uma posição revisada completa em português do Brasil.\n\n' +
-          `ANÁLISE DO CODEX:\n${parsed.text}`,
-      )
-    }
-  }
-  if (reachedConsensus) {
-    emit({ type: 'consensus', phase: 'finalizing' })
-    await debate.runClaudeRound(
-      'Você e o Codex chegaram a consenso. Agora conclua a tarefa original usando a solução acordada. ' +
-        'Se a tarefa pedir mudanças, implemente-as e valide-as, respeitando o modo e todas as permissões ' +
-        'do usuário. Se pedir apenas análise, apresente a resposta final. Não mencione instruções internas.\n\n' +
-        `ÚLTIMA POSIÇÃO DO CODEX:\n${latestCodexPosition}`,
-    )
-  } else {
-    emit({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
-    await appendHistory({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
-  }
 }
 
 /**
@@ -944,7 +388,6 @@ export function createWebServer(config: WebConfig) {
   let activePermissionMode: PermissionMode = 'default'
   let commands: SlashCommand[] = []
   let models: ModelInfo[] = []
-  let implementerModels: ModelInfo[] | undefined
   let catalogError: string | undefined
   let catalogPromise: Promise<void> | undefined
   let busy = false
@@ -979,7 +422,10 @@ export function createWebServer(config: WebConfig) {
 
   const readLocalModelRegistry =
     config.readImplementerModels ??
-    (() => readLocalModels(localModelsPath(providerProfiles.implementer)))
+    (() => readLocalModels(
+      localModelsPath(providerProfiles.implementer),
+      join(providerProfiles.implementer.configDir, 'settings.json'),
+    ))
   const writeLocalModelRegistry =
     config.writeImplementerModels ??
     ((entries: LocalModelEntry[]) =>
@@ -992,7 +438,6 @@ export function createWebServer(config: WebConfig) {
       profiles: providerProfiles,
       statuses,
       primaryModels: models,
-      implementerModels,
       localModels: local.entries,
       ...(local.issue ? { localModelsIssue: local.issue } : {}),
     })
@@ -1007,7 +452,6 @@ export function createWebServer(config: WebConfig) {
       implementer: { id: 'implementer', ready: false },
     },
     primaryModels: [],
-    implementerModels: undefined,
     localModels: [],
   })
   const refreshModelCatalog = async (): Promise<ProviderModelCatalog> => {
@@ -1021,8 +465,7 @@ export function createWebServer(config: WebConfig) {
       profiles: providerProfiles,
       statuses,
       probeImplementer: async signal => {
-        const catalog = await probeClaudeProfile(providerProfiles.implementer, signal)
-        if (catalog) implementerModels = catalog.models
+        await probeClaudeProfile(providerProfiles.implementer, signal)
       },
       signal: providerAbort.signal,
       timeoutMs: config.providerProbeTimeoutMs ?? 10_000,
@@ -1128,6 +571,7 @@ export function createWebServer(config: WebConfig) {
         const catalog = await fetchCatalog()
         commands = catalog.commands
         models = catalog.models
+        providerCatalog = publishPrimaryModels(providerCatalog, models)
         const configured = config.model
           ? models.find(model => model.value === config.model)
           : models.find(model => model.value === 'default')
@@ -1135,13 +579,13 @@ export function createWebServer(config: WebConfig) {
         catalogError = undefined
       } catch (error) {
         catalogError = error instanceof Error ? error.message : String(error)
-      } finally {
-        catalogPromise = undefined
       }
-      // Never awaited here: the model rows are already published, and profile
-      // validation must not be able to hold up the first page load.
+      // Local rows and provider readiness continue refreshing in the
+      // background; the primary rows above are already safe to publish.
       void refreshModelCatalog().catch(() => undefined)
-    })()
+    })().finally(() => {
+      catalogPromise = undefined
+    })
     return catalogPromise
   }
 
@@ -1177,8 +621,9 @@ export function createWebServer(config: WebConfig) {
         response.end(css)
         return
       }
-      if (request.method === 'GET' && url.pathname === '/app.js') {
-        const script = await readFile(`${WEB_ROOT}app.js`)
+      const webModule = WEB_JAVASCRIPT_MODULES.get(url.pathname)
+      if (request.method === 'GET' && webModule) {
+        const script = await readFile(`${WEB_ROOT}${webModule}`)
         response.writeHead(200, {
           'content-type': 'text/javascript; charset=utf-8',
           'cache-control': 'no-store',
@@ -1654,7 +1099,7 @@ export function createWebServer(config: WebConfig) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
         }
-        const turnProfile = providerProfiles[selection.providerId]
+        let turnProfile = providerProfiles[selection.providerId]
         try {
           const statuses = await loadProviderStatuses()
           assertProviderProfileReady(statuses[selection.providerId])
@@ -1678,17 +1123,25 @@ export function createWebServer(config: WebConfig) {
             message: failure.message,
           })
         })
-        const requestedModel = selection.modelId
-        const requestedModelLabel = selection.label
+        let requestedModel = selection.modelId
+        let requestedModelLabel = selection.label
 
         const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
         const prompt = await translateUserInput(translator, promptToTranslate)
 
         const active = await ensureConversation()
-        const previousProviderId = active.record.activeProviderId
-        const switchingProvider =
+        let previousProviderId = active.record.activeProviderId
+        let transferSource: TurnSelection = previousProviderId
+          ? {
+              providerId: previousProviderId,
+              ...(active.record.activeModelId ? { modelId: active.record.activeModelId } : {}),
+              label: active.record.activeModelId ?? activeModel,
+              providerLabel: providerProfiles[previousProviderId].label,
+            }
+          : selection
+        let switchingProvider =
           previousProviderId !== undefined && previousProviderId !== selection.providerId
-        const targetLeg = legFor(selection.providerId)
+        let targetLeg = legFor(selection.providerId)
         // The conversation exists before any technical session, so the user
         // message is persisted once, up front, on every turn.
         const [userEvent] = await appendEvents([
@@ -1705,6 +1158,7 @@ export function createWebServer(config: WebConfig) {
           },
         ])
         const currentUserSeq = userEvent?.seq ?? 0
+        let transferSyncedThroughSeq = Math.max(currentUserSeq - 1, 0)
 
         let handoffPrefix = ''
         if (switchingProvider) {
@@ -1717,7 +1171,7 @@ export function createWebServer(config: WebConfig) {
           handoffPrefix = `${buildHandoff({
             events: active.events,
             sinceSeq: targetLeg?.syncedThroughSeq ?? 0,
-            throughSeq: Math.max(currentUserSeq - 1, 0),
+            throughSeq: transferSyncedThroughSeq,
             from,
             to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
           })}\n\n`
@@ -1736,7 +1190,9 @@ export function createWebServer(config: WebConfig) {
         try {
           const runClaudeRound = async (
             roundPrompt: string | AsyncIterable<SDKUserMessage>,
+            roundPolicy?: ClaudeConsensusPolicy,
           ): Promise<string> => {
+            const ephemeral = roundPolicy?.ephemeral === true
             let roundText = ''
             let roundPrinted = false
             const claudeQuery = (config.createQuery ?? query)({
@@ -1747,7 +1203,16 @@ export function createWebServer(config: WebConfig) {
                 cwd: config.cwd,
                 model: requestedModel,
                 permissionMode: requestedPermissionMode,
-                resume: legSessionId,
+                ...(ephemeral ? { persistSession: false } : { resume: legSessionId }),
+                ...(roundPolicy
+                  ? {
+                      tools: roundPolicy.tools,
+                      disallowedTools: roundPolicy.disallowedTools,
+                      maxTurns: roundPolicy.maxTurns,
+                      maxBudgetUsd: roundPolicy.maxBudgetUsd,
+                      effort: roundPolicy.effort,
+                    }
+                  : {}),
                 systemPrompt: {
                   type: 'preset',
                   preset: 'claude_code',
@@ -1835,8 +1300,6 @@ export function createWebServer(config: WebConfig) {
             if (selection.providerId === 'primary') {
               commands = initialization.commands
               models = initialization.models
-            } else {
-              implementerModels = initialization.models
             }
             emit({
               type: 'metadata',
@@ -1851,7 +1314,7 @@ export function createWebServer(config: WebConfig) {
               if ('session_id' in message && typeof message.session_id === 'string') {
                 // Stage 1: record the leg identity only. A retry must not leave
                 // an orphan session behind, but nothing else moves yet.
-                if (message.session_id !== legSessionId) {
+                if (!ephemeral && message.session_id !== legSessionId) {
                   legSessionId = message.session_id
                   const existing = legFor(selection.providerId)
                   await saveLeg({
@@ -1863,9 +1326,9 @@ export function createWebServer(config: WebConfig) {
                     syncedThroughSeq: existing?.syncedThroughSeq ?? 0,
                   })
                 }
-                if (selection.providerId === 'primary') sessionId = message.session_id
+                if (!ephemeral && selection.providerId === 'primary') sessionId = message.session_id
               }
-              if (!transferSettled && acceptedHandoff(message)) {
+              if (!ephemeral && !transferSettled && acceptedHandoff(message)) {
                 // Stage 2: the model generated tokens on this leg, so the
                 // handoff was consumed. Only now does the cursor move.
                 transferSettled = true
@@ -1878,7 +1341,7 @@ export function createWebServer(config: WebConfig) {
                     ...(legSessionId ? { sessionId: legSessionId } : {}),
                     createdAt: existing?.createdAt ?? Date.now(),
                     lastUsedAt: Date.now(),
-                    syncedThroughSeq: Math.max(currentUserSeq - 1, 0),
+                    syncedThroughSeq: transferSyncedThroughSeq,
                   },
                   activeProviderId: selection.providerId,
                   ...(selection.modelId ? { activeModelId: selection.modelId } : {}),
@@ -1891,14 +1354,7 @@ export function createWebServer(config: WebConfig) {
                 }
                 const notice = {
                   type: 'provider_transfer',
-                  text: transferNoticeText(
-                    {
-                      providerId: previousProviderId ?? 'primary',
-                      label: active.record.activeModelId ?? activeModel,
-                      providerLabel: providerProfiles[previousProviderId ?? 'primary'].label,
-                    },
-                    selection,
-                  ),
+                  text: transferNoticeText(transferSource, selection),
                 }
                 emit(notice)
                 await appendHistory(notice, String(notice.text))
@@ -2034,14 +1490,25 @@ export function createWebServer(config: WebConfig) {
           const firstClaudePrompt = consensusActive
             ? consensusPreparationPrompt(prompt)
             : prompt
+          const consensusContextPrefix =
+            consensusActive && !handoffPrefix && currentUserSeq > 1
+              ? `${buildHandoff({
+                  events: active.events,
+                  sinceSeq: 0,
+                  throughSeq: Math.max(currentUserSeq - 1, 0),
+                  from: { providerLabel: selection.providerLabel, modelLabel: selection.label },
+                  to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
+                })}\n\n`
+              : handoffPrefix
           if (consensusActive) emit({ type: 'consensus', phase: 'preparing' })
           let claudePosition = await runClaudeRound(
-            promptWithAttachments(`${handoffPrefix}${firstClaudePrompt}`, attachments),
+            promptWithAttachments(`${consensusContextPrefix}${firstClaudePrompt}`, attachments),
+            consensusActive ? CONSENSUS_PREPARATION_POLICY : undefined,
           )
           if (consensusActive && claudePosition) {
             // The debate follows the active leg, and is keyed by the logical
             // conversation so the Codex thread survives a provider switch.
-            await runConsensusDebate({
+            const debateResult = await runConsensusDebate({
               codex,
               cache: translationCache,
               sessionId: active.record.conversationId,
@@ -2057,6 +1524,76 @@ export function createWebServer(config: WebConfig) {
               model: selectedCodexModel,
               displayModel: effectiveCodexModel,
             })
+            if (debateResult.outcome === 'reached') {
+              const implementerGroup = catalog.groups.find(group =>
+                group.providerId === 'implementer' && group.ready)
+              const implementerOption = implementerGroup?.options[0]
+              if (!implementerOption) {
+                const unavailable = {
+                  type: 'consensus',
+                  phase: 'implementation_unavailable',
+                  message: 'Nenhum modelo OmniRoute disponível para executar o plano acordado.',
+                }
+                emit(unavailable)
+                await appendHistory(unavailable)
+              } else {
+                const planningSelection = selection
+                transferSource = planningSelection
+                const implementationSelection: TurnSelection = {
+                  providerId: 'implementer',
+                  modelId: implementerOption.modelId,
+                  label: implementerOption.label,
+                  providerLabel: providerProfiles.implementer.label,
+                }
+                transferSyncedThroughSeq = active.events.at(-1)?.seq ?? currentUserSeq
+                targetLeg = legFor('implementer')
+                handoffPrefix = `${buildHandoff({
+                  events: active.events,
+                  sinceSeq: targetLeg?.syncedThroughSeq ?? 0,
+                  throughSeq: transferSyncedThroughSeq,
+                  from: {
+                    providerLabel: planningSelection.providerLabel,
+                    modelLabel: planningSelection.label,
+                  },
+                  to: {
+                    providerLabel: implementationSelection.providerLabel,
+                    modelLabel: implementationSelection.label,
+                  },
+                })}\n\n`
+                previousProviderId = active.record.activeProviderId ?? planningSelection.providerId
+                selection = implementationSelection
+                turnProfile = providerProfiles.implementer
+                requestedModel = implementationSelection.modelId
+                requestedModelLabel = implementationSelection.label
+                switchingProvider = previousProviderId !== 'implementer'
+                transferSettled = !switchingProvider
+                legSessionId = targetLeg?.sessionId
+                if (switchingProvider) {
+                  emit({
+                    type: 'provider_transfer_pending',
+                    from: {
+                      providerLabel: planningSelection.providerLabel,
+                      modelLabel: planningSelection.label,
+                    },
+                    to: {
+                      providerLabel: implementationSelection.providerLabel,
+                      modelLabel: implementationSelection.label,
+                    },
+                  })
+                }
+                const implementing = {
+                  type: 'consensus',
+                  phase: 'implementing',
+                  providerId: implementationSelection.providerId,
+                  providerLabel: implementationSelection.providerLabel,
+                  modelId: implementationSelection.modelId,
+                  modelLabel: implementationSelection.label,
+                }
+                emit(implementing)
+                await appendHistory(implementing)
+                await runClaudeRound(`${handoffPrefix}${AUTOMATIC_IMPLEMENTATION_PROMPT}`)
+              }
+            }
           } else if (consensusRequested && !codexStatus.available) {
             emit({
               type: 'consensus',

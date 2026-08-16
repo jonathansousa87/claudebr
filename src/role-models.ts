@@ -78,6 +78,7 @@ function readableEntry(value: unknown): LocalModelEntry | undefined {
   }
   const { id, label } = record
   if (typeof id !== 'string' || !MODEL_ID_PATTERN.test(id)) return undefined
+  if (id.toLowerCase() === 'default') return undefined
   if (typeof label !== 'string') return undefined
   const trimmed = label.trim()
   if (!trimmed || trimmed.length > MAX_LABEL_LENGTH) return undefined
@@ -103,6 +104,27 @@ export function parseLocalModels(text: string): LocalModelsFile {
     entries.push(entry)
   }
   return { entries }
+}
+
+function configuredModelFromSettings(text: string): LocalModelEntry | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    const record = parsed as Record<string, unknown>
+    const environment = record.env && typeof record.env === 'object' && !Array.isArray(record.env)
+      ? record.env as Record<string, unknown>
+      : {}
+    const raw = typeof record.model === 'string'
+      ? record.model
+      : typeof environment.ANTHROPIC_MODEL === 'string'
+        ? environment.ANTHROPIC_MODEL
+        : ''
+    const id = raw.trim()
+    if (!MODEL_ID_PATTERN.test(id) || id.toLowerCase() === 'default') return undefined
+    return { id, label: id }
+  } catch {
+    return undefined
+  }
 }
 
 export function serializeLocalModels(entries: LocalModelEntry[]): string {
@@ -134,6 +156,9 @@ export function validateLocalModelInput(value: unknown): LocalModelEntry[] {
     if (!MODEL_ID_PATTERN.test(id)) {
       throw new Error(`Identificador de modelo inválido: ${id || '(vazio)'}.`)
     }
+    if (id.toLowerCase() === 'default') {
+      throw new Error('O alias Default não é permitido no registro do OmniRoute.')
+    }
     if (seen.has(id)) throw new Error(`Identificador de modelo duplicado: ${id}.`)
     const label = typeof record.label === 'string' ? record.label.trim() : ''
     if (!label) throw new Error(`Informe um rótulo para o modelo ${id}.`)
@@ -151,12 +176,23 @@ async function isRegularFile(path: string): Promise<boolean> {
   return stats.isFile()
 }
 
-export async function readLocalModels(path: string): Promise<LocalModelsFile> {
+export async function readLocalModels(
+  path: string,
+  fallbackSettingsPath?: string,
+): Promise<LocalModelsFile> {
   try {
     if (!(await isRegularFile(path))) return invalidModelsFile()
     return parseLocalModels(await readFile(path, 'utf8'))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { entries: [] }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (!fallbackSettingsPath) return { entries: [] }
+      try {
+        const configured = configuredModelFromSettings(await readFile(fallbackSettingsPath, 'utf8'))
+        return { entries: configured ? [configured] : [] }
+      } catch {
+        return { entries: [] }
+      }
+    }
     return invalidModelsFile()
   }
 }
@@ -185,13 +221,9 @@ export async function writeLocalModels(path: string, entries: LocalModelEntry[])
 function sdkOptions(
   providerId: ProviderId,
   models: ModelInfo[] | undefined,
-  skipDefault: boolean,
 ): ProviderModelOption[] {
   return (models ?? []).flatMap(model => {
     if (!model.value) return []
-    // `default` under a gateway resolves to an expensive alias at the router.
-    // Removing the row makes a silent fallback impossible by construction.
-    if (skipDefault && model.value === 'default') return []
     return [
       {
         providerId,
@@ -204,27 +236,10 @@ function sdkOptions(
   })
 }
 
-function mergeOptions(
-  local: ProviderModelOption[],
-  sdk: ProviderModelOption[],
-): ProviderModelOption[] {
-  // Local first: a label the user chose beats the generic one. Deduplication is
-  // per provider only, because two providers may advertise the same modelId.
-  const merged: ProviderModelOption[] = []
-  const seen = new Set<string>()
-  for (const option of [...local, ...sdk]) {
-    if (seen.has(option.modelId)) continue
-    seen.add(option.modelId)
-    merged.push(option)
-  }
-  return merged
-}
-
 export function buildProviderModelCatalog(input: {
   profiles: ClaudeProviderProfiles
   statuses: ProviderProfileStatuses
   primaryModels: ModelInfo[] | undefined
-  implementerModels: ModelInfo[] | undefined
   localModels: LocalModelEntry[]
   localModelsIssue?: 'invalid-models-file'
 }): ProviderModelCatalog {
@@ -244,7 +259,7 @@ export function buildProviderModelCatalog(input: {
         role: input.profiles.primary.role,
         ready: primaryStatus.ready,
         ...(primaryStatus.issue ? { issue: primaryStatus.issue } : {}),
-        options: sdkOptions('primary', input.primaryModels, false),
+        options: sdkOptions('primary', input.primaryModels),
       },
       {
         providerId: 'implementer',
@@ -256,12 +271,23 @@ export function buildProviderModelCatalog(input: {
           : input.localModelsIssue
             ? { issue: input.localModelsIssue }
             : {}),
-        options: mergeOptions(
-          localOptions,
-          sdkOptions('implementer', input.implementerModels, true),
-        ),
+        options: localOptions,
       },
     ],
+  }
+}
+
+/** Updates the primary SDK rows without coupling page load to provider discovery. */
+export function publishPrimaryModels(
+  catalog: ProviderModelCatalog,
+  models: ModelInfo[] | undefined,
+): ProviderModelCatalog {
+  return {
+    groups: catalog.groups.map(group =>
+      group.providerId === 'primary'
+        ? { ...group, options: sdkOptions('primary', models) }
+        : group,
+    ),
   }
 }
 

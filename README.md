@@ -218,8 +218,9 @@ O seletor **Modelo** é agrupado por provedor:
 
 - **Assinatura Anthropic** — os modelos que o Claude Code publica para o perfil
   principal, incluindo a linha padrão;
-- **OmniRoute** — os modelos do registro local mais as linhas do catálogo do
-  perfil implementador, **sem** a opção `Default`.
+- **OmniRoute** — somente os modelos adicionados ao registro local. O catálogo
+  genérico do segundo Claude Code não é misturado aqui, pois ele também publica
+  aliases Anthropic e duplicaria as opções da assinatura.
 
 A opção `Default` é removida do grupo OmniRoute de propósito: sob gateway ela
 resolve para um alias caro no roteador. Sem a linha no seletor, não existe
@@ -249,7 +250,10 @@ confirmação explícita. O arquivo nunca guarda token: um campo que aparente
 credencial faz a entrada ser recusada. O caminho é fixo no backend — o navegador
 envia apenas `id` e `label`, nunca um caminho.
 
-Se o arquivo não existir, o perfil continua utilizável com a lista vazia. Se
+Se o arquivo não existir, o alias seguro do campo `model` do `settings.json` do
+implementador é oferecido automaticamente como primeira opção. Token, endpoint
+e outras configurações não entram no catálogo. Depois que `models.json` é
+salvo, inclusive como uma lista vazia, ele passa a ser a fonte explícita. Se
 estiver inválido, o perfil continua utilizável e o grupo mostra o diagnóstico
 `invalid-models-file`. O `settings.json` nunca é alterado por esta tela.
 
@@ -296,11 +300,17 @@ Cota, limite de taxa ou indisponibilidade não apagam a conversa. O erro fica
 registrado no histórico, com a categoria informada pelo SDK quando existir, e o
 composer continua utilizável. Se o perfil implementador estiver pronto, aparece
 a ação **Continuar com OmniRoute** — que apenas seleciona o grupo e devolve o
-foco. Escolher o modelo e reenviar continua sendo decisão sua: o ClaudeBR nunca
-troca de provedor nem gera custo sozinho.
+foco. Numa falha comum, escolher o modelo e reenviar continua sendo decisão sua.
+A exceção é um consenso explicitamente alcançado no modo **Claude + Codex**:
+nesse fluxo, a transferência automática acordada inicia o implementador descrito
+abaixo.
 
-Com a perna do OmniRoute ativa, o modo **Claude + Codex** pode disparar até
-quatro chamadas Claude cobradas naquele provedor.
+No modo **Claude + Codex**, a posição inicial roda numa sessão efêmera somente
+leitura, limitada a oito turnos e orçamento estimado de US$ 1,50. Cada uma das
+até cinco revisões usa uma sessão efêmera sem ferramentas, com um turno e teto
+de US$ 0,35. Esses limites pertencem ao perfil selecionado: com OmniRoute ativo,
+as chamadas são cobradas no gateway; com a assinatura ativa, usam a franquia da
+Anthropic. O acordo encerra antes do teto sempre que possível.
 
 Endpoints privados e credenciais são removidos das mensagens de erro antes de
 serem gravadas ou exibidas. Resultados de ferramentas que tocam arquivos
@@ -345,6 +355,18 @@ o selo **Enviada ao turno ativo**; o Claude a incorpora no próximo ponto seguro
 análise ou execução, sem esperar o turno inteiro terminar. O botão principal
 permanece como **Parar** durante a execução.
 
+Se você subir a conversa para ler uma parte anterior durante o streaming, a
+rolagem automática é suspensa. O botão **Novas mensagens** retorna ao fim; até
+você acioná-lo ou rolar manualmente para baixo, novos deltas não deslocam a sua
+posição de leitura.
+
+Os cards de **Ações preparadas** ficam visíveis acima do compositor e podem ser
+recolhidos pelo botão **Ações**. Eles cobrem planejamento, implementação
+econômica, revisão com o grafo, melhoria de interface e validação. Títulos e
+descrições são mostrados em português, mas o texto inserido no compositor fica
+em inglês. O clique nunca envia a mensagem: você pode combinar e editar as
+instruções antes de iniciar o turno.
+
 ### Debate Claude + Codex
 
 O seletor **Agentes** oferece **Claude + Codex** quando o executável `codex` está
@@ -364,11 +386,19 @@ quando a thread vinculada à sessão do Claude é retomada.
 Nesse modo, o Claude primeiro investiga o projeto e formula uma posição sem
 editar arquivos. O Codex recebe a tarefa e essa posição, investiga o mesmo
 projeto em modo somente leitura e apresenta contrapontos. O diálogo pode durar
-até três rodadas. Quando o Codex confirma explicitamente que concorda com a
-posição revisada, o Claude conclui a tarefa pelo harness normal, respeitando o
-modo ativo e todas as permissões do usuário. Se não houver acordo, a interface
-mostra um impasse em vez de fingir consenso. Use **Somente Claude** para evitar a
-latência e o consumo adicional de uma segunda execução.
+até seis rodadas. A tarefa e a inspeção do projeto são enviadas ao Codex apenas
+na primeira; as demais rodadas trocam posições limitadas e não repetem
+ferramentas. Quando o Codex confirma explicitamente que concorda, o ClaudeBR
+seleciona o primeiro modelo disponível no registro do perfil OmniRoute, muda a
+interface para **Somente Claude** e inicia a implementação automaticamente.
+
+A conversa visual permanece a mesma, mas cada provedor conserva uma sessão
+técnica separada. O destino recebe somente um handoff limitado e a ordem de
+executar o plano sem refazer a análise; credenciais, permissões temporárias e o
+`sessionId` da assinatura não são transferidos. Perguntas e permissões continuam
+aparecendo normalmente. Se não houver acordo, a interface mostra um impasse. Se
+não houver modelo OmniRoute disponível, o fluxo para com um aviso e não usa o
+Opus como fallback.
 
 O painel mostra os resumos de raciocínio e detalhes brutos que o app-server do
 Codex efetivamente transmitir. Isso não expõe raciocínio interno oculto e pode
@@ -381,8 +411,8 @@ de arquivo ou permissão adicional feita por ele é negada pelo ClaudeBR.
 perguntas estruturadas (`mcpServer/elicitation/request`) de servidores MCP são
 mostradas no chat para o usuário responder ou recusar; elas não concedem acesso
 de escrita ao Codex.
-Somente o Claude executa a solução final, passando pelo fluxo de permissões visível no
-chat.
+O implementador OmniRoute executa a solução pelo harness normal do Claude Code,
+passando pelo fluxo de permissões visível no chat.
 
 Se o Codex não responder, o ClaudeBR desiste da requisição, encerra o processo do
 app-server e segue funcionando em **Somente Claude** — a interface nunca fica

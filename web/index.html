@@ -128,24 +128,37 @@
               <h2>O que vamos construir?</h2>
               <p>
                 Escreva em português. Seu prompt é traduzido para inglês e o Claude responde
-                diretamente em português do Brasil.
+                diretamente em português do Brasil. Use <strong>Ações</strong> para combinar
+                instruções prontas antes de enviar.
               </p>
-              <div class="suggestions">
-                <button type="button" data-prompt="Analise este projeto e explique como ele funciona">
-                  Explorar o projeto
-                </button>
-                <button type="button" data-prompt="Revise as alterações atuais e procure possíveis problemas">
-                  Revisar alterações
-                </button>
-                <button type="button" data-prompt="Execute os testes e corrija o que estiver falhando">
-                  Corrigir testes
-                </button>
-              </div>
             </div>
           </section>
 
+          <button
+            class="new-content-button"
+            id="new-content-button"
+            type="button"
+            aria-live="off"
+            hidden
+          >
+            Novas mensagens <span aria-hidden="true">↓</span>
+          </button>
+
           <footer class="composer-wrap">
             <form class="composer" id="composer">
+              <section
+                class="prompt-library"
+                id="prompt-library"
+                aria-label="Ações preparadas"
+              >
+                <header>
+                  <div>
+                    <strong>Ações preparadas</strong>
+                    <span>Adicione uma instrução ao campo e ajuste antes de enviar.</span>
+                  </div>
+                </header>
+                <p class="prompt-library-status" id="prompt-library-status" role="status"></p>
+              </section>
               <div class="attachment-list hidden" id="attachment-list"></div>
               <label class="sr-only" for="prompt">Mensagem para o Claude</label>
               <textarea
@@ -185,6 +198,15 @@
                 </label>
               </div>
               <div class="composer-actions">
+                <button
+                  class="attach-button prompt-library-button"
+                  id="prompt-library-button"
+                  type="button"
+                  aria-controls="prompt-library"
+                  aria-expanded="true"
+                >
+                  <span>Ações</span>
+                </button>
                 <button class="attach-button" id="attach-button" type="button" title="Anexar arquivos">
                   <span aria-hidden="true">＋</span><span class="attach-label">Arquivo</span>
                 </button>

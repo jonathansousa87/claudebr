@@ -20,7 +20,7 @@
     "cache": "npm run build --silent && node dist/cache-cli.js",
     "start": "node dist/web-cli.js",
     "terminal": "npm run build --silent && node dist/cli.js",
-    "test": "node -e \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node --test .test-dist/*.test.js",
+    "test": "node -e \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node --test --test-concurrency=4 .test-dist/*.test.js",
     "check": "npm run build && npm test"
   },
   "dependencies": {

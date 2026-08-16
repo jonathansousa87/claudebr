@@ -455,9 +455,35 @@ function codexTurn(text: string): CodexTurnResult {
   return { text, reasoning: '', rawReasoning: '', status: 'completed' }
 }
 
+describe('browser module allowlist', () => {
+  test('serves every imported module and refuses an unknown JavaScript path', async () => {
+    const running = await withServer({})
+    try {
+      for (const path of [
+        '/app.js',
+        '/conversation-scroll.js',
+        '/code-graph-panel.js',
+        '/impeccable-controller.js',
+        '/interactions.js',
+        '/provider-model-manager.js',
+        '/prompt-library.js',
+      ]) {
+        const response = await running.get(path)
+        assert.equal(response.status, 200, path)
+        assert.match(response.headers.get('content-type') ?? '', /^text\/javascript/)
+        assert.ok((await response.text()).length > 40, path)
+      }
+      assert.equal((await running.get('/arquivo-inexistente.js')).status, 404)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
 type DebateRecord = {
   phases: string[]
   claudePrompts: string[]
+  claudePolicies: Array<Parameters<ConsensusDebate['runClaudeRound']>[1]>
   codexPrompts: string[]
   debate: ConsensusDebate
 }
@@ -468,10 +494,12 @@ function recordedDebate(
 ): DebateRecord {
   const phases: string[] = []
   const claudePrompts: string[] = []
+  const claudePolicies: Array<Parameters<ConsensusDebate['runClaudeRound']>[1]> = []
   const codexPrompts: string[] = []
   return {
     phases,
     claudePrompts,
+    claudePolicies,
     codexPrompts,
     debate: {
       codex: {
@@ -485,8 +513,9 @@ function recordedDebate(
       sessionId: 'sessao-claude',
       prompt: 'Revise as alterações atuais.',
       claudePosition: 'Posição inicial do Claude.',
-      runClaudeRound: async prompt => {
+      runClaudeRound: async (prompt, policy) => {
         claudePrompts.push(prompt)
+        claudePolicies.push(policy)
         return `Posição revisada ${claudePrompts.length}`
       },
       emit: event => {
@@ -500,29 +529,60 @@ function recordedDebate(
 }
 
 describe('Claude and Codex consensus loop', () => {
-  test('finishes the original task once Codex agrees', async () => {
+  test('returns the agreed outcome so the orchestrator can start implementation', async () => {
     const recorded = recordedDebate(['Concordo com a solução.\nCONSENSO: SIM'])
 
-    await runConsensusDebate(recorded.debate)
+    const result = await runConsensusDebate(recorded.debate)
 
-    assert.deepEqual(recorded.phases, ['started', 'codex', 'reached', 'finalizing'])
+    assert.deepEqual(recorded.phases, ['started', 'codex', 'reached', 'ready'])
+    assert.deepEqual(result, { outcome: 'reached', round: 1 })
     assert.equal(recorded.codexPrompts.length, 1)
-    assert.equal(recorded.claudePrompts.length, 1)
-    assert.match(recorded.claudePrompts[0] ?? '', /chegaram a consenso/)
+    assert.equal(recorded.claudePrompts.length, 0)
   })
 
-  test('stops at an impasse after three rounds instead of faking agreement', async () => {
+  test('stops at an impasse after six rounds instead of faking agreement', async () => {
     const recorded = recordedDebate(['Ainda discordo.\nCONSENSO: NÃO'])
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(recorded.phases, [
+      'started',
+      'codex', 'claude',
+      'codex', 'claude',
+      'codex', 'claude',
+      'codex', 'claude',
+      'codex', 'claude',
+      'codex', 'impasse',
+    ])
+    assert.equal(recorded.codexPrompts.length, 6)
+    // Five revision rounds, and no round that concludes the user's task.
+    assert.equal(recorded.claudePrompts.length, 5)
+    assert.equal(recorded.claudePrompts.some(prompt => /chegaram a consenso/.test(prompt)), false)
+    assert.equal(recorded.claudePolicies.length, 5)
+    assert.deepEqual(result, { outcome: 'impasse', rounds: 6 })
+    for (const policy of recorded.claudePolicies) {
+      assert.deepEqual(policy?.tools, [])
+      assert.deepEqual(policy?.disallowedTools, ['mcp__*'])
+      assert.equal(policy?.ephemeral, true)
+      assert.equal(policy?.maxTurns, 1)
+      assert.equal(policy?.effort, 'low')
+      assert.ok((policy?.maxBudgetUsd ?? Infinity) <= 0.35)
+    }
+  })
+
+  test('sends the original task to Codex only once and bounds exchanged positions', async () => {
+    const oversized = 'divergência '.repeat(2_000)
+    const recorded = recordedDebate([oversized, 'Concordo.\nCONSENSO: SIM'])
 
     await runConsensusDebate(recorded.debate)
 
-    assert.deepEqual(recorded.phases, [
-      'started', 'codex', 'claude', 'codex', 'claude', 'codex', 'impasse',
-    ])
-    assert.equal(recorded.codexPrompts.length, 3)
-    // Two revision rounds, and no round that concludes the user's task.
-    assert.equal(recorded.claudePrompts.length, 2)
-    assert.equal(recorded.claudePrompts.some(prompt => /chegaram a consenso/.test(prompt)), false)
+    assert.match(recorded.codexPrompts[0] ?? '', /Tarefa original do usuário/)
+    assert.match(recorded.codexPrompts[0] ?? '', /verifique o projeto/i)
+    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /Tarefa original do usuário/)
+    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /verifique o projeto/i)
+    assert.match(recorded.codexPrompts[1] ?? '', /não use ferramentas/i)
+    assert.ok((recorded.claudePrompts[0]?.length ?? Infinity) < 10_000)
+    assert.ok((recorded.codexPrompts[1]?.length ?? Infinity) < 10_000)
   })
 
   test('resumes the Codex thread already mapped to the Claude session', async () => {
@@ -561,9 +621,213 @@ describe('Claude and Codex consensus loop', () => {
 
     assert.equal(await readCodexThreadMapping(cache, 'sessao-claude'), 'codex-thread-nova')
   })
+
+  test('runs preparation ephemerally without consuming a provider technical leg', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => [assistantText('sessao-efemera', 'Posição inicial.'), successResult('sessao-efemera')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Planeje a correção.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        }),
+      }).then(readStream)
+
+      assert.equal(captured.length, 1)
+      assert.equal(captured[0]?.options.persistSession, false)
+      assert.equal(captured[0]?.options.resume, undefined)
+      assert.equal(captured[0]?.options.maxTurns, 8)
+      assert.equal(captured[0]?.options.maxBudgetUsd, 1.5)
+      assert.equal(captured[0]?.options.effort, 'medium')
+      assert.equal((captured[0]?.options.tools as string[]).includes('Bash'), false)
+      assert.equal((captured[0]?.options.tools as string[]).includes('Edit'), false)
+
+      const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+      const state = await store.loadConversation(conversationId)
+      assert.equal(state?.legs.find(leg => leg.providerId === 'primary')?.sessionId, undefined)
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'ready'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('automatically hands an agreed plan to the first ready OmniRoute implementer', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => captured.length === 1
+          ? [assistantText('sessao-planejamento', 'Plano inicial.'), successResult('sessao-planejamento')]
+          : [assistantText('sessao-deepseek', 'Implementação concluída.'), successResult('sessao-deepseek')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({
+        entries: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }],
+      }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Planeje e implemente a correção.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        }),
+      }).then(readStream)
+
+      assert.equal(captured.length, 2)
+      assert.equal(captured[0]?.options.persistSession, false)
+      assert.equal(captured[1]?.options.model, 'deepseek')
+      assert.notEqual(captured[1]?.options.persistSession, false)
+      assert.match(String(captured[1]?.prompt), /CONTEXTO TRANSFERIDO/)
+      assert.match(String(captured[1]?.prompt), /implement/i)
+      assert.ok(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementing' && event.modelId === 'deepseek'))
+      assert.match(
+        String(events.find(event => event.type === 'provider_transfer')?.text),
+        /Assinatura Anthropic \/ Opus → Implementador econômico \/ DeepSeek Flash V4/,
+      )
+      const done = events.find(event => event.type === 'done')
+      assert.equal(done?.providerId, 'implementer')
+      assert.equal(done?.modelId, 'deepseek')
+      const state = await store.loadConversation(String(done?.conversationId))
+      assert.equal(state?.record.activeProviderId, 'implementer')
+      assert.equal(state?.legs.find(leg => leg.providerId === 'implementer')?.sessionId, 'sessao-deepseek')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('does not fall back to the subscription when consensus has no ready implementer', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sessao-planejamento', 'Plano inicial.'), successResult('sessao-planejamento')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'reviewer', displayName: 'Reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Planeje.', providerId: 'primary', modelId: 'opus', consensus: true }),
+      }).then(readStream)
+
+      assert.equal(captured.length, 1)
+      assert.ok(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementation_unavailable'))
+    } finally {
+      await running.close()
+    }
+  })
 })
 
 describe('provider profile discovery', () => {
+  test('publishes primary models in the initial grouped catalog', async () => {
+    let releaseCatalog: (() => void) | undefined
+    const catalogReady = new Promise<void>(resolve => {
+      releaseCatalog = resolve
+    })
+    const running = await withServer({
+      fetchClaudeCatalog: async () => {
+        await catalogReady
+        return {
+          commands: [],
+          models: [
+            { value: 'default', displayName: 'Padrão', description: '' },
+            { value: 'sonnet', displayName: 'Sonnet', description: '' },
+            { value: 'opus', displayName: 'Opus', description: '' },
+          ],
+        }
+      },
+    })
+    try {
+      const stateRequest = running.get('/api/state').then(response => response.json())
+      await new Promise(resolve => setImmediate(resolve))
+      releaseCatalog?.()
+      const state = await stateRequest
+      const primary = state.providerCatalog.groups.find(
+        (group: { providerId: string }) => group.providerId === 'primary',
+      )
+
+      assert.deepEqual(
+        primary.options.map((option: { modelId: string }) => option.modelId),
+        ['default', 'sonnet', 'opus'],
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
   test('publishes checking immediately and settles atomically without blocking /api/state', async () => {
     let settleValidation: ((value: {
       primary: { id: 'primary'; ready: true }
@@ -1014,6 +1278,23 @@ describe('code-review-graph web panel', () => {
 
 type CapturedTurn = { options: Record<string, unknown>; prompt: unknown }
 
+async function capturedPromptText(turn: CapturedTurn | undefined): Promise<string> {
+  const prompt = turn?.prompt
+  if (typeof prompt === 'string') return prompt
+  if (!prompt || typeof (prompt as AsyncIterable<unknown>)[Symbol.asyncIterator] !== 'function') return ''
+  const parts: string[] = []
+  for await (const raw of prompt as AsyncIterable<{ message?: { content?: unknown } }>) {
+    const content = raw.message?.content
+    if (typeof content === 'string') parts.push(content)
+    if (Array.isArray(content)) {
+      for (const block of content as Array<{ type?: string; text?: string }>) {
+        if (block.type === 'text' && block.text) parts.push(block.text)
+      }
+    }
+  }
+  return parts.join('\n')
+}
+
 /** A Query stand-in: proves the turn wiring without spawning a paid CLI. */
 function scriptedQuery(
   script: () => Array<Record<string, unknown>>,
@@ -1132,6 +1413,65 @@ describe('provider switching inside one conversation', () => {
       assert.equal(gateway?.sessionId, 'sess-gateway')
       assert.equal(state?.record.activeProviderId, 'implementer')
       assert.equal(state?.record.activeModelId, 'deepseek')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('gives an ephemeral consensus a bounded logical history instead of the technical transcript', async () => {
+    const captured: CapturedTurn[] = []
+    let generatedText = 'Resposta anterior importante.'
+    let generatedSession = 'sess-primary'
+    const running = await withServer({
+      workflowStore: new MemoryWorkflowSessionStore(),
+      createQuery: scriptedQuery(
+        () => [assistantText(generatedSession, generatedText), successResult(generatedSession)],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'reviewer', displayName: 'Reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Acordado.\nCONSENSO: SIM'),
+        close: () => undefined,
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const first = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Primeira tarefa.', providerId: 'primary', consensus: false }),
+      }).then(readStream)
+      const conversationId = String(first.find(event => event.type === 'done')?.conversationId)
+
+      generatedText = 'Posição efêmera.'
+      generatedSession = 'sess-ephemeral'
+      const secondResponse = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Continue a partir da decisão anterior.', conversationId,
+          providerId: 'primary', consensus: true, codexModel: 'reviewer',
+        }),
+      })
+      assert.equal(secondResponse.status, 200, await secondResponse.clone().text())
+      await readStream(secondResponse)
+
+      assert.equal(captured.length, 2)
+      const prompt = await capturedPromptText(captured[1])
+      assert.match(prompt, /Primeira tarefa\./)
+      assert.match(prompt, /Resposta anterior importante\./)
+      assert.match(prompt, /Continue a partir da decisão anterior\./)
+      assert.ok(prompt.length <= 30_000)
+      assert.equal(captured[1]?.options.persistSession, false)
+      assert.equal(captured[1]?.options.resume, undefined)
     } finally {
       await running.close()
     }

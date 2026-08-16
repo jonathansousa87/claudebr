@@ -14,14 +14,36 @@ const run = promisify(execFile)
 
 const html = await readFile(`${WEB_ROOT}index.html`, 'utf8')
 const script = await readFile(`${WEB_ROOT}app.js`, 'utf8')
+const css = await readFile(`${WEB_ROOT}app.css`, 'utf8')
+const browserModuleNames = [
+  'app.js',
+  'conversation-scroll.js',
+  'interactions.js',
+  'code-graph-panel.js',
+  'impeccable-controller.js',
+  'provider-model-manager.js',
+  'prompt-library.js',
+]
+const browserModules = await Promise.all(
+  browserModuleNames.map(async name => ({ name, source: await readFile(`${WEB_ROOT}${name}`, 'utf8') })),
+)
+const browserSource = browserModules.map(module => module.source).join('\n')
+const providerManagerSource = browserModules.find(module => module.name === 'provider-model-manager.js')?.source ?? ''
+const promptLibrarySource = browserModules.find(module => module.name === 'prompt-library.js')?.source ?? ''
+const conversationScrollSource = browserModules.find(module => module.name === 'conversation-scroll.js')?.source ?? ''
+const conversationScrollModule = await import(
+  new URL('../web/conversation-scroll.js', import.meta.url).href
+)
 
 function staticIds(source: string): string[] {
   return [...source.matchAll(/\sid="([^"]+)"/g)].map(match => match[1] as string)
 }
 
 describe('assets web', () => {
-  test('app.js é sintaticamente válido', async () => {
-    await run(process.execPath, ['--check', `${WEB_ROOT}app.js`])
+  test('todos os módulos do navegador são sintaticamente válidos', async () => {
+    for (const module of browserModules) {
+      await run(process.execPath, ['--check', `${WEB_ROOT}${module.name}`])
+    }
   })
 
   test('todo elemento do mapa estático existe no HTML e é único', () => {
@@ -59,7 +81,10 @@ describe('assets web', () => {
   })
 
   test('a permissão destaca a concessão de menor alcance', () => {
-    const card = script.slice(script.indexOf('function showPermission'), script.indexOf('function showQuestions'))
+    const card = browserSource.slice(
+      browserSource.indexOf('function showPermission'),
+      browserSource.indexOf('function showQuestions'),
+    )
     assert.match(card, /class="primary"[^>]*data-choice="once"/, '"Permitir uma vez" deve ser a ação primária')
     assert.doesNotMatch(card, /class="[^"]*primary[^"]*"[^>]*data-choice="always"/, '"Sempre neste projeto" não pode ser a ação primária')
     assert.match(card, /data-choice="always"/, 'a opção persistente deve continuar disponível')
@@ -67,10 +92,10 @@ describe('assets web', () => {
   })
 
   test('campos dinâmicos de permissões e perguntas não usam id fixo', () => {
-    assert.doesNotMatch(script, /id="deny-reason"/, 'o motivo da recusa não pode ter id fixo')
-    assert.doesNotMatch(script, /\.free-answer'\s*\)\s*\.id\s*=\s*'/, 'a resposta livre não pode ter id fixo')
-    assert.match(script, /deny-reason-\$\{/, 'o motivo da recusa precisa de id derivado por interação')
-    assert.match(script, /free-answer-\$\{/, 'a resposta livre precisa de id derivado por interação')
+    assert.doesNotMatch(browserSource, /id="deny-reason"/, 'o motivo da recusa não pode ter id fixo')
+    assert.doesNotMatch(browserSource, /\.free-answer'\s*\)\s*\.id\s*=\s*'/, 'a resposta livre não pode ter id fixo')
+    assert.match(browserSource, /deny-reason-\$\{/, 'o motivo da recusa precisa de id derivado por interação')
+    assert.match(browserSource, /free-answer-\$\{/, 'a resposta livre precisa de id derivado por interação')
   })
 
   test('o fechamento do diálogo respeita a trava da instalação', () => {
@@ -80,20 +105,104 @@ describe('assets web', () => {
 
   test('as regiões vivas não anunciam streaming', () => {
     assert.match(html, /id="session-status" role="status"/, 'o estado da sessão precisa ser uma live region')
-    assert.match(script, /card\.setAttribute\('role', 'alert'\)/, 'erros precisam de role="alert"')
+    assert.match(browserSource, /card\.setAttribute\('role', 'alert'\)/, 'erros precisam de role="alert"')
     for (const streaming of ['reasoning-summary', 'graph-update-log', 'diff-code']) {
-      const index = script.indexOf(streaming)
+      const index = browserSource.indexOf(streaming)
       assert.ok(index > 0, `${streaming} não foi localizado`)
       assert.match(
-        script.slice(index, index + 400),
+        browserSource.slice(index, index + 400),
         /aria-live['"]?[:=,]?\s*['"]off['"]/,
         `${streaming} recebe conteúdo em fluxo e deve ter aria-live="off"`,
       )
     }
   })
+
+  test('o streaming respeita a posição de leitura e oferece retorno ao fim', () => {
+    assert.match(html, /id="new-content-button"/)
+    assert.match(browserSource, /distanceFromBottom/)
+    assert.match(html, /Novas mensagens/)
+    assert.match(html, /aria-live="off"/)
+  })
+
+  test('não move a conversa depois que o leitor se afasta do fim', () => {
+    const containerListeners = new Map<string, (event?: { deltaY?: number; key?: string }) => void>()
+    const buttonListeners = new Map<string, () => void>()
+    const container = {
+      scrollHeight: 1_000,
+      clientHeight: 400,
+      scrollTop: 600,
+      addEventListener: (name: string, listener: () => void) => containerListeners.set(name, listener),
+    }
+    const button = {
+      hidden: true,
+      addEventListener: (name: string, listener: () => void) => buttonListeners.set(name, listener),
+    }
+    const controller = conversationScrollModule.createConversationScroll({
+      container,
+      newContentButton: button,
+    })
+
+    container.scrollTop = 250
+    containerListeners.get('scroll')?.()
+    container.scrollHeight = 1_200
+    controller.scrollToBottom()
+
+    assert.equal(container.scrollTop, 250)
+    assert.equal(button.hidden, false)
+    buttonListeners.get('click')?.()
+    assert.equal(container.scrollTop, 1_200)
+    assert.equal(button.hidden, true)
+  })
+
+  test('uma rolagem para cima pausa antes mesmo do evento scroll', () => {
+    const listeners = new Map<string, (event?: { deltaY?: number }) => void>()
+    const container = {
+      scrollHeight: 1_000,
+      clientHeight: 400,
+      scrollTop: 600,
+      addEventListener: (name: string, listener: (event?: { deltaY?: number }) => void) =>
+        listeners.set(name, listener),
+    }
+    const button = {
+      hidden: true,
+      addEventListener: () => undefined,
+    }
+    const controller = conversationScrollModule.createConversationScroll({
+      container,
+      newContentButton: button,
+    })
+
+    listeners.get('wheel')?.({ deltaY: -1 })
+    container.scrollHeight = 1_200
+    controller.scrollToBottom()
+
+    assert.equal(container.scrollTop, 600)
+    assert.equal(button.hidden, false)
+  })
+
+  test('ações preparadas acrescentam prompts em inglês sem enviá-los', () => {
+    assert.match(html, /id="prompt-library-button"/)
+    assert.match(html, /id="prompt-library"/)
+    assert.match(browserSource, /Planejar com consenso/)
+    assert.match(browserSource, /Implementar com economia/)
+    assert.match(browserSource, /Use the code-review-graph MCP/)
+    assert.match(browserSource, /Use the installed Impeccable skill/)
+    assert.match(browserSource, /setRangeText/)
+    assert.doesNotMatch(
+      browserSource.slice(browserSource.indexOf('function insertPromptTemplate')),
+      /sendPrompt\(/,
+      'clicar numa ação preparada não pode enviar o turno',
+    )
+  })
 })
 
 describe('seletor agrupado de provedor e modelo', () => {
+  test('recarrega o catálogo agrupado depois da carga inicial não bloqueante', () => {
+    const startup = script.slice(script.lastIndexOf("const state = await fetch('/api/state')"))
+
+    assert.match(startup, /renderModels\(\)\s*void refreshProviderCatalog\(\)\.catch/)
+  })
+
   test('o seletor usa optgroup nativo, que já é navegável por teclado', () => {
     assert.match(script, /createElement\('optgroup'\)/)
     assert.match(script, /optgroup\.label\s*=/)
@@ -124,6 +233,30 @@ describe('seletor agrupado de provedor e modelo', () => {
     assert.match(script, /modelId: selectedIdentity\(\)\.modelId/)
   })
 
+  test('os cards de ações ficam visíveis e inserem prompts em inglês', () => {
+    assert.match(html, /id="prompt-library"/)
+    const libraryId = html.indexOf('id="prompt-library"')
+    const libraryTag = html.slice(html.lastIndexOf('<section', libraryId), html.indexOf('>', libraryId) + 1)
+    assert.doesNotMatch(libraryTag, /\shidden(?:\s|>)/)
+    assert.match(promptLibrarySource, /title: 'Planejar com consenso'/)
+    assert.match(promptLibrarySource, /description: 'Investiga o projeto/)
+    assert.match(promptLibrarySource, /prompt: 'Before modifying any files/)
+    assert.match(css, /grid-auto-columns:\s*minmax\(220px,\s*1fr\)/)
+  })
+
+  test('rolar para cima pausa imediatamente o acompanhamento de novas mensagens', () => {
+    assert.match(conversationScrollSource, /deltaY < 0/)
+    assert.match(conversationScrollSource, /pauseFollowing/)
+    assert.match(conversationScrollSource, /newContentButton\.hidden = false/)
+  })
+
+  test('a implementação automática atualiza modelo e desliga o consenso na interface', () => {
+    const handler = script.slice(script.indexOf("else if (event.type === 'consensus')"), script.indexOf("else if (event.type === 'compaction')"))
+    assert.match(handler, /event\.phase === 'implementing'/)
+    assert.match(handler, /elements\.consensus\.value = 'off'/)
+    assert.match(handler, /modelValue\(event\.providerId, event\.modelId\)/)
+  })
+
   test('o evento de transferência é renderizado também ao retomar o histórico', () => {
     const replay = script.slice(script.indexOf('function renderHistory'), script.indexOf('async function resumeSession'))
     assert.match(replay, /provider_transfer/)
@@ -131,9 +264,8 @@ describe('seletor agrupado de provedor e modelo', () => {
   })
 
   test('o gerenciador de modelos exige confirmação e não pede segredo algum', () => {
-    const manager = script.slice(
-      script.indexOf('async function showProviderModelManager'),
-      script.indexOf('async function showSessions'),
+    const manager = providerManagerSource.slice(
+      providerManagerSource.indexOf('async function showProviderModelManager'),
     )
     assert.match(manager, /confirmation: 'save-implementer-models'/)
     assert.match(manager, /confirm\(/)

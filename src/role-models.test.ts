@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   buildProviderModelCatalog,
   parseLocalModels,
+  publishPrimaryModels,
+  readLocalModels,
   resolveProviderModelSelection,
   serializeLocalModels,
   validateLocalModelInput,
@@ -25,10 +30,6 @@ function catalog(overrides: Partial<Parameters<typeof buildProviderModelCatalog>
       { value: 'default', displayName: 'Padrão', description: '', resolvedModel: 'claude-opus-5' },
       { value: 'sonnet', displayName: 'Sonnet', description: '', resolvedModel: 'claude-sonnet-5' },
     ],
-    implementerModels: [
-      { value: 'default', displayName: 'Padrão', description: '', resolvedModel: 'claude-opus-5' },
-      { value: 'haiku', displayName: 'Haiku', description: '' },
-    ],
     localModels: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }],
     ...overrides,
   })
@@ -41,6 +42,23 @@ function group(built: ProviderModelCatalog, providerId: 'primary' | 'implementer
 }
 
 describe('provider model catalog', () => {
+  test('publishes late SDK models without waiting for another provider refresh', () => {
+    const initial = catalog({ primaryModels: [] })
+    const published = publishPrimaryModels(initial, [
+      { value: 'sonnet', displayName: 'Sonnet', description: '' },
+      { value: 'opus', displayName: 'Opus', description: '' },
+    ])
+
+    assert.deepEqual(
+      group(published, 'primary').options.map(option => option.modelId),
+      ['sonnet', 'opus'],
+    )
+    assert.deepEqual(
+      group(published, 'implementer').options.map(option => option.modelId),
+      ['deepseek'],
+    )
+  })
+
   test('combines catalogs without losing the provider of each model', () => {
     const built = catalog()
 
@@ -50,14 +68,13 @@ describe('provider model catalog', () => {
     )
     assert.deepEqual(
       group(built, 'implementer').options.map(option => `${option.providerId}/${option.modelId}`),
-      ['implementer/deepseek', 'implementer/haiku'],
+      ['implementer/deepseek'],
     )
   })
 
   test('deduplicates only inside the same provider and keeps the local label', () => {
     const built = catalog({
       primaryModels: [{ value: 'haiku', displayName: 'Haiku da assinatura', description: '' }],
-      implementerModels: [{ value: 'haiku', displayName: 'Haiku do gateway', description: '' }],
       localModels: [{ id: 'haiku', label: 'Haiku barato' }],
     })
 
@@ -79,7 +96,16 @@ describe('provider model catalog', () => {
 
     assert.deepEqual(
       group(built, 'implementer').options.map(option => option.modelId),
-      ['deepseek', 'minimax', 'haiku'],
+      ['deepseek', 'minimax'],
+    )
+  })
+
+  test('publishes only the explicit local registry inside the OmniRoute group', () => {
+    const built = catalog()
+
+    assert.deepEqual(
+      group(built, 'implementer').options.map(option => option.modelId),
+      ['deepseek'],
     )
   })
 
@@ -102,7 +128,6 @@ describe('provider model catalog', () => {
         primary: { id: 'primary', ready: true },
         implementer: { id: 'implementer', ready: false, issue: 'missing-config' },
       },
-      implementerModels: undefined,
       localModels: [],
     })
 
@@ -115,7 +140,7 @@ describe('provider model catalog', () => {
 
     assert.equal(group(built, 'implementer').ready, true)
     assert.equal(group(built, 'implementer').issue, 'invalid-models-file')
-    assert.equal(group(built, 'implementer').options.length, 1)
+    assert.equal(group(built, 'implementer').options.length, 0)
   })
 
   test('never exposes tokens, endpoints or settings content', () => {
@@ -171,6 +196,30 @@ describe('provider model selection', () => {
 })
 
 describe('local model registry', () => {
+  test('uses the configured gateway alias when the local registry does not exist', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'claudebr-models-'))
+    const modelsPath = join(directory, 'models.json')
+    const settingsPath = join(directory, 'settings.json')
+    try {
+      await writeFile(settingsPath, JSON.stringify({
+        env: {
+          ANTHROPIC_BASE_URL: 'http://localhost:20128',
+          ANTHROPIC_AUTH_TOKEN: 'secret-sentinel',
+        },
+        model: 'deepseek',
+      }))
+
+      assert.deepEqual(await readLocalModels(modelsPath, settingsPath), {
+        entries: [{ id: 'deepseek', label: 'deepseek' }],
+      })
+
+      await writeFile(modelsPath, '[]')
+      assert.deepEqual(await readLocalModels(modelsPath, settingsPath), { entries: [] })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   test('parses a valid file', () => {
     const parsed = parseLocalModels('[{"id":"deepseek","label":"DeepSeek Flash V4"}]')
 
@@ -202,6 +251,16 @@ describe('local model registry', () => {
     assert.deepEqual(parsed.entries, [])
     assert.equal(parsed.issue, 'invalid-models-file')
     assert.equal(JSON.stringify(parsed).includes('segredo-sentinela'), false)
+  })
+
+  test('rejects the reserved Default alias in files and browser input', () => {
+    const parsed = parseLocalModels('[{"id":"default","label":"Padrão"}]')
+
+    assert.equal(parsed.issue, 'invalid-models-file')
+    assert.throws(
+      () => validateLocalModelInput([{ id: 'default', label: 'Padrão' }]),
+      /default/i,
+    )
   })
 
   test('rejects a file larger than the allowed size', () => {

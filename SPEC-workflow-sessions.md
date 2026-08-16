@@ -183,12 +183,12 @@ Sessões já vinculadas a uma conversa não aparecem duas vezes.
 
 ## Custo
 
-Com a perna do gateway ativa, o laço de consenso pode disparar até quatro
-chamadas Claude cobradas naquele provedor. A preferência padrão não muda: na
-primeira transferência para o gateway com consenso ativo, a interface pede
-confirmação exibindo provedor, modelo e o número máximo de chamadas. Recusar
-preserva perna, cursor e histórico. Trocar provedor, modelo ou modo de agentes
-invalida a confirmação.
+O consenso usa uma preparação efêmera e até cinco réplicas efêmeras limitadas,
+conforme `SPEC-consensus-budget.md`. Um consenso explicitamente alcançado é a
+confirmação para transferir automaticamente a execução ao primeiro modelo
+disponível do perfil implementador. Essa exceção não autoriza ferramentas: todas
+as perguntas e permissões do turno de implementação continuam visíveis. Trocas
+manuais e continuação depois de falha permanecem sob decisão do usuário.
 
 ## Estratégia de testes
 
@@ -206,6 +206,6 @@ mantém o cursor intacto.
 Permissões: não transfere permissão de uma vez, não concede ferramenta no
 handoff, mantém apenas as regras persistentes já autorizadas no projeto.
 
-Falhas: cota ou erro não apaga a conversa, o OmniRoute só é oferecido quando
-está pronto, timeout do implementador não trava a interface e nenhuma troca
-acontece sem confirmação.
+Falhas: cota ou erro não apaga a conversa, o OmniRoute só é usado quando está
+pronto, timeout do implementador não trava a interface e nenhum impasse dispara
+uma troca.

@@ -61,7 +61,7 @@ codex (threads) ────┘
 - [x] Tarefa 10: turno com troca de provedor e handoff na primeira chamada.
 - [x] Tarefa 11: laço de mensagens com identidade da perna e persistência.
 - [x] Tarefa 12: encerramento do turno com falha, cursor e eventos de transferência.
-- [x] Tarefa 13: confirmação de custo na primeira transferência para o gateway.
+- [x] Tarefa 13: transferência confirmada por consenso explícito para o gateway.
 
 ### Checkpoint — módulo concluído
 
@@ -69,7 +69,7 @@ codex (threads) ────┘
   cursor intacto.
 - [x] `sessionId` nunca atravessa `CLAUDE_CONFIG_DIR`.
 - [x] Erros persistem para sobreviver à retomada; endpoint removido do texto.
-- [x] Nenhuma troca acontece sem confirmação; permissão temporária não é copiada.
+- [x] Troca automática exige consenso explícito; permissão temporária não é copiada.
 - [x] `npm run check` passa.
 
 ## Riscos e mitigações
@@ -81,12 +81,11 @@ codex (threads) ────┘
 | Segredo vazar no handoff para outro provedor | Alto | Supressão de leituras sensíveis + redação por formato em profundidade |
 | Sessão órfã a cada tentativa de transferência | Médio | Dois estágios: identidade da perna no primeiro `session_id` |
 | Rodada paga extra para o handoff | Médio | Bloco prefixado ao prompt real no mesmo `query()` |
-| Custo de até quatro chamadas Claude na perna gateway | Médio | Confirmação explícita na primeira transferência com consenso ativo |
+| Custo das rodadas de consenso | Médio | Sessões efêmeras, contexto limitado e orçamento por rodada |
 
 ## Fora do escopo
 
-- Orquestrador plano → aprovação → implementação → revisão.
-- Cards de prompt e guardrails de custo completos.
+- Loop autônomo durável entre execuções.
 - Validação no Windows.
 
 ## Questões abertas
