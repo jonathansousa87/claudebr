@@ -5,8 +5,15 @@ chat é traduzido para inglês antes de chegar ao Claude. O Claude recebe uma
 instrução fixa para produzir respostas, perguntas, planos e descrições em
 português do Brasil, sem usar um segundo modelo para traduzir a saída.
 
-O projeto usa a instalação e a autenticação local do Claude Code. Ele não
-substitui o Claude Code e não exige uma chave de API adicional.
+O uso principal aproveita a instalação e a autenticação local do Claude Code.
+Ele não substitui o Claude Code nem exige uma chave de API adicional para a
+assinatura Anthropic. O perfil implementador opcional exige a credencial do
+gateway configurada somente em seu diretório isolado.
+
+Quando um perfil implementador separado estiver configurado, o ClaudeBR também
+consegue verificar um gateway compatível com a API Anthropic sem compartilhar a
+autenticação da assinatura. Esse perfil é opcional e não altera o Claude usado
+nas conversas atuais.
 
 ## Recursos
 
@@ -122,6 +129,183 @@ npm run build
 
 Reinicie o processo e use `Ctrl+F5` no navegador para descartar arquivos antigos
 do cache.
+
+## Perfis isolados de provedor
+
+O ClaudeBR mantém dois perfis locais com responsabilidades diferentes:
+
+- **Assinatura Anthropic**: usa o diretório padrão `~/.claude` e continua sendo
+  o perfil principal das conversas;
+- **Implementador econômico**: usa
+  `~/.claudebr/profiles/implementer` por meio de `CLAUDE_CONFIG_DIR` e será
+  consumido pelo fluxo de implementação em uma etapa posterior.
+
+O perfil implementador deve ser configurado manualmente. No Linux:
+
+```bash
+mkdir -p "$HOME/.claudebr/profiles/implementer"
+chmod 700 "$HOME/.claudebr" "$HOME/.claudebr/profiles" "$HOME/.claudebr/profiles/implementer"
+```
+
+Crie `~/.claudebr/profiles/implementer/settings.json` seguindo os aliases
+definidos no OmniRoute. Use placeholders ao compartilhar exemplos:
+
+```json
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://localhost:20128",
+    "ANTHROPIC_AUTH_TOKEN": "<TOKEN_DO_OMNIROUTE>",
+    "ANTHROPIC_MODEL": "<ALIAS_DO_IMPLEMENTADOR>"
+  },
+  "model": "<ALIAS_DO_IMPLEMENTADOR>"
+}
+```
+
+Proteja o arquivo depois de criá-lo:
+
+```bash
+chmod 600 "$HOME/.claudebr/profiles/implementer/settings.json"
+```
+
+Não copie `~/.claude/.credentials.json`, não execute o login da assinatura com
+esse `CLAUDE_CONFIG_DIR` e não coloque o token no repositório, navegador, URL ou
+comando salvo no histórico do shell. O ClaudeBR remove do ambiente herdado
+`ANTHROPIC_*`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CONFIG_DIR` e flags de
+Bedrock/Vertex/Foundry antes de iniciar cada perfil. O `settings.json` isolado
+reaplica somente a configuração do implementador.
+
+### Diagnóstico
+
+Inicie o servidor e consulte o status seguro:
+
+```bash
+npm run dev -- --no-open
+curl -fsS http://127.0.0.1:4317/api/providers
+```
+
+O endpoint retorna apenas `id`, papel, rótulo, prontidão e uma categoria de
+falha. Ele nunca retorna endpoint, token ou conteúdo do `settings.json`.
+
+- `missing-config`: faltam o arquivo, endpoint ou autenticação do gateway;
+- `directory-collision`: os dois perfis apontam para o mesmo diretório;
+- `credential-collision`: o implementador contém credenciais da assinatura;
+- `route-collision`: o perfil principal ainda contém configuração de gateway;
+- `unavailable`: configuração inválida, timeout ou falha ao inicializar o CLI.
+
+A página e `/api/state` não esperam esse probe. Um implementador ausente ou
+travado não impede planejamento e revisão com a assinatura. Quando um fluxo
+futuro solicitar explicitamente o implementador, uma falha bloqueará somente a
+implementação, sem redirecionar silenciosamente para outro perfil ou modelo.
+
+O isolamento usa o mecanismo oficial `CLAUDE_CONFIG_DIR` do Claude Code e as
+fontes `user`, `project` e `local` do Agent SDK. Assim, o implementador carrega
+seu próprio `settings.json` e continua recebendo `CLAUDE.md`, skills, hooks,
+agents e MCPs do projeto aberto.
+
+> **Limitação real:** sob `CLAUDE_CONFIG_DIR` isolado, a fonte `user` aponta
+> para `~/.claudebr/profiles/implementer`, não para `~/.claude`. O perfil
+> implementador **não** recebe skills, plugins e agents instalados no nível de
+> usuário. Ele recebe as ferramentas nativas, as permissões, os hooks, os MCPs
+> do projeto, o `CLAUDE.md` e o `.claude/settings.json` do repositório aberto.
+
+A Anthropic não oferece suporte oficial a modelos que não são Claude através de
+gateways. O DeepSeek pode funcionar pela compatibilidade do OmniRoute, mas
+continua sendo uma integração não suportada oficialmente.
+
+## Catálogo de modelos por provedor
+
+O seletor **Modelo** é agrupado por provedor:
+
+- **Assinatura Anthropic** — os modelos que o Claude Code publica para o perfil
+  principal, incluindo a linha padrão;
+- **OmniRoute** — os modelos do registro local mais as linhas do catálogo do
+  perfil implementador, **sem** a opção `Default`.
+
+A opção `Default` é removida do grupo OmniRoute de propósito: sob gateway ela
+resolve para um alias caro no roteador. Sem a linha no seletor, não existe
+caminho para cair silenciosamente num modelo caro. Um modelo é sempre
+identificado por provedor **e** identificador, porque dois provedores podem
+anunciar o mesmo `modelId`.
+
+Ao lado da caixa de mensagem, **Próximo envio** e **Cobrança** mostram quem será
+cobrado antes de você enviar. **Execução ativa**, no topo, só muda depois que um
+turno realmente roda.
+
+### Registro local de modelos
+
+Para oferecer aliases não-Anthropic no seletor, o ClaudeBR mantém um registro em
+`~/.claudebr/profiles/implementer/models.json`:
+
+```json
+[
+  { "id": "deepseek", "label": "DeepSeek Flash V4" },
+  { "id": "minimax", "label": "MiniMax" }
+]
+```
+
+Use **Modelos do OmniRoute**, na barra lateral, para listar, adicionar, editar o
+rótulo, remover e recarregar. A gravação é atômica, com modo `0600`, e exige
+confirmação explícita. O arquivo nunca guarda token: um campo que aparente
+credencial faz a entrada ser recusada. O caminho é fixo no backend — o navegador
+envia apenas `id` e `label`, nunca um caminho.
+
+Se o arquivo não existir, o perfil continua utilizável com a lista vazia. Se
+estiver inválido, o perfil continua utilizável e o grupo mostra o diagnóstico
+`invalid-models-file`. O `settings.json` nunca é alterado por esta tela.
+
+O registro não valida se o alias existe no OmniRoute: um identificador errado só
+falha na primeira chamada, com o erro do gateway.
+
+## Trocar de provedor sem perder a conversa
+
+Trocar de provedor **não** abre uma conversa nova. O ClaudeBR separa a conversa
+lógica, que é o que você vê, das sessões técnicas do Claude Code, uma por
+provedor. Uma conversa pode conter a sessão da assinatura, a sessão do OmniRoute
+e a thread do Codex ao mesmo tempo.
+
+Ao trocar, o ClaudeBR monta um resumo determinístico com a tarefa original, as
+decisões, o plano, as mensagens e resultados desde a última sincronização, os
+arquivos alterados e os anexos que ficaram para trás, e o envia junto com o
+próximo prompt — sem uma rodada paga extra. O chat registra a transferência:
+
+```text
+Execução transferida: Assinatura Anthropic / Sonnet → Implementador econômico / DeepSeek
+```
+
+Ao voltar para um provedor já usado, a sessão técnica correspondente é retomada
+e só o que aconteceu enquanto ela esteve inativa é reenviado.
+
+O cursor de sincronização só avança quando o modelo de destino realmente gera
+tokens. Se o gateway recusar a chamada, a perna ativa, o cursor e o histórico
+ficam como estavam e o chat mostra `Transferência não concluída`. Perder o
+contexto é definitivo; reenviá-lo apenas duplica.
+
+Permissões concedidas apenas "nesta sessão" não acompanham a transferência. Ao
+retomar uma sessão técnica anterior, valem as regras que o próprio Claude Code
+restaurar para ela. As regras persistentes do projeto continuam vindo das fontes
+de configuração.
+
+O estado das conversas fica em `~/.claudebr/workflow-sessions.sqlite`, separado
+do cache de traduções, que é um LRU descartável por natureza. Conversas
+anteriores a esta versão são migradas na primeira vez que você as reabre, sem
+apagar nada da origem.
+
+### Quando a assinatura falha
+
+Cota, limite de taxa ou indisponibilidade não apagam a conversa. O erro fica
+registrado no histórico, com a categoria informada pelo SDK quando existir, e o
+composer continua utilizável. Se o perfil implementador estiver pronto, aparece
+a ação **Continuar com OmniRoute** — que apenas seleciona o grupo e devolve o
+foco. Escolher o modelo e reenviar continua sendo decisão sua: o ClaudeBR nunca
+troca de provedor nem gera custo sozinho.
+
+Com a perna do OmniRoute ativa, o modo **Claude + Codex** pode disparar até
+quatro chamadas Claude cobradas naquele provedor.
+
+Endpoints privados e credenciais são removidos das mensagens de erro antes de
+serem gravadas ou exibidas. Resultados de ferramentas que tocam arquivos
+sensíveis — `.env`, credenciais, `settings.json` de perfil — são suprimidos, não
+apenas mascarados.
 
 ## Como usar o chat
 

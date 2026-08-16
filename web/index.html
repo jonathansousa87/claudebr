@@ -3,15 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
     <title>claudebr</title>
-    <link rel="stylesheet" href="/app.css?v=3" />
+    <link rel="stylesheet" href="/app.css?v=4" />
   </head>
   <body>
-    <div class="shell">
+    <div class="drawer-scrim" id="drawer-scrim" hidden></div>
+
+    <div class="shell" id="shell">
       <aside class="sidebar" id="sidebar">
         <div class="brand">
-          <div class="brand-mark">C</div>
+          <div class="brand-mark" aria-hidden="true">C</div>
           <div>
             <strong>Claude(Kiro)</strong>
             <span>Claude Code em português</span>
@@ -20,9 +22,10 @@
 
         <section class="side-section commands-section">
           <div class="section-heading">
-            <div class="section-label">Comandos do Claude</div>
+            <div class="section-label" id="command-section-label">Comandos do Claude</div>
             <span class="count" id="command-count">0</span>
           </div>
+          <label class="sr-only" for="command-search">Buscar comando</label>
           <input
             class="command-search"
             id="command-search"
@@ -44,6 +47,13 @@
               <small id="impeccable-status">Verificando…</small>
             </span>
           </button>
+          <button class="project-tool-button" id="provider-models-button" type="button">
+            <span class="project-tool-icon" aria-hidden="true">⇄</span>
+            <span>
+              <strong>Modelos do OmniRoute</strong>
+              <small id="provider-models-status">Gerenciar registro local</small>
+            </span>
+          </button>
           <button class="project-tool-button" id="code-graph-button" type="button" aria-controls="code-graph-panel" aria-expanded="false">
             <span class="project-tool-icon graph-tool-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none">
@@ -61,17 +71,24 @@
         </section>
 
         <div class="privacy-note">
-          <span class="status-dot"></span>
+          <span class="status-dot" aria-hidden="true"></span>
           Servidor local · entrada PT → EN
         </div>
       </aside>
 
       <main class="main">
         <header class="topbar">
-          <button class="icon-button mobile-only" id="menu-button" aria-label="Abrir menu">☰</button>
+          <button
+            class="icon-button mobile-only"
+            id="menu-button"
+            type="button"
+            aria-label="Abrir menu"
+            aria-controls="sidebar"
+            aria-expanded="false"
+          >☰</button>
           <div class="topbar-title">
             <h1>Conversa</h1>
-            <p><span id="session-status">Pronto para começar</span><span class="codex-inline"> · Codex: <strong id="codex-status">verificando</strong></span></p>
+            <p><span id="session-status" role="status">Pronto para começar</span><span class="codex-inline"> · Codex: <strong id="codex-status">verificando</strong></span></p>
           </div>
           <div class="session-context">
             <button class="sessions-button" id="sessions-button" type="button">
@@ -79,8 +96,12 @@
               <strong id="active-session">Nova conversa</strong>
             </button>
             <div class="context-item model-context">
-              <span>Modelo reportado</span>
+              <span>Execução ativa</span>
               <strong id="active-model">Inicializando…</strong>
+            </div>
+            <div class="context-item next-turn-context">
+              <span>Próximo envio</span>
+              <strong id="next-turn">Assinatura Anthropic / Padrão</strong>
             </div>
             <div class="context-item mode-context">
               <span>Modo ativo</span>
@@ -94,27 +115,96 @@
         </header>
 
         <div class="workspace" id="workspace">
-          <section class="conversation" id="conversation" aria-live="polite">
+          <section
+            class="conversation"
+            id="conversation"
+            role="log"
+            aria-label="Conversa"
+            aria-live="polite"
+            aria-relevant="additions"
+          >
             <div class="welcome" id="welcome">
-              <div class="welcome-symbol">✦</div>
+              <div class="welcome-symbol" aria-hidden="true">✦</div>
               <h2>O que vamos construir?</h2>
               <p>
                 Escreva em português. Seu prompt é traduzido para inglês e o Claude responde
                 diretamente em português do Brasil.
               </p>
               <div class="suggestions">
-                <button data-prompt="Analise este projeto e explique como ele funciona">
+                <button type="button" data-prompt="Analise este projeto e explique como ele funciona">
                   Explorar o projeto
                 </button>
-                <button data-prompt="Revise as alterações atuais e procure possíveis problemas">
+                <button type="button" data-prompt="Revise as alterações atuais e procure possíveis problemas">
                   Revisar alterações
                 </button>
-                <button data-prompt="Execute os testes e corrija o que estiver falhando">
+                <button type="button" data-prompt="Execute os testes e corrija o que estiver falhando">
                   Corrigir testes
                 </button>
               </div>
             </div>
           </section>
+
+          <footer class="composer-wrap">
+            <form class="composer" id="composer">
+              <div class="attachment-list hidden" id="attachment-list"></div>
+              <label class="sr-only" for="prompt">Mensagem para o Claude</label>
+              <textarea
+                id="prompt"
+                rows="1"
+                placeholder="Envie uma mensagem ou digite / para ver comandos…"
+                autocomplete="off"
+              ></textarea>
+              <div class="composer-controls">
+                <label class="composer-field composer-model">
+                  <span>Modelo</span>
+                  <select id="model-select">
+                    <option value="">Padrão do settings.json</option>
+                  </select>
+                </label>
+                <label class="composer-field composer-mode">
+                  <span>Modo</span>
+                  <select id="permission-mode-select">
+                    <option value="default">⏵ Manual</option>
+                    <option value="acceptEdits">⏵⏵ Aceitar edições</option>
+                    <option value="plan">⏸ Planejamento</option>
+                    <option value="auto">⏵⏵ Automático</option>
+                  </select>
+                </label>
+                <label class="composer-field composer-consensus">
+                  <span>Agentes</span>
+                  <select id="consensus-select">
+                    <option value="on">Claude + Codex</option>
+                    <option value="off">Somente Claude</option>
+                  </select>
+                </label>
+                <label class="composer-field composer-codex-model">
+                  <span>Codex</span>
+                  <select id="codex-model-select">
+                    <option value="">Padrão do Codex</option>
+                  </select>
+                </label>
+              </div>
+              <div class="composer-actions">
+                <button class="attach-button" id="attach-button" type="button" title="Anexar arquivos">
+                  <span aria-hidden="true">＋</span><span class="attach-label">Arquivo</span>
+                </button>
+                <input
+                  class="hidden"
+                  id="file-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.markdown,.json,.jsonl,.yaml,.yml,.xml,.csv,.tsv,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.kt,.kts,.go,.rs,.c,.h,.cpp,.hpp,.cs,.php,.rb,.swift,.scala,.sh,.bash,.zsh,.ps1,.bat,.cmd,.sql,.html,.htm,.css,.scss,.less,.vue,.svelte,.toml,.ini,.cfg,.conf,.properties,.gradle,.graphql,.gql,.proto,.log,.diff,.patch,.env"
+                  multiple
+                />
+                <span class="composer-hint">
+                  Enter envia · Shift+Enter quebra linha ·
+                  <strong id="billing-hint">Cobrança: Assinatura Anthropic</strong>
+                </span>
+                <button class="send-button" id="send-button" type="submit" aria-label="Enviar">
+                  <span>Enviar</span><span aria-hidden="true">↑</span>
+                </button>
+              </div>
+            </form>
+          </footer>
 
           <aside class="code-graph-panel" id="code-graph-panel" aria-label="Mapa do código" aria-hidden="true">
             <header class="graph-panel-heading">
@@ -126,71 +216,13 @@
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"></path></svg>
               </button>
             </header>
-            <div class="graph-panel-body" id="code-graph-content" aria-live="polite">
+            <div class="graph-panel-body" id="code-graph-content">
               <div class="graph-skeleton" aria-label="Carregando mapa do código">
                 <span></span><span></span><span></span><span></span>
               </div>
             </div>
           </aside>
         </div>
-
-        <footer class="composer-wrap">
-          <form class="composer" id="composer">
-            <div class="attachment-list hidden" id="attachment-list"></div>
-            <textarea
-              id="prompt"
-              rows="1"
-              placeholder="Envie uma mensagem ou digite / para ver comandos…"
-              autocomplete="off"
-            ></textarea>
-            <div class="composer-actions">
-              <div class="composer-left">
-                <button class="attach-button" id="attach-button" type="button" title="Anexar arquivos">
-                  <span aria-hidden="true">＋</span><span class="attach-label">Arquivo</span>
-                </button>
-                <input
-                  class="hidden"
-                  id="file-input"
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.markdown,.json,.jsonl,.yaml,.yml,.xml,.csv,.tsv,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.kt,.kts,.go,.rs,.c,.h,.cpp,.hpp,.cs,.php,.rb,.swift,.scala,.sh,.bash,.zsh,.ps1,.bat,.cmd,.sql,.html,.htm,.css,.scss,.less,.vue,.svelte,.toml,.ini,.cfg,.conf,.properties,.gradle,.graphql,.gql,.proto,.log,.diff,.patch,.env"
-                  multiple
-                />
-                <label class="composer-model">
-                  <span>Modelo</span>
-                  <select id="model-select">
-                    <option value="">Padrão do settings.json</option>
-                  </select>
-                </label>
-                <label class="composer-mode">
-                  <span>Modo</span>
-                  <select id="permission-mode-select">
-                    <option value="default">⏵ Manual</option>
-                    <option value="acceptEdits">⏵⏵ Aceitar edições</option>
-                    <option value="plan">⏸ Planejamento</option>
-                    <option value="auto">⏵⏵ Automático</option>
-                  </select>
-                </label>
-                <label class="composer-consensus">
-                  <span>Agentes</span>
-                  <select id="consensus-select">
-                    <option value="on">Claude + Codex</option>
-                    <option value="off">Somente Claude</option>
-                  </select>
-                </label>
-                <label class="composer-codex-model">
-                  <span>Codex</span>
-                  <select id="codex-model-select">
-                    <option value="">Padrão do Codex</option>
-                  </select>
-                </label>
-                <span class="composer-hint">Enter envia · Shift+Enter quebra linha</span>
-              </div>
-              <button class="send-button" id="send-button" type="submit" aria-label="Enviar">
-                <span>Enviar</span><span>↑</span>
-              </button>
-            </div>
-          </form>
-        </footer>
       </main>
     </div>
 
@@ -200,11 +232,11 @@
 
     <template id="typing-template">
       <div class="message-row assistant-row typing-row">
-        <div class="avatar">C</div>
-        <div class="message-card typing"><span></span><span></span><span></span></div>
+        <div class="avatar" aria-hidden="true">C</div>
+        <div class="message-card typing" aria-label="Claude está respondendo"><span></span><span></span><span></span></div>
       </div>
     </template>
 
-    <script type="module" src="/app.js?v=3"></script>
+    <script type="module" src="/app.js?v=4"></script>
   </body>
 </html>

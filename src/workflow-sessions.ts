@@ -1,0 +1,783 @@
+import { mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { ProviderId } from './role-models.js'
+
+export const CONVERSATION_VERSION = 1
+const DEFAULT_HANDOFF_BUDGET = 24_000
+const MIN_DELTA_BUDGET = 500
+const MAX_CHANGED_FILES = 40
+const MAX_TOOL_RESULT_CHARS = 1_800
+const OMISSION_MARKER = '[…trecho anterior omitido por limite de tamanho]'
+
+export type TechnicalLeg = {
+  providerId: ProviderId
+  modelId?: string
+  resolvedModel?: string
+  sessionId?: string
+  createdAt: number
+  lastUsedAt: number
+  syncedThroughSeq: number
+}
+
+export type ConversationRecord = {
+  version: number
+  conversationId: string
+  activeProviderId?: ProviderId
+  activeModelId?: string
+  codexThreadId?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type WorkflowEventInput = {
+  payload: Record<string, unknown>
+  /** Internal events feed the handoff only; visible ones also feed the browser. */
+  visible?: boolean
+  /** Plain text kept beside the rendered HTML, so a handoff never has to un-render. */
+  text?: string
+}
+
+export type WorkflowEvent = {
+  seq: number
+  visible: boolean
+  payload: Record<string, unknown>
+  text?: string
+  createdAt: number
+}
+
+export type ConversationState = {
+  record: ConversationRecord
+  legs: TechnicalLeg[]
+  events: WorkflowEvent[]
+}
+
+export type ConversationSummary = {
+  conversationId: string
+  activeProviderId?: ProviderId
+  activeModelId?: string
+  updatedAt: number
+  createdAt: number
+  primarySessionId?: string
+  title?: string
+}
+
+export type TransferCommit = {
+  conversationId: string
+  leg: TechnicalLeg
+  activeProviderId: ProviderId
+  activeModelId?: string
+  events: WorkflowEventInput[]
+}
+
+export type WorkflowSessionStore = {
+  loadConversation(conversationId: string): Promise<ConversationState | undefined>
+  saveConversation(record: ConversationRecord): Promise<void>
+  saveLeg(conversationId: string, leg: TechnicalLeg): Promise<void>
+  appendEvents(conversationId: string, events: WorkflowEventInput[]): Promise<WorkflowEvent[]>
+  findConversationBySessionId(sessionId: string): Promise<string | undefined>
+  listConversations(limit: number): Promise<ConversationSummary[]>
+  commitTransfer(commit: TransferCommit): Promise<void>
+  importConversation(state: ConversationState): Promise<void>
+  close(): void
+}
+
+export function newConversationRecord(conversationId: string, now: number): ConversationRecord {
+  return { version: CONVERSATION_VERSION, conversationId, createdAt: now, updatedAt: now }
+}
+
+// ---------------------------------------------------------------------------
+// Acceptance marker
+// ---------------------------------------------------------------------------
+
+/**
+ * The cursor may only advance with positive evidence that the model generated
+ * tokens on the target leg. Losing a handoff is permanent; resending it merely
+ * duplicates context. `initializationResult()` proves the local process booted,
+ * not that the gateway accepted anything; `local_command_output` is the output
+ * of a local slash command; `max_output_tokens` also appears as a StopFailure
+ * category, so it does not prove generation on its own.
+ */
+export function acceptedHandoff(message: SDKMessage): boolean {
+  if (message.type === 'assistant') {
+    if (message.message.usage.output_tokens <= 0) return false
+    return message.error === undefined || message.error === 'max_output_tokens'
+  }
+  if (message.type === 'result' && message.subtype === 'success') {
+    return message.usage.output_tokens > 0
+  }
+  return false
+}
+
+// ---------------------------------------------------------------------------
+// Secrets
+// ---------------------------------------------------------------------------
+
+const SECRET_ASSIGNMENT =
+  /\b([A-Za-z_][A-Za-z0-9_]*(?:TOKEN|KEY|SECRET|PASSWORD|AUTH|CREDENTIAL)[A-Za-z0-9_]*)\s*[:=]\s*"?([^\s"',]{6,})"?/gi
+const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi
+const API_KEY_SHAPE = /\bsk-[A-Za-z0-9_-]{8,}/g
+const URL_SHAPE = /\bhttps?:\/\/[^\s)'"`]+/gi
+const SENSITIVE_PATH =
+  /(^|[\\/])\.env(\.|$)|\.credentials\.json$|(^|[\\/])\.claude(br)?([\\/].*)?[\\/]settings(\.local)?\.json$|(^|[\\/])credentials?([\\/]|$)|id_rsa|\.pem$/i
+
+/**
+ * A handoff discloses content to a provider that did not originate it, so this
+ * runs before persisting and before rendering. Suppressing sensitive reads is
+ * the structural defence; this is defence in depth.
+ */
+export function redactSecrets(text: string): string {
+  return text
+    .replace(SECRET_ASSIGNMENT, (_match, name: string) => `${name}=[credencial removida]`)
+    .replace(BEARER, 'Bearer [credencial removida]')
+    .replace(API_KEY_SHAPE, '[credencial removida]')
+    .replace(URL_SHAPE, '[endpoint privado removido]')
+}
+
+export function isSensitivePath(path: string): boolean {
+  return SENSITIVE_PATH.test(path)
+}
+
+function toolInputPath(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined
+  const record = input as Record<string, unknown>
+  for (const key of ['file_path', 'path', 'notebook_path', 'filePath']) {
+    const value = record[key]
+    if (typeof value === 'string' && value) return value
+  }
+  const command = record.command
+  return typeof command === 'string' ? command : undefined
+}
+
+/** Bounded, redacted, and fully suppressed when the tool touched a secret file. */
+export function toolResultSummary(input: {
+  toolName: string
+  input: unknown
+  result: string
+}): string {
+  const path = toolInputPath(input.input)
+  if (path && isSensitivePath(path)) {
+    return `${input.toolName}: resultado suprimido por envolver um arquivo sensível.`
+  }
+  const body = clampText(redactSecrets(input.result.trim()), MAX_TOOL_RESULT_CHARS)
+  return `${input.toolName}: ${body}`
+}
+
+// ---------------------------------------------------------------------------
+// Clamping
+// ---------------------------------------------------------------------------
+
+/** Cuts on a line boundary, never leaving a fenced block open. */
+export function clampText(text: string, max: number): string {
+  if (text.length <= max) return text
+  const lines = text.split('\n')
+  const kept: string[] = []
+  let size = 0
+  for (const line of lines) {
+    const next = size + line.length + (kept.length ? 1 : 0)
+    if (next > max) break
+    kept.push(line)
+    size = next
+  }
+  if (!kept.length) kept.push(text.slice(0, Math.max(max, 0)))
+  const openFences = kept.filter(line => line.trimStart().startsWith('```')).length
+  if (openFences % 2 === 1) kept.push('```')
+  kept.push(OMISSION_MARKER)
+  return kept.join('\n')
+}
+
+// ---------------------------------------------------------------------------
+// Handoff
+// ---------------------------------------------------------------------------
+
+export type HandoffParticipant = {
+  providerLabel: string
+  modelLabel: string
+}
+
+export type HandoffInput = {
+  /** Every event of the conversation, ordered by seq. */
+  events: WorkflowEvent[]
+  /** The target leg's cursor. */
+  sinceSeq: number
+  /** Last seq to transfer, inclusive. Callers pass `currentUserSeq - 1`. */
+  throughSeq: number
+  from: HandoffParticipant
+  to: HandoffParticipant
+  budget?: number
+}
+
+function eventText(event: WorkflowEvent): string {
+  if (typeof event.text === 'string' && event.text.trim()) return event.text.trim()
+  const payload = event.payload
+  const text = payload.text
+  if (typeof text === 'string' && text.trim()) return text.trim()
+  const html = payload.html
+  if (typeof html === 'string') return htmlToText(html)
+  return ''
+}
+
+function eventRole(event: WorkflowEvent): string {
+  const type = event.payload.type
+  if (type === 'user') return 'Usuário'
+  if (type === 'assistant') return 'Assistente'
+  if (type === 'codex_message') return 'Codex'
+  if (type === 'activity') return 'Ferramenta'
+  if (type === 'tool_result') return 'Resultado'
+  return typeof type === 'string' ? type : 'Evento'
+}
+
+function changedFiles(events: WorkflowEvent[]): string[] {
+  const paths = new Set<string>()
+  for (const event of events) {
+    const diff = event.payload.diff
+    if (!diff || typeof diff !== 'object') continue
+    const path = (diff as { path?: unknown }).path
+    if (typeof path === 'string' && path) paths.add(path)
+  }
+  return [...paths].slice(0, MAX_CHANGED_FILES)
+}
+
+function unavailableAttachments(events: WorkflowEvent[]): string[] {
+  const names = new Set<string>()
+  for (const event of events) {
+    const attachments = event.payload.attachments
+    if (!Array.isArray(attachments)) continue
+    for (const attachment of attachments) {
+      const name = (attachment as { name?: unknown } | null)?.name
+      if (typeof name === 'string' && name) names.add(name)
+    }
+  }
+  return [...names]
+}
+
+export function buildHandoff(input: HandoffInput): string {
+  const budget = input.budget ?? DEFAULT_HANDOFF_BUDGET
+  const upToNow = input.events.filter(event => event.seq <= input.throughSeq)
+  const originalTask = upToNow.find(event => event.payload.type === 'user')
+  const delta = upToNow.filter(event => event.seq > input.sinceSeq)
+
+  const head = [
+    '=== CONTEXTO TRANSFERIDO DA CONVERSA ===',
+    `Execução transferida: ${input.from.providerLabel} / ${input.from.modelLabel} → ` +
+      `${input.to.providerLabel} / ${input.to.modelLabel}.`,
+    'Esta é a mesma conversa lógica, continuada em outra sessão técnica. As permissões ' +
+      'temporárias da sessão anterior não acompanham a transferência; valem as regras que o ' +
+      'Claude Code restaurar para esta sessão.',
+    '',
+    '## Tarefa original',
+    originalTask ? clampText(redactSecrets(eventText(originalTask)), 2_000) : '(não registrada)',
+    '',
+  ].join('\n')
+
+  const files = changedFiles(upToNow)
+  const attachments = unavailableAttachments(upToNow)
+  const tail = [
+    '',
+    '## Arquivos alterados até aqui',
+    files.length ? files.map(path => `- ${path}`).join('\n') : '- (nenhum registrado)',
+    ...(attachments.length
+      ? [
+          '',
+          '## Anexos indisponíveis',
+          `Estes anexos ficaram na sessão anterior e não podem ser lidos aqui: ` +
+            `${attachments.join(', ')}. Peça ao usuário para reanexe-los se precisar deles.`,
+        ]
+      : []),
+    '',
+    '## Antes de continuar',
+    'Reinspecione o estado real: rode `git diff`, releia o plano e os arquivos citados acima. ' +
+      'Não confie apenas neste resumo; ele é parcial por construção.',
+    '=== FIM DO CONTEXTO TRANSFERIDO ===',
+  ].join('\n')
+
+  const deltaBudget = Math.max(budget - head.length - tail.length, MIN_DELTA_BUDGET)
+  const rendered: string[] = []
+  let used = 0
+  let omitted = 0
+  // Newest first so the most relevant context survives the budget, then restored
+  // to chronological order for the reader.
+  for (let index = delta.length - 1; index >= 0; index -= 1) {
+    const event = delta[index]
+    if (!event) continue
+    const text = eventText(event)
+    if (!text) continue
+    const block = `### ${eventRole(event)}\n${clampText(redactSecrets(text), 4_000)}`
+    if (used + block.length > deltaBudget) {
+      omitted = index + 1
+      break
+    }
+    rendered.push(block)
+    used += block.length + 2
+  }
+  rendered.reverse()
+
+  const body = [
+    '## Mensagens e resultados desde a última sincronização',
+    ...(omitted ? [`${OMISSION_MARKER} (${omitted} evento(s) mais antigo(s))`] : []),
+    ...(rendered.length ? rendered : ['(nenhum evento novo)']),
+  ].join('\n\n')
+
+  const assembled = `${head}${body}${tail}`
+  return assembled.length > budget ? `${clampText(assembled, budget - tail.length)}${tail}` : assembled
+}
+
+export function htmlToText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|pre|blockquote)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '- ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+// ---------------------------------------------------------------------------
+// Legacy migration
+// ---------------------------------------------------------------------------
+
+export function migrateLegacyConversation(input: {
+  sessionId: string
+  history: Array<Record<string, unknown>>
+  codexThreadId?: string
+  now: number
+}): ConversationState {
+  const events: WorkflowEvent[] = input.history.map((payload, index) => {
+    const text =
+      typeof payload.text === 'string'
+        ? payload.text
+        : typeof payload.html === 'string'
+          ? htmlToText(payload.html)
+          : ''
+    return {
+      seq: index + 1,
+      visible: true,
+      payload,
+      ...(text ? { text } : {}),
+      createdAt: input.now,
+    }
+  })
+  return {
+    // The legacy sessionId becomes the conversationId: the migration stays
+    // idempotent and never has to rename anything the user already saw.
+    record: {
+      version: CONVERSATION_VERSION,
+      conversationId: input.sessionId,
+      activeProviderId: 'primary',
+      ...(input.codexThreadId ? { codexThreadId: input.codexThreadId } : {}),
+      createdAt: input.now,
+      updatedAt: input.now,
+    },
+    // No modelId is invented: `default` is not necessarily the model that ran.
+    legs: [
+      {
+        providerId: 'primary',
+        sessionId: input.sessionId,
+        createdAt: input.now,
+        lastUsedAt: input.now,
+        syncedThroughSeq: events.length,
+      },
+    ],
+    events,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Stores
+// ---------------------------------------------------------------------------
+
+function summarize(state: ConversationState): ConversationSummary {
+  const primary = state.legs.find(leg => leg.providerId === 'primary')
+  const firstUser = state.events.find(event => event.payload.type === 'user')
+  const title = firstUser ? (eventText(firstUser).split('\n')[0] ?? '').slice(0, 120) : undefined
+  return {
+    conversationId: state.record.conversationId,
+    ...(state.record.activeProviderId ? { activeProviderId: state.record.activeProviderId } : {}),
+    ...(state.record.activeModelId ? { activeModelId: state.record.activeModelId } : {}),
+    updatedAt: state.record.updatedAt,
+    createdAt: state.record.createdAt,
+    ...(primary?.sessionId ? { primarySessionId: primary.sessionId } : {}),
+    ...(title ? { title } : {}),
+  }
+}
+
+export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
+  private readonly conversations = new Map<string, ConversationState>()
+
+  private state(conversationId: string): ConversationState {
+    const existing = this.conversations.get(conversationId)
+    if (existing) return existing
+    const created: ConversationState = {
+      record: newConversationRecord(conversationId, Date.now()),
+      legs: [],
+      events: [],
+    }
+    this.conversations.set(conversationId, created)
+    return created
+  }
+
+  async loadConversation(conversationId: string): Promise<ConversationState | undefined> {
+    const found = this.conversations.get(conversationId)
+    return found ? structuredClone(found) : undefined
+  }
+
+  async saveConversation(record: ConversationRecord): Promise<void> {
+    const state = this.state(record.conversationId)
+    state.record = { ...record }
+  }
+
+  async saveLeg(conversationId: string, leg: TechnicalLeg): Promise<void> {
+    const state = this.state(conversationId)
+    const index = state.legs.findIndex(entry => entry.providerId === leg.providerId)
+    if (index >= 0) state.legs[index] = { ...leg }
+    else state.legs.push({ ...leg })
+  }
+
+  async appendEvents(
+    conversationId: string,
+    events: WorkflowEventInput[],
+  ): Promise<WorkflowEvent[]> {
+    const state = this.state(conversationId)
+    const now = Date.now()
+    const appended = events.map((input, index) => ({
+      seq: (state.events.at(-1)?.seq ?? 0) + index + 1,
+      visible: input.visible ?? true,
+      payload: input.payload,
+      ...(input.text ? { text: input.text } : {}),
+      createdAt: now,
+    }))
+    state.events.push(...appended)
+    return appended
+  }
+
+  async findConversationBySessionId(sessionId: string): Promise<string | undefined> {
+    for (const state of this.conversations.values()) {
+      if (state.legs.some(leg => leg.sessionId === sessionId)) return state.record.conversationId
+    }
+    return undefined
+  }
+
+  async listConversations(limit: number): Promise<ConversationSummary[]> {
+    return [...this.conversations.values()]
+      .sort((left, right) => right.record.updatedAt - left.record.updatedAt)
+      .slice(0, limit)
+      .map(summarize)
+  }
+
+  async commitTransfer(commit: TransferCommit): Promise<void> {
+    const state = this.state(commit.conversationId)
+    await this.saveLeg(commit.conversationId, commit.leg)
+    state.record = {
+      ...state.record,
+      activeProviderId: commit.activeProviderId,
+      ...(commit.activeModelId ? { activeModelId: commit.activeModelId } : {}),
+      updatedAt: Date.now(),
+    }
+    await this.appendEvents(commit.conversationId, commit.events)
+  }
+
+  async importConversation(state: ConversationState): Promise<void> {
+    this.conversations.set(state.record.conversationId, structuredClone(state))
+  }
+
+  close(): void {}
+}
+
+export function defaultWorkflowStorePath(homeDirectory: string = homedir()): string {
+  return join(homeDirectory, '.claudebr', 'workflow-sessions.sqlite')
+}
+
+/**
+ * Conversation state is durable data, not cache: it gets its own database
+ * instead of sharing the translation LRU, which evicts entries by design and
+ * may not even be backed by a file.
+ */
+export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
+  private readonly database: DatabaseSync
+  private readonly selectConversation: StatementSync
+  private readonly upsertConversation: StatementSync
+  private readonly selectLegs: StatementSync
+  private readonly upsertLeg: StatementSync
+  private readonly selectEvents: StatementSync
+  private readonly insertEvent: StatementSync
+  private readonly nextSeq: StatementSync
+  private readonly selectBySession: StatementSync
+  private readonly listRecent: StatementSync
+
+  constructor(path = defaultWorkflowStorePath()) {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    this.database = new DatabaseSync(path)
+    this.database.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA busy_timeout = 5000;
+      CREATE TABLE IF NOT EXISTS workflow_conversations (
+        conversation_id TEXT PRIMARY KEY,
+        version INTEGER NOT NULL,
+        active_provider_id TEXT,
+        active_model_id TEXT,
+        codex_thread_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS workflow_legs (
+        conversation_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model_id TEXT,
+        resolved_model TEXT,
+        session_id TEXT,
+        created_at INTEGER NOT NULL,
+        last_used_at INTEGER NOT NULL,
+        synced_through_seq INTEGER NOT NULL,
+        PRIMARY KEY (conversation_id, provider_id)
+      );
+      CREATE INDEX IF NOT EXISTS workflow_legs_session ON workflow_legs(session_id);
+      CREATE TABLE IF NOT EXISTS workflow_events (
+        conversation_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        visible INTEGER NOT NULL,
+        payload TEXT NOT NULL,
+        text TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (conversation_id, seq)
+      );
+    `)
+    this.selectConversation = this.database.prepare(
+      'SELECT * FROM workflow_conversations WHERE conversation_id = ?',
+    )
+    this.upsertConversation = this.database.prepare(`
+      INSERT INTO workflow_conversations
+        (conversation_id, version, active_provider_id, active_model_id, codex_thread_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(conversation_id) DO UPDATE SET
+        version = excluded.version,
+        active_provider_id = excluded.active_provider_id,
+        active_model_id = excluded.active_model_id,
+        codex_thread_id = excluded.codex_thread_id,
+        updated_at = excluded.updated_at
+    `)
+    this.selectLegs = this.database.prepare(
+      'SELECT * FROM workflow_legs WHERE conversation_id = ? ORDER BY created_at',
+    )
+    this.upsertLeg = this.database.prepare(`
+      INSERT INTO workflow_legs
+        (conversation_id, provider_id, model_id, resolved_model, session_id, created_at, last_used_at, synced_through_seq)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(conversation_id, provider_id) DO UPDATE SET
+        model_id = excluded.model_id,
+        resolved_model = excluded.resolved_model,
+        session_id = excluded.session_id,
+        last_used_at = excluded.last_used_at,
+        synced_through_seq = excluded.synced_through_seq
+    `)
+    this.selectEvents = this.database.prepare(
+      'SELECT * FROM workflow_events WHERE conversation_id = ? ORDER BY seq',
+    )
+    this.insertEvent = this.database.prepare(
+      'INSERT INTO workflow_events (conversation_id, seq, visible, payload, text, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    )
+    this.nextSeq = this.database.prepare(
+      'SELECT COALESCE(MAX(seq), 0) AS last FROM workflow_events WHERE conversation_id = ?',
+    )
+    this.selectBySession = this.database.prepare(
+      'SELECT conversation_id FROM workflow_legs WHERE session_id = ? LIMIT 1',
+    )
+    this.listRecent = this.database.prepare(
+      'SELECT conversation_id FROM workflow_conversations ORDER BY updated_at DESC LIMIT ?',
+    )
+  }
+
+  private readRecord(conversationId: string): ConversationRecord | undefined {
+    const row = this.selectConversation.get(conversationId) as Record<string, unknown> | undefined
+    if (!row) return undefined
+    return {
+      version: Number(row.version),
+      conversationId: String(row.conversation_id),
+      ...(row.active_provider_id
+        ? { activeProviderId: String(row.active_provider_id) as ProviderId }
+        : {}),
+      ...(row.active_model_id ? { activeModelId: String(row.active_model_id) } : {}),
+      ...(row.codex_thread_id ? { codexThreadId: String(row.codex_thread_id) } : {}),
+      createdAt: Number(row.created_at),
+      updatedAt: Number(row.updated_at),
+    }
+  }
+
+  private readLegs(conversationId: string): TechnicalLeg[] {
+    return (this.selectLegs.all(conversationId) as Array<Record<string, unknown>>).map(row => ({
+      providerId: String(row.provider_id) as ProviderId,
+      ...(row.model_id ? { modelId: String(row.model_id) } : {}),
+      ...(row.resolved_model ? { resolvedModel: String(row.resolved_model) } : {}),
+      ...(row.session_id ? { sessionId: String(row.session_id) } : {}),
+      createdAt: Number(row.created_at),
+      lastUsedAt: Number(row.last_used_at),
+      syncedThroughSeq: Number(row.synced_through_seq),
+    }))
+  }
+
+  private readEvents(conversationId: string): WorkflowEvent[] {
+    return (this.selectEvents.all(conversationId) as Array<Record<string, unknown>>).flatMap(row => {
+      try {
+        return [
+          {
+            seq: Number(row.seq),
+            visible: Number(row.visible) === 1,
+            payload: JSON.parse(String(row.payload)) as Record<string, unknown>,
+            ...(row.text ? { text: String(row.text) } : {}),
+            createdAt: Number(row.created_at),
+          },
+        ]
+      } catch {
+        return []
+      }
+    })
+  }
+
+  private writeRecord(record: ConversationRecord): void {
+    this.upsertConversation.run(
+      record.conversationId,
+      record.version,
+      record.activeProviderId ?? null,
+      record.activeModelId ?? null,
+      record.codexThreadId ?? null,
+      record.createdAt,
+      record.updatedAt,
+    )
+  }
+
+  private writeLeg(conversationId: string, leg: TechnicalLeg): void {
+    this.upsertLeg.run(
+      conversationId,
+      leg.providerId,
+      leg.modelId ?? null,
+      leg.resolvedModel ?? null,
+      leg.sessionId ?? null,
+      leg.createdAt,
+      leg.lastUsedAt,
+      leg.syncedThroughSeq,
+    )
+  }
+
+  private writeEvents(conversationId: string, events: WorkflowEventInput[]): WorkflowEvent[] {
+    const row = this.nextSeq.get(conversationId) as { last: number } | undefined
+    let seq = Number(row?.last ?? 0)
+    const now = Date.now()
+    const appended: WorkflowEvent[] = []
+    for (const input of events) {
+      seq += 1
+      this.insertEvent.run(
+        conversationId,
+        seq,
+        input.visible === false ? 0 : 1,
+        JSON.stringify(input.payload),
+        input.text ?? null,
+        now,
+      )
+      appended.push({
+        seq,
+        visible: input.visible ?? true,
+        payload: input.payload,
+        ...(input.text ? { text: input.text } : {}),
+        createdAt: now,
+      })
+    }
+    return appended
+  }
+
+  private transaction<T>(run: () => T): T {
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      const value = run()
+      this.database.exec('COMMIT')
+      return value
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  async loadConversation(conversationId: string): Promise<ConversationState | undefined> {
+    const record = this.readRecord(conversationId)
+    if (!record) return undefined
+    return {
+      record,
+      legs: this.readLegs(conversationId),
+      events: this.readEvents(conversationId),
+    }
+  }
+
+  async saveConversation(record: ConversationRecord): Promise<void> {
+    this.writeRecord(record)
+  }
+
+  async saveLeg(conversationId: string, leg: TechnicalLeg): Promise<void> {
+    this.writeLeg(conversationId, leg)
+  }
+
+  async appendEvents(
+    conversationId: string,
+    events: WorkflowEventInput[],
+  ): Promise<WorkflowEvent[]> {
+    return this.transaction(() => this.writeEvents(conversationId, events))
+  }
+
+  async findConversationBySessionId(sessionId: string): Promise<string | undefined> {
+    const row = this.selectBySession.get(sessionId) as { conversation_id?: string } | undefined
+    return row?.conversation_id
+  }
+
+  async listConversations(limit: number): Promise<ConversationSummary[]> {
+    const rows = this.listRecent.all(limit) as Array<{ conversation_id: string }>
+    const summaries: ConversationSummary[] = []
+    for (const row of rows) {
+      const state = await this.loadConversation(row.conversation_id)
+      if (state) summaries.push(summarize(state))
+    }
+    return summaries
+  }
+
+  /** Leg, cursor, active provider and the transfer event move as one unit. */
+  async commitTransfer(commit: TransferCommit): Promise<void> {
+    this.transaction(() => {
+      const record = this.readRecord(commit.conversationId)
+      if (record) {
+        this.writeRecord({
+          ...record,
+          activeProviderId: commit.activeProviderId,
+          ...(commit.activeModelId ? { activeModelId: commit.activeModelId } : {}),
+          updatedAt: Date.now(),
+        })
+      }
+      this.writeLeg(commit.conversationId, commit.leg)
+      this.writeEvents(commit.conversationId, commit.events)
+    })
+  }
+
+  async importConversation(state: ConversationState): Promise<void> {
+    this.transaction(() => {
+      this.writeRecord(state.record)
+      for (const leg of state.legs) this.writeLeg(state.record.conversationId, leg)
+      const existing = this.nextSeq.get(state.record.conversationId) as { last: number } | undefined
+      if (Number(existing?.last ?? 0) > 0) return
+      this.writeEvents(
+        state.record.conversationId,
+        state.events.map(event => ({
+          payload: event.payload,
+          visible: event.visible,
+          ...(event.text ? { text: event.text } : {}),
+        })),
+      )
+    })
+  }
+
+  close(): void {
+    this.database.close()
+  }
+}

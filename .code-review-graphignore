@@ -1,0 +1,3 @@
+# Project-scoped agent tooling is vendored, not application source.
+/.agents/**
+/.claude/**

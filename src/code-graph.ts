@@ -156,6 +156,13 @@ function parseJson(output: string, label: string): JsonRecord {
   }
 }
 
+function parseChanges(output: string): JsonRecord {
+  if (output.trim() === 'No changes detected.') {
+    return { summary: 'No changes detected.' }
+  }
+  return parseJson(output, 'detect-changes')
+}
+
 function number(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
@@ -304,7 +311,7 @@ export async function inspectCodeGraph(
     ])
     snapshot.analysis = parseAnalysis(
       cwd,
-      parseJson(changesOutput, 'detect-changes'),
+      parseChanges(changesOutput),
       parseJson(impactOutput, 'impact'),
     )
   } catch (error) {

@@ -46,6 +46,45 @@ import {
   type CodeGraphSnapshot,
   type UpdateCodeGraphOptions,
 } from './code-graph.js'
+import {
+  assertProviderProfileReady,
+  checkingProviderDiscovery,
+  claudeProfileSdkOptions,
+  defaultClaudeProviderProfiles,
+  discoverClaudeProviderProfiles,
+  unavailableProviderDiscovery,
+  validateClaudeProviderProfiles,
+  type ClaudeProviderProfile,
+  type ClaudeProviderProfiles,
+  type ProviderProfileStatuses,
+} from './provider-profiles.js'
+import {
+  buildProviderModelCatalog,
+  localModelsPath,
+  readLocalModels,
+  resolveProviderModelSelection,
+  validateLocalModelInput,
+  writeLocalModels,
+  type LocalModelEntry,
+  type ProviderId,
+  type ProviderModelCatalog,
+} from './role-models.js'
+import {
+  MemoryWorkflowSessionStore,
+  SqliteWorkflowSessionStore,
+  acceptedHandoff,
+  buildHandoff,
+  htmlToText,
+  migrateLegacyConversation,
+  newConversationRecord,
+  redactSecrets,
+  toolResultSummary,
+  type ConversationState,
+  type TechnicalLeg,
+  type WorkflowEvent,
+  type WorkflowEventInput,
+  type WorkflowSessionStore,
+} from './workflow-sessions.js'
 
 const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -156,8 +195,19 @@ type WebConfig = {
   createCodex?: (cwd: string) => CodexClient
   fetchClaudeCatalog?: () => Promise<ClaudeCatalog>
   resolvePermissionMode?: () => Promise<PermissionMode>
+  providerProfiles?: ClaudeProviderProfiles
+  validateProviderProfiles?: () => Promise<ProviderProfileStatuses>
+  probeClaudeProfile?: (
+    profile: ClaudeProviderProfile,
+    signal: AbortSignal,
+  ) => Promise<ClaudeCatalog | void>
+  providerProbeTimeoutMs?: number
   impeccable?: ImpeccableService
   codeGraph?: CodeGraphService
+  workflowStore?: WorkflowSessionStore
+  readImplementerModels?: () => Promise<{ entries: LocalModelEntry[]; issue?: 'invalid-models-file' }>
+  writeImplementerModels?: (entries: LocalModelEntry[]) => Promise<void>
+  createQuery?: typeof query
 }
 
 type InteractionResponse = {
@@ -771,11 +821,18 @@ async function resolvePermissionModeFromSettings(config: WebConfig): Promise<Per
   }
 }
 
-async function fetchClaudeCatalogFromSdk(config: WebConfig): Promise<ClaudeCatalog> {
+async function fetchClaudeCatalogFromSdk(
+  config: WebConfig,
+  profile: ClaudeProviderProfile,
+): Promise<ClaudeCatalog> {
   async function* emptyPrompt() {}
   const catalogQuery = query({
     prompt: emptyPrompt(),
-    options: { cwd: config.cwd, model: config.model },
+    options: {
+      ...claudeProfileSdkOptions(profile),
+      cwd: config.cwd,
+      model: config.model,
+    },
   })
   try {
     const initialization = await catalogQuery.initializationResult()
@@ -785,11 +842,73 @@ async function fetchClaudeCatalogFromSdk(config: WebConfig): Promise<ClaudeCatal
   }
 }
 
+/**
+ * Returns the catalog the probe already paid for: the implementer model rows
+ * would otherwise need a second CLI spawn just to fill the selector.
+ */
+async function probeClaudeProfileFromSdk(
+  config: WebConfig,
+  profile: ClaudeProviderProfile,
+  signal: AbortSignal,
+): Promise<ClaudeCatalog> {
+  const abortController = new AbortController()
+  const abort = () => abortController.abort()
+  if (signal.aborted) abort()
+  else signal.addEventListener('abort', abort, { once: true })
+  async function* emptyPrompt() {}
+  const probeQuery = (config.createQuery ?? query)({
+    prompt: emptyPrompt(),
+    options: {
+      ...claudeProfileSdkOptions(profile),
+      abortController,
+      cwd: config.cwd,
+    },
+  })
+  try {
+    const initialization = await probeQuery.initializationResult()
+    return { commands: initialization.commands, models: initialization.models }
+  } finally {
+    signal.removeEventListener('abort', abort)
+    probeQuery.close()
+  }
+}
+
+/** The composite identity a turn runs under. `modelId` is never blank on a gateway. */
+type TurnSelection = {
+  providerId: ProviderId
+  modelId?: string
+  label: string
+  providerLabel: string
+}
+
+export function transferNoticeText(from: TurnSelection, to: TurnSelection): string {
+  return (
+    `Execução transferida: ${from.providerLabel} / ${from.label} → ` +
+    `${to.providerLabel} / ${to.label}. O histórico e a conversa continuam os mesmos. ` +
+    'Permissões concedidas apenas "nesta sessão" não acompanham a transferência.'
+  )
+}
+
 export function createWebServer(config: WebConfig) {
   const pending = new Map<string, PendingInteraction>()
   const translationCache = createTranslationCache(config.translationCacheUrl)
+  const providerProfiles = config.providerProfiles ?? defaultClaudeProviderProfiles()
+  let providerStatusesPromise: ReturnType<typeof validateClaudeProviderProfiles> | undefined
+  const loadProviderStatuses = () =>
+    (providerStatusesPromise ??=
+      config.validateProviderProfiles?.() ?? validateClaudeProviderProfiles(providerProfiles))
+  const requirePrimaryProfile = async () => {
+    const statuses = await loadProviderStatuses()
+    assertProviderProfileReady(statuses.primary)
+  }
   const codex = config.createCodex?.(config.cwd) ?? new CodexAppServer(config.cwd)
-  const fetchCatalog = config.fetchClaudeCatalog ?? (() => fetchClaudeCatalogFromSdk(config))
+  const probeClaudeProfile = config.probeClaudeProfile ??
+    ((profile: ClaudeProviderProfile, signal: AbortSignal) =>
+      probeClaudeProfileFromSdk(config, profile, signal))
+  const fetchCatalog = config.fetchClaudeCatalog ?? (async () => {
+    await requirePrimaryProfile()
+    return fetchClaudeCatalogFromSdk(config, providerProfiles.primary)
+  })
   const resolvePermissionMode =
     config.resolvePermissionMode ?? (() => resolvePermissionModeFromSettings(config))
   const impeccable = config.impeccable ?? {
@@ -825,16 +944,32 @@ export function createWebServer(config: WebConfig) {
   let activePermissionMode: PermissionMode = 'default'
   let commands: SlashCommand[] = []
   let models: ModelInfo[] = []
+  let implementerModels: ModelInfo[] | undefined
   let catalogError: string | undefined
   let catalogPromise: Promise<void> | undefined
   let busy = false
   let activeAbort: AbortController | undefined
   let activeQuery: Query | undefined
-  let activeHistorySessionId: string | undefined
-  let activeHistory: PersistedSessionHistory = []
   let impeccableAbort: AbortController | undefined
   let codeGraphAbort: AbortController | undefined
   let codeGraphSnapshot: CodeGraphSnapshot | undefined
+  const providerAbort = new AbortController()
+  let providerState = checkingProviderDiscovery(providerProfiles)
+
+  const store: WorkflowSessionStore =
+    config.workflowStore ??
+    (() => {
+      try {
+        return new SqliteWorkflowSessionStore()
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error)
+        process.stderr.write(
+          `Banco de conversas indisponível (${detail}); usando somente memória nesta execução.\n`,
+        )
+        return new MemoryWorkflowSessionStore()
+      }
+    })()
+  let conversation: ConversationState | undefined
 
   const readCodeGraph = async (refresh = false): Promise<CodeGraphSnapshot> => {
     if (!refresh && codeGraphSnapshot) return codeGraphSnapshot
@@ -842,22 +977,144 @@ export function createWebServer(config: WebConfig) {
     return codeGraphSnapshot
   }
 
-  const activateHistory = async (requestedSessionId: string): Promise<void> => {
-    if (activeHistorySessionId === requestedSessionId) return
-    activeHistory = (await readPersistedSessionHistory(translationCache, requestedSessionId)) ?? []
-    activeHistorySessionId = requestedSessionId
+  const readLocalModelRegistry =
+    config.readImplementerModels ??
+    (() => readLocalModels(localModelsPath(providerProfiles.implementer)))
+  const writeLocalModelRegistry =
+    config.writeImplementerModels ??
+    ((entries: LocalModelEntry[]) =>
+      writeLocalModels(localModelsPath(providerProfiles.implementer), entries))
+
+  const buildModelCatalog = async (): Promise<ProviderModelCatalog> => {
+    const statuses = await loadProviderStatuses()
+    const local = await readLocalModelRegistry()
+    return buildProviderModelCatalog({
+      profiles: providerProfiles,
+      statuses,
+      primaryModels: models,
+      implementerModels,
+      localModels: local.entries,
+      ...(local.issue ? { localModelsIssue: local.issue } : {}),
+    })
+  }
+
+  // `/api/state` must never await profile validation: a stuck probe would freeze
+  // the first page load. It reads this snapshot, refreshed in the background.
+  let providerCatalog: ProviderModelCatalog = buildProviderModelCatalog({
+    profiles: providerProfiles,
+    statuses: {
+      primary: { id: 'primary', ready: false },
+      implementer: { id: 'implementer', ready: false },
+    },
+    primaryModels: [],
+    implementerModels: undefined,
+    localModels: [],
+  })
+  const refreshModelCatalog = async (): Promise<ProviderModelCatalog> => {
+    providerCatalog = await buildModelCatalog()
+    return providerCatalog
+  }
+
+  void (async () => {
+    const statuses = await loadProviderStatuses()
+    providerState = await discoverClaudeProviderProfiles({
+      profiles: providerProfiles,
+      statuses,
+      probeImplementer: async signal => {
+        const catalog = await probeClaudeProfile(providerProfiles.implementer, signal)
+        if (catalog) implementerModels = catalog.models
+      },
+      signal: providerAbort.signal,
+      timeoutMs: config.providerProbeTimeoutMs ?? 10_000,
+    })
+    await refreshModelCatalog()
+  })().catch(() => {
+    providerState = unavailableProviderDiscovery(providerProfiles)
+  })
+
+  /** The conversation exists before any technical session does. */
+  const ensureConversation = async (): Promise<ConversationState> => {
+    if (conversation) return conversation
+    const record = newConversationRecord(randomUUID(), Date.now())
+    await store.saveConversation(record)
+    conversation = { record, legs: [], events: [] }
+    return conversation
+  }
+
+  const appendEvents = async (inputs: WorkflowEventInput[]): Promise<WorkflowEvent[]> => {
+    const current = await ensureConversation()
+    const appended = await store.appendEvents(current.record.conversationId, inputs)
+    current.events.push(...appended)
+    return appended
   }
 
   const appendHistory = async (
     event: Record<string, unknown>,
-    persist = true,
-  ): Promise<void> => {
-    if (!sessionId) return
-    await activateHistory(sessionId)
-    activeHistory.push(event)
-    if (persist) {
-      await writePersistedSessionHistory(translationCache, sessionId, activeHistory)
+    text?: string,
+  ): Promise<WorkflowEvent | undefined> => {
+    const [appended] = await appendEvents([
+      { payload: event, ...(text ? { text: redactSecrets(text) } : {}) },
+    ])
+    return appended
+  }
+
+  const visibleHistory = (): PersistedSessionHistory =>
+    (conversation?.events ?? []).filter(event => event.visible).map(event => event.payload)
+
+  const legFor = (providerId: ProviderId): TechnicalLeg | undefined =>
+    conversation?.legs.find(leg => leg.providerId === providerId)
+
+  const saveLeg = async (leg: TechnicalLeg): Promise<void> => {
+    const current = await ensureConversation()
+    await store.saveLeg(current.record.conversationId, leg)
+    const index = current.legs.findIndex(entry => entry.providerId === leg.providerId)
+    if (index >= 0) current.legs[index] = leg
+    else current.legs.push(leg)
+  }
+
+  /**
+   * Three levels, idempotent, and the legacy cache is never deleted: the stored
+   * history first, the primary transcript second, and a minimal conversation
+   * when neither can be read.
+   */
+  const migrateLegacySession = async (
+    legacySessionId: string,
+  ): Promise<ConversationState | undefined> => {
+    const sessions = await listSessions({
+      dir: config.cwd,
+      limit: 500,
+      includeProgrammatic: true,
+    })
+    if (!sessions.some(session => session.sessionId === legacySessionId)) return undefined
+
+    let history = await readPersistedSessionHistory(translationCache, legacySessionId)
+    if (!history) {
+      history = []
+      try {
+        const transcript = await getSessionMessages(legacySessionId, { dir: config.cwd })
+        for (const block of sessionHistoryBlocks(transcript)) {
+          if (block.type === 'activity') {
+            history.push(block)
+          } else if (block.type === 'assistant') {
+            history.push({ type: 'assistant', html: markdown.render(block.text), model: block.model })
+          } else {
+            history.push({ type: 'user', text: block.text, attachments: block.attachments })
+          }
+        }
+      } catch {
+        history = []
+      }
     }
+    const migrated = migrateLegacyConversation({
+      sessionId: legacySessionId,
+      history,
+      ...(await readCodexThreadMapping(translationCache, legacySessionId).then(threadId =>
+        threadId ? { codexThreadId: threadId } : {},
+      )),
+      now: Date.now(),
+    })
+    await store.importConversation(migrated)
+    return (await store.loadConversation(legacySessionId)) ?? migrated
   }
 
   const loadCatalog = (): Promise<void> => {
@@ -881,6 +1138,9 @@ export function createWebServer(config: WebConfig) {
       } finally {
         catalogPromise = undefined
       }
+      // Never awaited here: the model rows are already published, and profile
+      // validation must not be able to hold up the first page load.
+      void refreshModelCatalog().catch(() => undefined)
     })()
     return catalogPromise
   }
@@ -940,13 +1200,56 @@ export function createWebServer(config: WebConfig) {
           sessionId,
           catalogError,
           codex: codexState,
+          conversationId: conversation?.record.conversationId,
+          activeProviderId: conversation?.record.activeProviderId,
+          activeModelId: conversation?.record.activeModelId,
+          providerCatalog,
         })
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/providers/models') {
+        sendJson(response, 200, await refreshModelCatalog())
+        return
+      }
+      if (request.method === 'PUT' && url.pathname === '/api/providers/models') {
+        const contentType = request.headers['content-type'] ?? ''
+        if (!contentType.toLowerCase().startsWith('application/json')) {
+          sendJson(response, 400, { error: 'A gravação exige confirmação JSON explícita.' })
+          return
+        }
+        const body = await readJson(request)
+        if (body.confirmation !== 'save-implementer-models') {
+          sendJson(response, 400, { error: 'Confirmação da gravação inválida.' })
+          return
+        }
+        // The path is fixed in the backend; the browser only ever sends model data.
+        let entries: LocalModelEntry[]
+        try {
+          entries = validateLocalModelInput(body.models)
+        } catch (error) {
+          sendJson(response, 400, {
+            error: error instanceof Error ? error.message : 'Modelos inválidos.',
+          })
+          return
+        }
+        try {
+          await writeLocalModelRegistry(entries)
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error)
+          sendJson(response, 500, { error: `Não foi possível salvar o registro: ${detail}` })
+          return
+        }
+        sendJson(response, 200, { ok: true, catalog: await refreshModelCatalog() })
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/codex') {
         // Polled while discovery is running. It never touches the Claude
         // catalog, so polling cannot restart the SDK.
         sendJson(response, 200, codexState)
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/providers') {
+        sendJson(response, 200, providerState)
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/impeccable') {
@@ -1091,12 +1394,52 @@ export function createWebServer(config: WebConfig) {
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/sessions') {
-        const sessions = await listSessions({
+        // The store is the index: `listSessions()` cannot reach the implementer
+        // profile, so a conversation started on the gateway would be invisible.
+        // The SDK only enriches primary legs with title, date and branch.
+        const conversations = await store.listConversations(50)
+        const sdkSessions = await listSessions({
           dir: config.cwd,
-          limit: 50,
+          limit: 500,
           includeProgrammatic: true,
         })
-        sendJson(response, 200, { sessions, activeSessionId: sessionId })
+        const byId = new Map(sdkSessions.map(session => [session.sessionId, session]))
+        const linked = new Set(
+          conversations.flatMap(entry => (entry.primarySessionId ? [entry.primarySessionId] : [])),
+        )
+        const sessions = [
+          ...conversations.map(entry => {
+            const enriched = entry.primarySessionId ? byId.get(entry.primarySessionId) : undefined
+            return {
+              conversationId: entry.conversationId,
+              sessionId: entry.primarySessionId ?? entry.conversationId,
+              summary: enriched?.summary ?? entry.title ?? 'Conversa do ClaudeBR',
+              lastModified: enriched?.lastModified ?? entry.updatedAt,
+              gitBranch: enriched?.gitBranch,
+              cwd: enriched?.cwd,
+              activeProviderId: entry.activeProviderId,
+              activeModelId: entry.activeModelId,
+              legacy: false,
+            }
+          }),
+          ...sdkSessions
+            .filter(session => !linked.has(session.sessionId))
+            .slice(0, 50)
+            .map(session => ({
+              conversationId: session.sessionId,
+              sessionId: session.sessionId,
+              summary: session.summary,
+              lastModified: session.lastModified,
+              gitBranch: session.gitBranch,
+              cwd: session.cwd,
+              legacy: true,
+            })),
+        ]
+        sendJson(response, 200, {
+          sessions,
+          activeSessionId: sessionId,
+          activeConversationId: conversation?.record.conversationId,
+        })
         return
       }
       if (request.method === 'POST' && url.pathname === '/api/sessions/new') {
@@ -1105,8 +1448,7 @@ export function createWebServer(config: WebConfig) {
           return
         }
         sessionId = undefined
-        activeHistorySessionId = undefined
-        activeHistory = []
+        conversation = undefined
         sendJson(response, 200, { ok: true })
         return
       }
@@ -1116,46 +1458,41 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const body = await readJson(request)
-        const requestedSessionId =
-          typeof body.sessionId === 'string' ? body.sessionId.trim() : ''
-        const sessions = await listSessions({
-          dir: config.cwd,
-          limit: 500,
-          includeProgrammatic: true,
-        })
-        const selected = sessions.find(session => session.sessionId === requestedSessionId)
-        if (!selected) {
-          sendJson(response, 404, { error: 'Session not found for this project' })
+        const requested =
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim()
+            : typeof body.sessionId === 'string'
+              ? body.sessionId.trim()
+              : ''
+        if (!requested) {
+          sendJson(response, 400, { error: 'Informe a conversa a retomar.' })
           return
         }
 
-        let history = await readPersistedSessionHistory(translationCache, requestedSessionId)
-        if (!history) {
-          history = []
-          const transcript = await getSessionMessages(requestedSessionId, { dir: config.cwd })
-          for (const block of sessionHistoryBlocks(transcript)) {
-            if (block.type === 'activity') {
-              history.push(block)
-              continue
-            }
-            history.push(
-              block.type === 'assistant'
-                ? {
-                    type: 'assistant',
-                    html: markdown.render(block.text),
-                    model: block.model,
-                  }
-                : { type: 'user', text: block.text, attachments: block.attachments },
-            )
-          }
-          await writePersistedSessionHistory(translationCache, requestedSessionId, history)
+        let state = await store.loadConversation(requested)
+        if (!state) {
+          const mapped = await store.findConversationBySessionId(requested)
+          if (mapped) state = await store.loadConversation(mapped)
         }
-        sessionId = requestedSessionId
-        activeHistorySessionId = requestedSessionId
-        activeHistory = history
+        if (!state) {
+          state = await migrateLegacySession(requested)
+          if (!state) {
+            sendJson(response, 404, { error: 'Conversa não encontrada para este projeto.' })
+            return
+          }
+        }
+
+        conversation = state
+        sessionId = state.legs.find(leg => leg.providerId === 'primary')?.sessionId
         sendJson(response, 200, {
-          session: selected,
-          history,
+          session: {
+            conversationId: state.record.conversationId,
+            sessionId: sessionId ?? state.record.conversationId,
+          },
+          conversationId: state.record.conversationId,
+          activeProviderId: state.record.activeProviderId,
+          activeModelId: state.record.activeModelId,
+          history: visibleHistory(),
           preferSnapshot: false,
         })
         return
@@ -1279,6 +1616,53 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const effectiveCodexModel = selectedCodexModel ?? codexModels.find(model => model.isDefault)?.id
+
+        // Composite identity: a modelId alone is ambiguous across providers, and
+        // an empty one on the gateway is exactly the silent-fallback we refuse.
+        const catalog = await refreshModelCatalog()
+        const currentProviderId = conversation?.record.activeProviderId ?? 'primary'
+        const rawProviderId =
+          typeof body.providerId === 'string' && body.providerId ? body.providerId : currentProviderId
+        const rawModelId =
+          typeof body.modelId === 'string'
+            ? body.modelId.trim()
+            : typeof body.model === 'string'
+              ? body.model.trim()
+              : ''
+        let selection: TurnSelection
+        try {
+          if (rawProviderId === 'primary' && !rawModelId) {
+            selection = {
+              providerId: 'primary',
+              ...(config.model ? { modelId: config.model } : {}),
+              label: config.model ?? 'Padrão do settings.json',
+              providerLabel: providerProfiles.primary.label,
+            }
+          } else {
+            const option = resolveProviderModelSelection(catalog, {
+              providerId: rawProviderId,
+              modelId: rawModelId,
+            })
+            selection = {
+              providerId: option.providerId,
+              modelId: option.modelId,
+              label: option.label,
+              providerLabel: providerProfiles[option.providerId].label,
+            }
+          }
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+        const turnProfile = providerProfiles[selection.providerId]
+        try {
+          const statuses = await loadProviderStatuses()
+          assertProviderProfileReady(statuses[selection.providerId])
+        } catch (error) {
+          sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+
         busy = true
         activeAbort = new AbortController()
         response.writeHead(200, {
@@ -1294,29 +1678,60 @@ export function createWebServer(config: WebConfig) {
             message: failure.message,
           })
         })
-        const requestedModel =
-          typeof body.model === 'string' && body.model.trim() ? body.model.trim() : config.model
-        const requestedModelLabel =
-          models.find(model => model.value === (requestedModel ?? 'default'))?.resolvedModel ??
-          requestedModel ??
-          'default'
+        const requestedModel = selection.modelId
+        const requestedModelLabel = selection.label
 
         const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
         const prompt = await translateUserInput(translator, promptToTranslate)
 
-        const userHistoryEvent = {
-          type: 'user',
-          text: promptToTranslate,
-          attachments: attachments.map(attachment => ({
-            name: attachment.name,
-            mediaType: attachment.mediaType,
-          })),
+        const active = await ensureConversation()
+        const previousProviderId = active.record.activeProviderId
+        const switchingProvider =
+          previousProviderId !== undefined && previousProviderId !== selection.providerId
+        const targetLeg = legFor(selection.providerId)
+        // The conversation exists before any technical session, so the user
+        // message is persisted once, up front, on every turn.
+        const [userEvent] = await appendEvents([
+          {
+            payload: {
+              type: 'user',
+              text: promptToTranslate,
+              attachments: attachments.map(attachment => ({
+                name: attachment.name,
+                mediaType: attachment.mediaType,
+              })),
+            },
+            text: promptToTranslate,
+          },
+        ])
+        const currentUserSeq = userEvent?.seq ?? 0
+
+        let handoffPrefix = ''
+        if (switchingProvider) {
+          const from = previousProviderId
+            ? {
+                providerLabel: providerProfiles[previousProviderId].label,
+                modelLabel: active.record.activeModelId ?? activeModel,
+              }
+            : { providerLabel: providerProfiles.primary.label, modelLabel: activeModel }
+          handoffPrefix = `${buildHandoff({
+            events: active.events,
+            sinceSeq: targetLeg?.syncedThroughSeq ?? 0,
+            throughSeq: Math.max(currentUserSeq - 1, 0),
+            from,
+            to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
+          })}\n\n`
+          emit({
+            type: 'provider_transfer_pending',
+            from,
+            to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
+          })
         }
-        let userHistoryPersisted = false
-        if (sessionId) {
-          await appendHistory(userHistoryEvent)
-          userHistoryPersisted = true
-        }
+        let transferSettled = !switchingProvider
+        let legSessionId = targetLeg?.sessionId
+        let lastFailure: { category?: string; httpStatus?: number; message: string } | undefined
+        const toolInputs = new Map<string, { name: string; input: unknown }>()
+        const summarizedToolUses = new Set<string>()
 
         try {
           const runClaudeRound = async (
@@ -1324,14 +1739,15 @@ export function createWebServer(config: WebConfig) {
           ): Promise<string> => {
             let roundText = ''
             let roundPrinted = false
-            const claudeQuery = query({
+            const claudeQuery = (config.createQuery ?? query)({
               prompt: roundPrompt,
               options: {
+                ...claudeProfileSdkOptions(turnProfile),
                 abortController: activeAbort,
                 cwd: config.cwd,
                 model: requestedModel,
                 permissionMode: requestedPermissionMode,
-                resume: sessionId,
+                resume: legSessionId,
                 systemPrompt: {
                   type: 'preset',
                   preset: 'claude_code',
@@ -1414,8 +1830,14 @@ export function createWebServer(config: WebConfig) {
             })
             activeQuery = claudeQuery
             const initialization = await claudeQuery.initializationResult()
-            commands = initialization.commands
-            models = initialization.models
+            // Each profile owns its own rows: letting a gateway turn overwrite
+            // `models` would republish the gateway catalog as the subscription's.
+            if (selection.providerId === 'primary') {
+              commands = initialization.commands
+              models = initialization.models
+            } else {
+              implementerModels = initialization.models
+            }
             emit({
               type: 'metadata',
               model: activeModel,
@@ -1427,11 +1849,62 @@ export function createWebServer(config: WebConfig) {
 
             for await (const message of claudeQuery) {
               if ('session_id' in message && typeof message.session_id === 'string') {
-                sessionId = message.session_id
-                if (!userHistoryPersisted) {
-                  await appendHistory(userHistoryEvent)
-                  userHistoryPersisted = true
+                // Stage 1: record the leg identity only. A retry must not leave
+                // an orphan session behind, but nothing else moves yet.
+                if (message.session_id !== legSessionId) {
+                  legSessionId = message.session_id
+                  const existing = legFor(selection.providerId)
+                  await saveLeg({
+                    providerId: selection.providerId,
+                    ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                    sessionId: legSessionId,
+                    createdAt: existing?.createdAt ?? Date.now(),
+                    lastUsedAt: Date.now(),
+                    syncedThroughSeq: existing?.syncedThroughSeq ?? 0,
+                  })
                 }
+                if (selection.providerId === 'primary') sessionId = message.session_id
+              }
+              if (!transferSettled && acceptedHandoff(message)) {
+                // Stage 2: the model generated tokens on this leg, so the
+                // handoff was consumed. Only now does the cursor move.
+                transferSettled = true
+                const existing = legFor(selection.providerId)
+                await store.commitTransfer({
+                  conversationId: active.record.conversationId,
+                  leg: {
+                    providerId: selection.providerId,
+                    ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                    ...(legSessionId ? { sessionId: legSessionId } : {}),
+                    createdAt: existing?.createdAt ?? Date.now(),
+                    lastUsedAt: Date.now(),
+                    syncedThroughSeq: Math.max(currentUserSeq - 1, 0),
+                  },
+                  activeProviderId: selection.providerId,
+                  ...(selection.modelId ? { activeModelId: selection.modelId } : {}),
+                  events: [],
+                })
+                const reloaded = await store.loadConversation(active.record.conversationId)
+                if (reloaded) {
+                  active.record = reloaded.record
+                  active.legs = reloaded.legs
+                }
+                const notice = {
+                  type: 'provider_transfer',
+                  text: transferNoticeText(
+                    {
+                      providerId: previousProviderId ?? 'primary',
+                      label: active.record.activeModelId ?? activeModel,
+                      providerLabel: providerProfiles[previousProviderId ?? 'primary'].label,
+                    },
+                    selection,
+                  ),
+                }
+                emit(notice)
+                await appendHistory(notice, String(notice.text))
+              }
+              if (message.type === 'assistant' && message.error) {
+                lastFailure = { category: message.error, message: message.error }
               }
               if (message.type === 'system' && message.subtype === 'init') {
                 activeModel = message.model
@@ -1462,7 +1935,10 @@ export function createWebServer(config: WebConfig) {
               if (message.type === 'system' && message.subtype === 'local_command_output') {
                 roundText += `${roundText ? '\n' : ''}${message.content}`
                 emit({ type: 'message', role: 'assistant', html: markdown.render(message.content) })
-                await appendHistory({ type: 'assistant', html: markdown.render(message.content), model: activeModel })
+                await appendHistory(
+                  { type: 'assistant', html: markdown.render(message.content), model: activeModel },
+                  message.content,
+                )
                 roundPrinted = true
               }
               if (message.type === 'assistant') {
@@ -1472,14 +1948,59 @@ export function createWebServer(config: WebConfig) {
                     roundText += `${roundText ? '\n' : ''}${visible}`
                     emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
                       model: message.message.model, requestedModel: requestedModelLabel })
-                    await appendHistory({ type: 'assistant', html: markdown.render(visible), model: message.message.model })
+                    await appendHistory(
+                      { type: 'assistant', html: markdown.render(visible), model: message.message.model },
+                      visible,
+                    )
                     roundPrinted = true
                   } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
                     const activity = { type: 'activity', toolName: block.name,
                       details: toolSummary(block.input), diff: editPreview(block.name, block.input) }
                     emit(activity)
-                    await appendHistory(activity, false)
+                    toolInputs.set(block.id, { name: block.name, input: block.input })
+                    await appendHistory(activity, `${block.name}: ${toolSummary(block.input)}`)
                   }
+                }
+              }
+              // Tool results are captured as internal events so the handoff can
+              // carry outcomes, never rendered twice in the chat.
+              if (message.type === 'tool_use_summary') {
+                const target = message.preceding_tool_use_ids
+                  .map(id => toolInputs.get(id))
+                  .find(entry => entry !== undefined)
+                await appendEvents([
+                  {
+                    payload: { type: 'tool_result', toolName: target?.name ?? 'ferramenta' },
+                    visible: false,
+                    text: toolResultSummary({
+                      toolName: target?.name ?? 'ferramenta',
+                      input: target?.input,
+                      result: message.summary,
+                    }),
+                  },
+                ])
+              }
+              if (message.type === 'user') {
+                const content = (message.message as { content?: unknown }).content
+                for (const block of Array.isArray(content) ? content : []) {
+                  const entry = block as { type?: unknown; tool_use_id?: unknown; content?: unknown }
+                  if (entry.type !== 'tool_result' || typeof entry.tool_use_id !== 'string') continue
+                  const target = toolInputs.get(entry.tool_use_id)
+                  if (!target || summarizedToolUses.has(entry.tool_use_id)) continue
+                  summarizedToolUses.add(entry.tool_use_id)
+                  await appendEvents([
+                    {
+                      payload: { type: 'tool_result', toolName: target.name },
+                      visible: false,
+                      text: toolResultSummary({
+                        toolName: target.name,
+                        input: target.input,
+                        result: typeof entry.content === 'string'
+                          ? entry.content
+                          : JSON.stringify(entry.content ?? ''),
+                      }),
+                    },
+                  ])
                 }
               }
               if (message.type === 'result' && message.subtype === 'success' && !roundPrinted) {
@@ -1489,10 +2010,17 @@ export function createWebServer(config: WebConfig) {
                   roundText = visible
                   emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
                     model: activeModel, requestedModel: requestedModelLabel })
-                  await appendHistory({ type: 'assistant', html: markdown.render(visible), model: activeModel })
+                  await appendHistory(
+                    { type: 'assistant', html: markdown.render(visible), model: activeModel },
+                    visible,
+                  )
                 }
               }
               if (message.type === 'result' && message.subtype !== 'success') {
+                lastFailure = {
+                  category: message.subtype,
+                  message: message.errors.join('\n'),
+                }
                 throw new Error(message.errors.join('\n'))
               }
             }
@@ -1507,17 +2035,23 @@ export function createWebServer(config: WebConfig) {
             ? consensusPreparationPrompt(prompt)
             : prompt
           if (consensusActive) emit({ type: 'consensus', phase: 'preparing' })
-          let claudePosition = await runClaudeRound(promptWithAttachments(firstClaudePrompt, attachments))
-          if (consensusActive && sessionId && claudePosition) {
+          let claudePosition = await runClaudeRound(
+            promptWithAttachments(`${handoffPrefix}${firstClaudePrompt}`, attachments),
+          )
+          if (consensusActive && claudePosition) {
+            // The debate follows the active leg, and is keyed by the logical
+            // conversation so the Codex thread survives a provider switch.
             await runConsensusDebate({
               codex,
               cache: translationCache,
-              sessionId,
+              sessionId: active.record.conversationId,
               prompt,
               claudePosition,
               runClaudeRound,
               emit,
-              appendHistory,
+              appendHistory: async event => {
+                await appendHistory(event)
+              },
               requestElicitation: event => waitForInteraction(event, emit),
               signal: activeAbort.signal,
               model: selectedCodexModel,
@@ -1533,14 +2067,61 @@ export function createWebServer(config: WebConfig) {
                   : codexStatus.error,
             })
           }
-          if (sessionId) {
-            await activateHistory(sessionId)
-            await writePersistedSessionHistory(translationCache, sessionId, activeHistory)
+          if (transferSettled) {
+            const settled = legFor(selection.providerId)
+            await saveLeg({
+              providerId: selection.providerId,
+              ...(selection.modelId ? { modelId: selection.modelId } : {}),
+              ...(legSessionId ? { sessionId: legSessionId } : {}),
+              createdAt: settled?.createdAt ?? Date.now(),
+              lastUsedAt: Date.now(),
+              syncedThroughSeq: active.events.at(-1)?.seq ?? currentUserSeq,
+            })
+            await store.saveConversation({
+              ...active.record,
+              activeProviderId: selection.providerId,
+              ...(selection.modelId ? { activeModelId: selection.modelId } : {}),
+              updatedAt: Date.now(),
+            })
+            active.record = {
+              ...active.record,
+              activeProviderId: selection.providerId,
+              ...(selection.modelId ? { activeModelId: selection.modelId } : {}),
+              updatedAt: Date.now(),
+            }
           }
-          emit({ type: 'done', sessionId, permissionMode: activePermissionMode })
+          emit({
+            type: 'done',
+            sessionId,
+            conversationId: active.record.conversationId,
+            providerId: active.record.activeProviderId,
+            modelId: active.record.activeModelId,
+            permissionMode: activePermissionMode,
+          })
         } catch (error) {
-          const text = error instanceof Error ? error.message : String(error)
+          // The conversation survives: the error becomes a persisted event so it
+          // is still there after a reload, sanitised of hosts and credentials.
+          const text = redactSecrets(error instanceof Error ? error.message : String(error))
+          const implementerReady =
+            providerState.profiles.find(profile => profile.id === 'implementer')?.ready === true
+          const failure = {
+            type: 'provider_failure',
+            providerId: selection.providerId,
+            modelId: selection.modelId,
+            category: lastFailure?.category,
+            message: text,
+            canContinueWithImplementer: selection.providerId === 'primary' && implementerReady,
+          }
           emit({ type: 'error', message: text })
+          emit(failure)
+          await appendHistory(failure, text).catch(() => undefined)
+          if (switchingProvider && !transferSettled) {
+            // Nothing reached the model: the leg, the cursor and the active
+            // provider stay exactly where they were.
+            const aborted = { type: 'provider_transfer_failed', to: selection.label, message: text }
+            emit(aborted)
+            await appendHistory(aborted, `Transferência não concluída: ${text}`).catch(() => undefined)
+          }
         } finally {
           translator.setFailureHandler()
           busy = false
@@ -1561,6 +2142,8 @@ export function createWebServer(config: WebConfig) {
   })
 
   server.on('close', () => {
+    providerAbort.abort()
+    store.close()
     impeccableAbort?.abort()
     codeGraphAbort?.abort()
     codex.close()

@@ -10,6 +10,12 @@ import {
   Translator,
   translateUserInput,
 } from './translator.js'
+import {
+  assertProviderProfileReady,
+  claudeProfileSdkOptions,
+  defaultClaudeProviderProfiles,
+  validateClaudeProviderProfiles,
+} from './provider-profiles.js'
 
 type CliConfig = {
   cwd: string
@@ -61,6 +67,11 @@ async function main(): Promise<void> {
     return
   }
 
+  const providerProfiles = defaultClaudeProviderProfiles()
+  const providerStatuses = await validateClaudeProviderProfiles(providerProfiles)
+  assertProviderProfileReady(providerStatuses.primary)
+  const primarySdkOptions = claudeProfileSdkOptions(providerProfiles.primary)
+
   const translator = new Translator(fetch, config.translate)
   translator.setFailureHandler(failure => {
     const status = failure.status ? `HTTP ${failure.status}` : failure.message
@@ -80,6 +91,7 @@ async function main(): Promise<void> {
     for await (const message of query({
       prompt,
       options: {
+        ...primarySdkOptions,
         cwd: config.cwd,
         model: config.model,
         resume: sessionId,

@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { CodexAppServer, type CodexTurnResult } from './codex-app-server.js'
 import { MemoryTranslationCache } from './translation-cache.js'
+import { MemoryWorkflowSessionStore } from './workflow-sessions.js'
 import {
   createWebServer,
   runConsensusDebate,
@@ -427,6 +428,10 @@ async function withServer(overrides: Partial<Parameters<typeof createWebServer>[
     translate: false,
     resolvePermissionMode: async () => 'default',
     fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
+    validateProviderProfiles: async () => ({
+      primary: { id: 'primary', ready: true },
+      implementer: { id: 'implementer', ready: false, issue: 'missing-config' },
+    }),
     createCodex: () => ({
       probe: async () => ({ available: false, error: 'Codex desativado neste teste.' }),
       listModels: async () => [],
@@ -555,6 +560,120 @@ describe('Claude and Codex consensus loop', () => {
     await runConsensusDebate(recorded.debate)
 
     assert.equal(await readCodexThreadMapping(cache, 'sessao-claude'), 'codex-thread-nova')
+  })
+})
+
+describe('provider profile discovery', () => {
+  test('publishes checking immediately and settles atomically without blocking /api/state', async () => {
+    let settleValidation: ((value: {
+      primary: { id: 'primary'; ready: true }
+      implementer: { id: 'implementer'; ready: true }
+    }) => void) | undefined
+    const validation = new Promise<{
+      primary: { id: 'primary'; ready: true }
+      implementer: { id: 'implementer'; ready: true }
+    }>(resolve => {
+      settleValidation = resolve
+    })
+    const probed: string[] = []
+    const running = await withServer({
+      validateProviderProfiles: () => validation,
+      probeClaudeProfile: async profile => {
+        probed.push(profile.id)
+      },
+    })
+    try {
+      const stateStarted = Date.now()
+      const state = await running.get('/api/state')
+      assert.equal(state.status, 200)
+      assert.ok(Date.now() - stateStarted < 2_000)
+
+      const checking = await running.get('/api/providers')
+      assert.deepEqual(await checking.json(), {
+        status: 'checking',
+        profiles: [
+          { id: 'primary', role: 'subscription', label: 'Assinatura Anthropic', ready: false },
+          { id: 'implementer', role: 'gateway', label: 'Implementador econômico', ready: false },
+        ],
+      })
+
+      settleValidation?.({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      })
+      await new Promise(resolve => setImmediate(resolve))
+
+      const settled = await running.get('/api/providers')
+      assert.deepEqual(await settled.json(), {
+        status: 'settled',
+        profiles: [
+          { id: 'primary', role: 'subscription', label: 'Assinatura Anthropic', ready: true },
+          { id: 'implementer', role: 'gateway', label: 'Implementador econômico', ready: true },
+        ],
+      })
+      assert.deepEqual(probed, ['implementer'])
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('settles a stuck implementer probe as unavailable', async () => {
+    const running = await withServer({
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => new Promise<void>(() => undefined),
+      providerProbeTimeoutMs: 20,
+    })
+    try {
+      await new Promise(resolve => setTimeout(resolve, 40))
+      const response = await running.get('/api/providers')
+      assert.deepEqual(await response.json(), {
+        status: 'settled',
+        profiles: [
+          { id: 'primary', role: 'subscription', label: 'Assinatura Anthropic', ready: true },
+          {
+            id: 'implementer',
+            role: 'gateway',
+            label: 'Implementador econômico',
+            ready: false,
+            issue: 'unavailable',
+          },
+        ],
+      })
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('does not start an implementer probe after the server closes', async () => {
+    let settleValidation: ((value: {
+      primary: { id: 'primary'; ready: true }
+      implementer: { id: 'implementer'; ready: true }
+    }) => void) | undefined
+    const validation = new Promise<{
+      primary: { id: 'primary'; ready: true }
+      implementer: { id: 'implementer'; ready: true }
+    }>(resolve => {
+      settleValidation = resolve
+    })
+    let probes = 0
+    const running = await withServer({
+      validateProviderProfiles: () => validation,
+      probeClaudeProfile: async () => {
+        probes += 1
+      },
+    })
+
+    await running.close()
+    settleValidation?.({
+      primary: { id: 'primary', ready: true },
+      implementer: { id: 'implementer', ready: true },
+    })
+    await new Promise(resolve => setImmediate(resolve))
+
+    assert.equal(probes, 0)
   })
 })
 
@@ -883,6 +1002,388 @@ describe('code-review-graph web panel', () => {
       assert.match((await turn.json() as { error: string }).error, /grafo/i)
       assert.equal(cancellation.status, 200)
       assert.equal(events.at(-1)?.type, 'cancelled')
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Provider switching inside one logical conversation
+// ---------------------------------------------------------------------------
+
+type CapturedTurn = { options: Record<string, unknown>; prompt: unknown }
+
+/** A Query stand-in: proves the turn wiring without spawning a paid CLI. */
+function scriptedQuery(
+  script: () => Array<Record<string, unknown>>,
+  captured: CapturedTurn[],
+): never {
+  return ((params: { prompt: unknown; options: Record<string, unknown> }) => {
+    captured.push({ options: params.options, prompt: params.prompt })
+    const iterator = (async function* stream() {
+      for (const message of script()) yield message
+    })()
+    return Object.assign(iterator, {
+      initializationResult: async () => ({
+        commands: [],
+        models: [
+          { value: 'default', displayName: 'Padrão', description: '' },
+          { value: 'sonnet', displayName: 'Sonnet', description: '' },
+        ],
+      }),
+      supportedCommands: async () => [],
+      supportedModels: async () => [],
+      setPermissionMode: async () => undefined,
+      setModel: async () => undefined,
+      streamInput: async () => undefined,
+      interrupt: async () => undefined,
+      close: () => undefined,
+    })
+  }) as never
+}
+
+function assistantText(sessionId: string, text: string, outputTokens = 20) {
+  return {
+    type: 'assistant',
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    uuid: `u-${sessionId}-${text.length}`,
+    message: { model: 'modelo-x', content: [{ type: 'text', text }], usage: { output_tokens: outputTokens } },
+  }
+}
+
+function successResult(sessionId: string, outputTokens = 20) {
+  return {
+    type: 'result',
+    subtype: 'success',
+    session_id: sessionId,
+    uuid: `r-${sessionId}`,
+    is_error: false,
+    result: 'ok',
+    usage: { output_tokens: outputTokens },
+  }
+}
+
+async function readStream(response: Response): Promise<Array<Record<string, unknown>>> {
+  const text = await response.text()
+  return text
+    .split('\n')
+    .filter(Boolean)
+    .flatMap(line => {
+      try {
+        return [JSON.parse(line) as Record<string, unknown>]
+      } catch {
+        return []
+      }
+    })
+}
+
+async function withSwitchingServer(script: () => Array<Record<string, unknown>>) {
+  const captured: CapturedTurn[] = []
+  const store = new MemoryWorkflowSessionStore()
+  const running = await withServer({
+    workflowStore: store,
+    createQuery: scriptedQuery(script, captured),
+    fetchClaudeCatalog: async () => ({
+      commands: [],
+      models: [
+        { value: 'default', displayName: 'Padrão', description: '', resolvedModel: 'claude-opus-5' },
+        { value: 'sonnet', displayName: 'Sonnet', description: '' },
+      ],
+    }),
+    validateProviderProfiles: async () => ({
+      primary: { id: 'primary', ready: true },
+      implementer: { id: 'implementer', ready: true },
+    }),
+    probeClaudeProfile: async () => ({ commands: [], models: [] }),
+    readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }] }),
+  })
+  const turn = (body: Record<string, unknown>) =>
+    fetch(`${running.origin}/api/turn`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ consensus: false, ...body }),
+    })
+  return { ...running, captured, store, turn }
+}
+
+describe('provider switching inside one conversation', () => {
+  test('keeps one logical conversation and opens a separate technical session', async () => {
+    let current = 'sess-primary'
+    const running = await withSwitchingServer(() => [
+      assistantText(current, 'resposta'),
+      successResult(current),
+    ])
+    try {
+      await readStream(await running.turn({ prompt: 'primeira tarefa', providerId: 'primary', modelId: 'sonnet' }))
+      current = 'sess-gateway'
+      const events = await readStream(
+        await running.turn({ prompt: 'continue', providerId: 'implementer', modelId: 'deepseek' }),
+      )
+
+      const done = events.find(event => event.type === 'done')
+      const conversationId = String(done?.conversationId)
+      const state = await running.store.loadConversation(conversationId)
+      assert.equal(state?.legs.length, 2)
+      const primary = state?.legs.find(leg => leg.providerId === 'primary')
+      const gateway = state?.legs.find(leg => leg.providerId === 'implementer')
+      assert.equal(primary?.sessionId, 'sess-primary')
+      assert.equal(gateway?.sessionId, 'sess-gateway')
+      assert.equal(state?.record.activeProviderId, 'implementer')
+      assert.equal(state?.record.activeModelId, 'deepseek')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('never resumes the subscription session inside the gateway profile', async () => {
+    let current = 'sess-primary'
+    const running = await withSwitchingServer(() => [assistantText(current, 'ok'), successResult(current)])
+    try {
+      await running.turn({ prompt: 'a', providerId: 'primary', modelId: 'sonnet' }).then(readStream)
+      current = 'sess-gateway'
+      await running.turn({ prompt: 'b', providerId: 'implementer', modelId: 'deepseek' }).then(readStream)
+
+      const gatewayTurn = running.captured.at(-1)
+      assert.equal(gatewayTurn?.options.resume, undefined)
+      assert.equal(gatewayTurn?.options.model, 'deepseek')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('passes the chosen gateway model explicitly instead of Default', async () => {
+    const running = await withSwitchingServer(() => [
+      assistantText('sess-gateway', 'ok'),
+      successResult('sess-gateway'),
+    ])
+    try {
+      await running.turn({ prompt: 'a', providerId: 'implementer', modelId: 'deepseek' }).then(readStream)
+
+      assert.equal(running.captured[0]?.options.model, 'deepseek')
+      assert.notEqual(running.captured[0]?.options.model, 'default')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a gateway turn never republishes its rows as the subscription catalog', async () => {
+    const running = await withSwitchingServer(() => [
+      assistantText('sess-gateway', 'ok'),
+      successResult('sess-gateway'),
+    ])
+    try {
+      await running.turn({ prompt: 'a', providerId: 'implementer', modelId: 'deepseek' }).then(readStream)
+      const catalog = await running.get('/api/providers/models').then(response => response.json())
+      const subscription = catalog.groups.find(
+        (group: { providerId: string }) => group.providerId === 'primary',
+      )
+
+      assert.equal(
+        subscription.options.some((option: { modelId: string }) => option.modelId === 'sonnet'),
+        true,
+        'o catálogo da assinatura precisa sobreviver a um turno no gateway',
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('rejects an unknown provider or model before starting a paid call', async () => {
+    const running = await withSwitchingServer(() => [])
+    try {
+      const unknownProvider = await running.turn({ prompt: 'a', providerId: 'ollama', modelId: 'x' })
+      const unknownModel = await running.turn({ prompt: 'a', providerId: 'implementer', modelId: 'gpt' })
+      const blankGatewayModel = await running.turn({ prompt: 'a', providerId: 'implementer', modelId: '' })
+
+      assert.equal(unknownProvider.status, 400)
+      assert.equal(unknownModel.status, 400)
+      assert.equal(blankGatewayModel.status, 400)
+      assert.equal(running.captured.length, 0)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('sends the handoff on the first switch and only the delta when returning', async () => {
+    let current = 'sess-primary'
+    const running = await withSwitchingServer(() => [assistantText(current, 'resposta'), successResult(current)])
+    try {
+      await running.turn({ prompt: 'tarefa original', providerId: 'primary', modelId: 'sonnet' }).then(readStream)
+      current = 'sess-gateway'
+      await running.turn({ prompt: 'continue no gateway', providerId: 'implementer', modelId: 'deepseek' }).then(readStream)
+      current = 'sess-primary'
+      await running.turn({ prompt: 'volte para a assinatura', providerId: 'primary', modelId: 'sonnet' }).then(readStream)
+
+      const promptText = async (index: number) => {
+        const prompt = running.captured[index]?.prompt as AsyncIterable<{ message: { content: unknown } }>
+        for await (const message of prompt) {
+          const content = message.message.content
+          if (typeof content === 'string') return content
+          return (content as Array<{ type: string; text?: string }>)
+            .filter(block => block.type === 'text')
+            .map(block => block.text)
+            .join('\n')
+        }
+        return ''
+      }
+
+      const firstSwitch = await promptText(1)
+      assert.match(firstSwitch, /CONTEXTO TRANSFERIDO/)
+      assert.match(firstSwitch, /tarefa original/)
+
+      const back = await promptText(2)
+      assert.match(back, /CONTEXTO TRANSFERIDO/)
+      // The primary leg already saw the opening exchange; only the delta returns.
+      assert.equal(back.includes('continue no gateway'), true)
+      assert.equal((back.match(/tarefa original/g) ?? []).length, 1)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('does not advance the cursor when the target never generates tokens', async () => {
+    let script: Array<Record<string, unknown>> = [
+      assistantText('sess-primary', 'resposta'),
+      successResult('sess-primary'),
+    ]
+    const running = await withSwitchingServer(() => script)
+    try {
+      const first = await running.turn({ prompt: 'tarefa', providerId: 'primary', modelId: 'sonnet' }).then(readStream)
+      const conversationId = String(first.find(event => event.type === 'done')?.conversationId)
+      const before = await running.store.loadConversation(conversationId)
+      const cursorBefore = before?.legs.find(leg => leg.providerId === 'primary')?.syncedThroughSeq
+
+      // Session id arrives, then the gateway refuses: nothing was generated.
+      script = [
+        { type: 'system', subtype: 'init', session_id: 'sess-gateway', uuid: 'i', model: 'x', permissionMode: 'default', cwd: '.' },
+        {
+          type: 'assistant',
+          session_id: 'sess-gateway',
+          parent_tool_use_id: null,
+          uuid: 'e',
+          error: 'rate_limit',
+          message: { model: 'x', content: [], usage: { output_tokens: 0 } },
+        },
+        { type: 'result', subtype: 'error_during_execution', session_id: 'sess-gateway', uuid: 'r', errors: ['limite atingido'] },
+      ]
+      const events = await running.turn({ prompt: 'continue', providerId: 'implementer', modelId: 'deepseek' }).then(readStream)
+
+      const state = await running.store.loadConversation(conversationId)
+      assert.equal(state?.record.activeProviderId, 'primary', 'a perna ativa não deve mudar')
+      assert.equal(
+        state?.legs.find(leg => leg.providerId === 'implementer')?.syncedThroughSeq,
+        0,
+        'o cursor do destino não pode avançar',
+      )
+      assert.equal(state?.legs.find(leg => leg.providerId === 'primary')?.syncedThroughSeq, cursorBefore)
+      assert.ok(events.some(event => event.type === 'provider_transfer_failed'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('keeps the conversation and the original error after a provider failure', async () => {
+    const running = await withSwitchingServer(() => [
+      { type: 'result', subtype: 'error_during_execution', session_id: 'sess-primary', uuid: 'r', errors: ['cota esgotada'] },
+    ])
+    try {
+      const events = await running.turn({ prompt: 'tarefa', providerId: 'primary', modelId: 'sonnet' }).then(readStream)
+      const failure = events.find(event => event.type === 'provider_failure')
+
+      assert.ok(failure, 'a falha precisa virar evento')
+      assert.match(String(failure?.message), /cota esgotada/)
+      assert.equal(failure?.canContinueWithImplementer, true)
+      const conversations = await running.store.listConversations(10)
+      assert.equal(conversations.length, 1, 'a conversa não pode ser destruída')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('does not offer the gateway when the implementer is not ready', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      workflowStore: new MemoryWorkflowSessionStore(),
+      createQuery: scriptedQuery(
+        () => [
+          { type: 'result', subtype: 'error_during_execution', session_id: 's', uuid: 'r', errors: ['falhou'] },
+        ],
+        captured,
+      ),
+      readImplementerModels: async () => ({ entries: [] }),
+    })
+    try {
+      const events = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'tarefa', consensus: false }),
+      }).then(readStream)
+
+      assert.equal(events.find(event => event.type === 'provider_failure')?.canContinueWithImplementer, false)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('OmniRoute model registry over HTTP', () => {
+  test('publishes the grouped catalog without secrets', async () => {
+    const running = await withSwitchingServer(() => [])
+    try {
+      const catalog = await running.get('/api/providers/models').then(response => response.json())
+      const serialized = JSON.stringify(catalog)
+      const gateway = catalog.groups.find((group: { providerId: string }) => group.providerId === 'implementer')
+
+      assert.equal(gateway.options.some((option: { modelId: string }) => option.modelId === 'deepseek'), true)
+      assert.equal(gateway.options.some((option: { modelId: string }) => option.modelId === 'default'), false)
+      for (const secret of ['ANTHROPIC_AUTH_TOKEN', 'settings.json', 'http://']) {
+        assert.equal(serialized.includes(secret), false, secret)
+      }
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('requires explicit confirmation and rejects invalid or secret-bearing input', async () => {
+    const saved: unknown[] = []
+    const running = await withServer({
+      workflowStore: new MemoryWorkflowSessionStore(),
+      readImplementerModels: async () => ({ entries: [] }),
+      writeImplementerModels: async entries => {
+        saved.push(entries)
+      },
+    })
+    const put = (body: unknown) =>
+      fetch(`${running.origin}/api/providers/models`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    try {
+      assert.equal((await put({ models: [{ id: 'a', label: 'A' }] })).status, 400)
+      assert.equal(
+        (await put({ confirmation: 'save-implementer-models', models: [{ id: 'a b', label: 'A' }] })).status,
+        400,
+      )
+      assert.equal(
+        (
+          await put({
+            confirmation: 'save-implementer-models',
+            models: [{ id: 'a', label: 'A', authToken: 'sentinela' }],
+          })
+        ).status,
+        400,
+      )
+      assert.equal(saved.length, 0)
+
+      const ok = await put({
+        confirmation: 'save-implementer-models',
+        models: [{ id: 'deepseek', label: 'DeepSeek' }],
+      })
+      assert.equal(ok.status, 200)
+      assert.deepEqual(saved, [[{ id: 'deepseek', label: 'DeepSeek' }]])
     } finally {
       await running.close()
     }

@@ -15,6 +15,10 @@ const elements = {
   sessions: document.querySelector('#sessions-button'),
   cwd: document.querySelector('#working-directory'),
   model: document.querySelector('#model-select'),
+  billingHint: document.querySelector('#billing-hint'),
+  nextTurn: document.querySelector('#next-turn'),
+  providerModels: document.querySelector('#provider-models-button'),
+  providerModelsStatus: document.querySelector('#provider-models-status'),
   permissionMode: document.querySelector('#permission-mode-select'),
   consensus: document.querySelector('#consensus-select'),
   codexModel: document.querySelector('#codex-model-select'),
@@ -31,14 +35,48 @@ const elements = {
   workspace: document.querySelector('#workspace'),
   backdrop: document.querySelector('#modal-backdrop'),
   modal: document.querySelector('#modal'),
+  shell: document.querySelector('#shell'),
   sidebar: document.querySelector('#sidebar'),
   menu: document.querySelector('#menu-button'),
+  scrim: document.querySelector('#drawer-scrim'),
+}
+
+const mobileLayout = window.matchMedia('(max-width: 820px)')
+
+// A sidebar e o mapa disputam a mesma tela no mobile: um único controlador
+// mantém scrim, `inert`, `aria-expanded` e foco coerentes entre os dois. O modal
+// é um diálogo, não um drawer, e continua com backdrop e ciclo próprios.
+function syncDrawers() {
+  const narrow = mobileLayout.matches
+  const sidebarOpen = elements.sidebar.classList.contains('open')
+  elements.menu.setAttribute('aria-expanded', String(sidebarOpen))
+  elements.graphButton.setAttribute('aria-expanded', String(graphState.open))
+  elements.graphPanel.setAttribute('aria-hidden', String(!graphState.open))
+  elements.sidebar.inert = narrow && !sidebarOpen
+  elements.graphPanel.inert = !graphState.open
+  elements.scrim.hidden = !(narrow && (sidebarOpen || graphState.open))
+}
+
+function focusLater(element) {
+  if (!element) return
+  requestAnimationFrame(() => element.focus())
+}
+
+function setSidebarOpen(open, manageFocus = true) {
+  if (open && mobileLayout.matches && graphState.open) setGraphPanelOpen(false)
+  elements.sidebar.classList.toggle('open', open)
+  syncDrawers()
+  if (!manageFocus || !mobileLayout.matches) return
+  focusLater(open ? elements.commandSearch : elements.menu)
 }
 
 let busy = false
 let commands = []
 let models = []
 let codexModels = []
+let providerCatalog = { groups: [] }
+let currentConversationId = null
+let activeProviderId = null
 let typingNode
 let compactionNode
 let compactionInProgress = false
@@ -50,6 +88,9 @@ let impeccableState = { installed: false, claude: false, codex: false, running: 
 let graphState = { loaded: false, open: false, updating: false, snapshot: undefined }
 let agentActivity = { claude: 'Aguardando nova tarefa', codex: 'Aguardando consenso' }
 const activeInteractionIds = new Set()
+// Várias interações podem coexistir, então nenhum campo dinâmico pode carregar
+// um id fixo: o documento acabaria com ids repetidos e rótulos ambíguos.
+let fieldSequence = 0
 const supportedImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const imageTypeByExtension = {
   png: 'image/png',
@@ -240,7 +281,7 @@ function renderGraphPanel(snapshot = graphState.snapshot) {
       </section>
       ${analysis.contextSavings ? `<p class="graph-savings">Contexto poupado pelo grafo: <strong>${analysis.contextSavings.savedPercent}%</strong> · ${analysis.contextSavings.savedTokens.toLocaleString('pt-BR')} tokens estimados</p>` : ''}
     ` : ''}
-    <pre class="graph-update-log ${graphState.updating ? '' : 'hidden'}" data-graph-log aria-live="polite"></pre>`
+    <pre class="graph-update-log ${graphState.updating ? '' : 'hidden'}" data-graph-log aria-live="off"></pre>`
 
   elements.graphContent.querySelector('[data-graph-update]')?.addEventListener('click', updateCodeGraphFromPanel)
   elements.graphContent.querySelector('[data-graph-cancel]')?.addEventListener('click', cancelCodeGraphUpdate)
@@ -321,11 +362,25 @@ async function cancelCodeGraphUpdate() {
 }
 
 function setGraphPanelOpen(open) {
+  if (open && mobileLayout.matches) elements.sidebar.classList.remove('open')
   graphState.open = open
   elements.workspace.classList.toggle('graph-open', open)
-  elements.graphPanel.setAttribute('aria-hidden', String(!open))
   syncGraphControl()
-  if (open) void refreshCodeGraph()
+  syncDrawers()
+  if (open) {
+    void refreshCodeGraph()
+    focusLater(elements.graphClose)
+  }
+}
+
+// No mobile o acionador vive dentro da sidebar, que já foi fechada; devolver o
+// foco a ele deixaria o usuário num elemento invisível. No desktop o painel não
+// é modal, então só mexemos no foco se ele estava dentro do painel.
+function closeGraphPanel() {
+  const wasInside = elements.graphPanel.contains(document.activeElement)
+  const returnTo = mobileLayout.matches ? elements.menu : elements.graphButton
+  setGraphPanelOpen(false)
+  if (wasInside || mobileLayout.matches) focusLater(returnTo)
 }
 
 async function readNdjson(response, onEvent) {
@@ -547,10 +602,12 @@ function codexReasoningCard(round) {
   card = document.createElement('details')
   card.className = 'codex-reasoning'
   card.open = true
+  // O raciocínio chega caractere a caractere dentro da região viva da conversa;
+  // sem `aria-live="off"` cada delta seria anunciado.
   card.innerHTML = `
-    <summary><span class="reasoning-pulse"></span>Raciocínio disponibilizado pelo Codex · rodada ${round}</summary>
-    <section class="reasoning-section reasoning-summary"><strong>Resumo</strong><pre></pre></section>
-    <section class="reasoning-section reasoning-raw hidden"><strong>Detalhes brutos disponibilizados</strong><pre></pre></section>`
+    <summary><span class="reasoning-pulse" aria-hidden="true"></span>Raciocínio disponibilizado pelo Codex · rodada ${round}</summary>
+    <section class="reasoning-section reasoning-summary"><strong>Resumo</strong><pre aria-live="off"></pre></section>
+    <section class="reasoning-section reasoning-raw hidden"><strong>Detalhes brutos disponibilizados</strong><pre aria-live="off"></pre></section>`
   codexReasoningNodes.set(round, card)
   elements.conversation.append(card)
   return card
@@ -635,6 +692,7 @@ function createDiffPreview(diff) {
 
   const code = document.createElement('div')
   code.className = 'diff-code'
+  code.setAttribute('aria-live', 'off')
   const appendLines = (lines, kind, symbol) => {
     lines.forEach((line, index) => {
       const row = document.createElement('div')
@@ -703,7 +761,12 @@ function addError(message) {
   hideTyping()
   const card = document.createElement('div')
   card.className = 'error-card'
-  card.textContent = message
+  // Assertivo: a conversa é uma região polida e um erro enfileirado atrás de
+  // uma resposta longa chegaria tarde demais.
+  card.setAttribute('role', 'alert')
+  const detail = document.createElement('span')
+  detail.textContent = message
+  card.append(detail)
   elements.conversation.append(card)
   scrollToBottom()
 }
@@ -738,14 +801,33 @@ function renderCommands(filter = '') {
     button.textContent = `/${command.name}`
     button.title = command.description || command.argumentHint || command.name
     button.addEventListener('click', () => {
+      setSidebarOpen(false, false)
       elements.prompt.value = `/${command.name} `
       elements.prompt.focus()
-      elements.sidebar.classList.remove('open')
     })
     elements.commandList.append(button)
   }
 }
 
+// The option value carries the composite identity: a modelId alone is ambiguous
+// because two providers may advertise the same one. U+001F cannot appear in an
+// id, so splitting is unambiguous.
+const IDENTITY_SEPARATOR = '\u001f'
+
+function modelValue(providerId, modelId) {
+  return `${providerId}${IDENTITY_SEPARATOR}${modelId}`
+}
+
+function selectedIdentity() {
+  const raw = elements.model.value
+  if (!raw) return { providerId: 'primary', modelId: '' }
+  const index = raw.indexOf(IDENTITY_SEPARATOR)
+  if (index < 0) return { providerId: 'primary', modelId: raw }
+  return { providerId: raw.slice(0, index), modelId: raw.slice(index + 1) }
+}
+
+// `<optgroup>` is natively reachable by keyboard and announced by screen
+// readers, so grouping does not cost accessibility.
 function renderModels() {
   const selected = elements.model.value
   elements.model.replaceChildren()
@@ -753,18 +835,83 @@ function renderModels() {
   defaultOption.value = ''
   defaultOption.textContent = 'Padrão do settings.json'
   elements.model.append(defaultOption)
-  for (const model of models) {
-    if (!model.value || model.value === 'default') continue
-    const option = document.createElement('option')
-    option.value = model.value
-    option.textContent = model.displayName || model.value
-    option.title = model.description || model.resolvedModel || model.value
-    elements.model.append(option)
+
+  const groups = providerCatalog.groups?.length
+    ? providerCatalog.groups
+    : [{
+        providerId: 'primary',
+        providerLabel: 'Assinatura Anthropic',
+        ready: true,
+        options: models
+          .filter(model => model.value && model.value !== 'default')
+          .map(model => ({ providerId: 'primary', modelId: model.value, label: model.displayName || model.value })),
+      }]
+
+  for (const group of groups) {
+    const options = group.options ?? []
+    if (!options.length && group.ready !== false) continue
+    const optgroup = document.createElement('optgroup')
+    optgroup.label = group.ready === false
+      ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
+      : group.providerLabel
+    if (group.ready === false) optgroup.disabled = true
+    for (const option of options) {
+      if (group.providerId === 'primary' && option.modelId === 'default') continue
+      const element = document.createElement('option')
+      element.value = modelValue(option.providerId, option.modelId)
+      element.textContent = option.label || option.modelId
+      element.title = `${group.providerLabel} · ${option.modelId}${option.resolvedModel ? ` → ${option.resolvedModel}` : ''}`
+      optgroup.append(element)
+    }
+    elements.model.append(optgroup)
   }
-  if ([...elements.model.options].some(option => option.value === selected)) {
+  if ([...elements.model.querySelectorAll('option')].some(option => option.value === selected)) {
     elements.model.value = selected
   }
   syncSelectedModel()
+}
+
+function addSystemNotice(text, variant = 'transfer') {
+  removeWelcome()
+  const notice = document.createElement('div')
+  notice.className = `system-notice system-notice-${variant}`
+  notice.setAttribute('role', 'note')
+  notice.textContent = text
+  elements.conversation.append(notice)
+  scrollToBottom()
+  return notice
+}
+
+function addProviderFailure(event) {
+  const notice = addSystemNotice(
+    `Falha em ${providerLabelOf(event.providerId)}${event.modelId ? ` / ${event.modelId}` : ''}` +
+      `${event.category ? ` (${event.category})` : ''}: ${event.message}`,
+    'failure',
+  )
+  if (!event.canContinueWithImplementer) return
+  // Only opens and focuses the gateway options. Choosing and sending stays with
+  // the user: the provider never changes on its own.
+  const action = document.createElement('button')
+  action.type = 'button'
+  action.className = 'system-notice-action'
+  action.textContent = 'Continuar com OmniRoute'
+  action.addEventListener('click', () => {
+    const option = [...elements.model.querySelectorAll('option')].find(entry =>
+      entry.value.startsWith(`implementer${IDENTITY_SEPARATOR}`),
+    )
+    if (option) elements.model.value = option.value
+    syncSelectedModel()
+    elements.model.focus()
+    elements.status.textContent = 'Escolha o modelo do OmniRoute e envie novamente.'
+  })
+  notice.append(action)
+}
+
+function providerLabelOf(providerId) {
+  return (
+    providerCatalog.groups?.find(group => group.providerId === providerId)?.providerLabel ??
+    (providerId === 'implementer' ? 'OmniRoute' : 'Assinatura Anthropic')
+  )
 }
 
 function selectedCodexModelLabel() {
@@ -844,12 +991,45 @@ function renderCodexModels() {
   syncCodexControls()
 }
 
+// O rótulo é "Modelo reportado": o identificador cru é o que deixa perceber que
+// um proxy encaminhou a solicitação para outro backend, e é o mesmo valor que a
+// detecção de roteamento compara. Só o `title` é novo, porque o truncamento
+// passou a esconder o fim do identificador.
+function setActiveModel(value) {
+  const label = value || '—'
+  elements.activeModel.textContent = label
+  elements.activeModel.title = label
+}
+
+// O prefixo de um caminho é igual em todos os projetos do usuário; o que
+// identifica está no fim. O caminho completo permanece no `title`.
+function shortenPath(path) {
+  const value = String(path ?? '')
+  const separator = value.includes('\\') ? '\\' : '/'
+  const parts = value.split(/[\\/]/).filter(Boolean)
+  return parts.length > 2 ? `…${separator}${parts.slice(-2).join(separator)}` : value
+}
+
+function setWorkingDirectory(cwd) {
+  const value = String(cwd ?? '')
+  elements.cwd.textContent = shortenPath(value)
+  elements.cwd.title = value
+}
+
+// Deliberately does not touch "Execução ativa": until a turn actually runs, a
+// selection is only a plan, and with two providers that difference is billing.
 function syncSelectedModel() {
-  const selected = elements.model.value || 'default'
-  const model = models.find(candidate => candidate.value === selected)
-  if (model) {
-    elements.activeModel.textContent = model.resolvedModel || model.displayName || model.value
-  }
+  const identity = selectedIdentity()
+  const label = identity.modelId
+    ? providerCatalog.groups
+        ?.find(group => group.providerId === identity.providerId)
+        ?.options?.find(option => option.modelId === identity.modelId)?.label || identity.modelId
+    : 'Padrão do settings.json'
+  const providerLabel = providerLabelOf(identity.providerId)
+  elements.nextTurn.textContent = `${providerLabel} / ${label}`
+  elements.nextTurn.title = elements.nextTurn.textContent
+  elements.billingHint.textContent = `Cobrança: ${providerLabel}`
+  elements.billingHint.classList.toggle('billing-gateway', identity.providerId === 'implementer')
 }
 
 const permissionModeLabels = {
@@ -866,9 +1046,33 @@ function syncPermissionMode(mode = elements.permissionMode.value) {
   elements.activeMode.dataset.mode = mode
 }
 
+let modalReturnFocus
+
+// O botão de fechar é desabilitado enquanto a instalação do Impeccable roda;
+// qualquer caminho de fechamento precisa respeitar essa trava, inclusive Esc.
+function modalCanClose() {
+  const close = elements.modal.querySelector('.modal-close')
+  return !close || !close.disabled
+}
+
+function openModal(labelId) {
+  if (mobileLayout.matches) setSidebarOpen(false, false)
+  modalReturnFocus = document.activeElement
+  elements.backdrop.classList.remove('hidden')
+  elements.modal.setAttribute('aria-labelledby', labelId)
+  // `inert` no restante da aplicação prende o foco no diálogo sem precisar de
+  // um ciclo manual de Tab, e cobre o painel do mapa aberto atrás dele.
+  elements.shell.inert = true
+  focusLater(elements.modal.querySelector('.modal-close'))
+}
+
 function closeModal() {
   elements.backdrop.classList.add('hidden')
   elements.modal.replaceChildren()
+  elements.modal.removeAttribute('aria-labelledby')
+  elements.shell.inert = false
+  focusLater(modalReturnFocus)
+  modalReturnFocus = undefined
 }
 
 async function showImpeccableInstaller() {
@@ -883,7 +1087,7 @@ async function showImpeccableInstaller() {
   elements.modal.innerHTML = `
     <div class="session-modal-heading">
       <div>
-        <h2>Instalar Impeccable</h2>
+        <h2 id="impeccable-modal-title">Instalar Impeccable</h2>
         <p class="modal-subtitle">Adiciona orientação de design ao Claude Code e ao Codex neste projeto.</p>
       </div>
       <button class="modal-close" type="button" aria-label="Fechar">×</button>
@@ -900,7 +1104,7 @@ async function showImpeccableInstaller() {
       <button type="button" data-impeccable-cancel class="danger hidden">Cancelar instalação</button>
       <button type="button" data-impeccable-install class="primary">Instalar para Claude + Codex</button>
     </div>`
-  elements.backdrop.classList.remove('hidden')
+  openModal('impeccable-modal-title')
 
   const close = elements.modal.querySelector('.modal-close')
   const install = elements.modal.querySelector('[data-impeccable-install]')
@@ -987,6 +1191,11 @@ function renderHistory(history) {
     else if (event.type === 'codex_reasoning') updateCodexReasoning(event, true)
     else if (event.type === 'codex_activity') addCodexActivity(event)
     else if (event.type === 'consensus') addConsensusStatus(event)
+    else if (event.type === 'provider_transfer') addSystemNotice(event.text)
+    else if (event.type === 'provider_transfer_failed') {
+      addSystemNotice(`Transferência não concluída: ${event.message}`, 'failure')
+    }
+    else if (event.type === 'provider_failure') addProviderFailure(event)
   }
   if (!history.length) {
     const note = document.createElement('div')
@@ -996,19 +1205,24 @@ function renderHistory(history) {
   }
 }
 
-async function resumeSession(sessionId) {
+async function resumeSession(sessionId, conversationId) {
   const response = await fetch('/api/sessions/resume', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ conversationId: conversationId ?? sessionId, sessionId }),
   })
   const body = await response.json()
   if (!response.ok) throw new Error(body.error || 'Não foi possível retomar a sessão.')
   renderHistory(body.history)
-  currentSessionId = sessionId
+  currentSessionId = body.session?.sessionId ?? sessionId
+  currentConversationId = body.conversationId ?? null
+  activeProviderId = body.activeProviderId ?? null
+  if (body.activeProviderId) {
+    setActiveModel(`${providerLabelOf(body.activeProviderId)} / ${body.activeModelId ?? 'padrão'}`)
+  }
   elements.activeSession.textContent = sessionTitle(body.session)
   elements.activeSession.title = sessionTitle(body.session)
-  elements.status.textContent = 'Sessão retomada · envie uma mensagem para continuar'
+  elements.status.textContent = 'Conversa retomada · envie uma mensagem para continuar'
   closeModal()
 }
 
@@ -1021,18 +1235,119 @@ async function startNewSession() {
   window.location.reload()
 }
 
+async function refreshProviderCatalog() {
+  const response = await fetch('/api/providers/models')
+  const body = await response.json()
+  if (!response.ok) throw new Error(body.error || 'Não foi possível ler o catálogo.')
+  providerCatalog = body
+  renderModels()
+  const gateway = providerCatalog.groups?.find(group => group.providerId === 'implementer')
+  elements.providerModelsStatus.textContent = gateway?.ready
+    ? `${gateway.options?.length ?? 0} modelo(s) disponíveis`
+    : `Indisponível: ${gateway?.issue ?? 'sem configuração'}`
+  return providerCatalog
+}
+
+function providerModelRow(entry) {
+  const row = document.createElement('div')
+  row.className = 'provider-model-row'
+  row.innerHTML = `
+    <label class="sr-only" for="pm-id-${entry.id}">Identificador</label>
+    <input id="pm-id-${entry.id}" class="provider-model-id" value="${escapeHtml(entry.id)}" placeholder="deepseek" />
+    <label class="sr-only" for="pm-label-${entry.id}">Rótulo</label>
+    <input id="pm-label-${entry.id}" class="provider-model-label" value="${escapeHtml(entry.label)}" placeholder="DeepSeek Flash V4" />
+    <button type="button" class="provider-model-remove" aria-label="Remover ${escapeHtml(entry.id)}">Remover</button>`
+  row.querySelector('.provider-model-remove').addEventListener('click', () => row.remove())
+  return row
+}
+
+async function showProviderModelManager() {
+  elements.modal.innerHTML = `
+    <div class="session-modal-heading">
+      <div>
+        <h2 id="provider-models-title">Modelos do OmniRoute</h2>
+        <p class="modal-subtitle">
+          Registro local do perfil implementador. Nenhum token é pedido nem guardado aqui.
+        </p>
+      </div>
+      <button class="modal-close" type="button" aria-label="Fechar">×</button>
+    </div>
+    <div class="provider-model-list"></div>
+    <div class="provider-model-actions">
+      <button type="button" class="secondary-button" data-add>＋ Adicionar modelo</button>
+      <button type="button" class="secondary-button" data-reload>Recarregar catálogo</button>
+      <button type="button" class="new-session-button" data-save>Salvar registro</button>
+    </div>
+    <p class="provider-model-result" role="status"></p>`
+  openModal('provider-models-title')
+  const list = elements.modal.querySelector('.provider-model-list')
+  const result = elements.modal.querySelector('.provider-model-result')
+  elements.modal.querySelector('.modal-close').addEventListener('click', closeModal)
+
+  const load = async () => {
+    try {
+      const catalog = await refreshProviderCatalog()
+      const gateway = catalog.groups?.find(group => group.providerId === 'implementer')
+      list.replaceChildren()
+      for (const option of gateway?.options ?? []) {
+        if (option.source !== 'local') continue
+        list.append(providerModelRow({ id: option.modelId, label: option.label }))
+      }
+      if (!list.children.length) list.append(providerModelRow({ id: '', label: '' }))
+      result.textContent = gateway?.issue === 'invalid-models-file'
+        ? 'O arquivo models.json está inválido. Salvar aqui vai reescrevê-lo.'
+        : ''
+    } catch (error) {
+      result.textContent = error.message
+    }
+  }
+  await load()
+
+  elements.modal.querySelector('[data-add]').addEventListener('click', () => {
+    list.append(providerModelRow({ id: '', label: '' }))
+  })
+  elements.modal.querySelector('[data-reload]').addEventListener('click', load)
+  elements.modal.querySelector('[data-save]').addEventListener('click', async event => {
+    const button = event.currentTarget
+    const models = [...list.querySelectorAll('.provider-model-row')]
+      .map(row => ({
+        id: row.querySelector('.provider-model-id').value.trim(),
+        label: row.querySelector('.provider-model-label').value.trim(),
+      }))
+      .filter(entry => entry.id || entry.label)
+    if (!confirm(`Salvar ${models.length} modelo(s) no registro do OmniRoute?`)) return
+    button.disabled = true
+    try {
+      const response = await fetch('/api/providers/models', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'save-implementer-models', models }),
+      })
+      const body = await response.json()
+      if (!response.ok) throw new Error(body.error || 'Não foi possível salvar.')
+      providerCatalog = body.catalog
+      renderModels()
+      result.textContent = 'Registro salvo.'
+    } catch (error) {
+      result.textContent = error.message
+    } finally {
+      button.disabled = false
+    }
+  })
+}
+
 async function showSessions() {
   elements.modal.innerHTML = `
     <div class="session-modal-heading">
       <div>
-        <h2>Continuar uma sessão</h2>
+        <h2 id="sessions-modal-title">Continuar uma sessão</h2>
         <p class="modal-subtitle">Histórico deste projeto, incluindo sessões do Claude Code.</p>
       </div>
       <button class="modal-close" type="button" aria-label="Fechar">×</button>
     </div>
     <button class="new-session-button" type="button">＋ Iniciar nova conversa</button>
-    <div class="session-list"><p class="session-loading">Carregando sessões…</p></div>`
-  elements.backdrop.classList.remove('hidden')
+    <div class="session-list" aria-live="polite"><p class="session-loading">Carregando sessões…</p></div>`
+  openModal('sessions-modal-title')
   elements.modal.querySelector('.modal-close').addEventListener('click', closeModal)
   elements.modal.querySelector('.new-session-button').addEventListener('click', async () => {
     try {
@@ -1074,7 +1389,7 @@ async function showSessions() {
         button.disabled = true
         elements.status.textContent = 'Carregando e traduzindo o histórico…'
         try {
-          await resumeSession(session.sessionId)
+          await resumeSession(session.sessionId, session.conversationId)
         } catch (error) {
           addError(error.message)
           closeModal()
@@ -1170,17 +1485,22 @@ function enableArrowNavigation(container, selector, initialControl) {
 
 function showPermission(event) {
   const card = createInteractionCard(event, 'permission')
+  const denyId = `deny-reason-${(fieldSequence += 1)}`
+  // A ação primária é a concessão de menor alcance, que já era a que recebia o
+  // foco inicial; "Sempre neste projeto" continua disponível, sem ser o padrão
+  // visual de uma decisão irreversível.
   card.innerHTML = `
     <h2>Permissão necessária</h2>
     <p class="interaction-subtitle">Revise a ação antes de permitir que o Claude continue.</p>
     <span class="permission-tool">${escapeHtml(event.toolName)}</span>
     <div class="permission-content"></div>
-    <input class="deny-reason" id="deny-reason" placeholder="Motivo da recusa (opcional)" />
+    <label class="field-label" for="${denyId}">Motivo da recusa (opcional)</label>
+    <input class="deny-reason" id="${denyId}" type="text" />
     <div class="interaction-actions">
-      <button class="danger" data-choice="deny">Negar</button>
-      <button data-choice="once">Permitir uma vez</button>
-      ${event.canSession ? '<button data-choice="session">Permitir nesta sessão</button>' : ''}
-      ${event.canPersist ? '<button class="primary" data-choice="always">Sempre neste projeto</button>' : ''}
+      <button class="danger" type="button" data-choice="deny">Negar</button>
+      <button class="primary" type="button" data-choice="once">Permitir uma vez</button>
+      ${event.canSession ? '<button type="button" data-choice="session">Permitir nesta sessão</button>' : ''}
+      ${event.canPersist ? '<button class="persist" type="button" data-choice="always">Sempre neste projeto</button>' : ''}
     </div>`
   const permissionContent = card.querySelector('.permission-content')
   if (event.diff) {
@@ -1208,7 +1528,7 @@ function showPermission(event) {
         const choice = button.dataset.choice
         await replyToInteraction(event.id, {
           choice,
-          reason: card.querySelector('#deny-reason').value,
+          reason: card.querySelector('.deny-reason').value,
         })
         const labels = {
           deny: 'Permissão negada.',
@@ -1255,11 +1575,17 @@ function showQuestions(event) {
         <span><strong>${escapeHtml(option.label)}</strong><span>${escapeHtml(option.description)}</span></span>`
       block.append(label)
     })
+    const freeId = `free-answer-${(fieldSequence += 1)}`
+    const freeLabel = document.createElement('label')
+    freeLabel.className = 'field-label'
+    freeLabel.htmlFor = freeId
+    freeLabel.textContent = 'Outra resposta'
     const free = document.createElement('input')
     free.className = 'free-answer'
+    free.id = freeId
+    free.type = 'text'
     free.name = `free-${questionIndex}`
-    free.placeholder = 'Outra resposta…'
-    block.append(free)
+    block.append(freeLabel, free)
     form.append(block)
   })
   const actions = document.createElement('div')
@@ -1421,10 +1747,9 @@ function showCodexElicitation(event) {
 
 function handleEvent(event) {
   if (event.type === 'metadata') {
-    elements.activeModel.textContent = event.model
+    setActiveModel(event.model)
     if (event.permissionMode) syncPermissionMode(event.permissionMode)
-    elements.cwd.textContent = event.cwd
-    elements.cwd.title = event.cwd
+    setWorkingDirectory(event.cwd)
     commands = event.commands ?? []
     models = event.models ?? models
     elements.commandCount.textContent = String(commands.length)
@@ -1475,7 +1800,22 @@ function handleEvent(event) {
     if (compactionInProgress) updateCompaction({ phase: 'failed', error: event.message })
     addError(event.message)
   }
-  else if (event.type === 'done' && event.sessionId) {
+  else if (event.type === 'provider_transfer_pending') {
+    elements.status.textContent =
+      `Transferindo para ${event.to?.providerLabel ?? 'outro provedor'}…`
+  }
+  else if (event.type === 'provider_transfer') addSystemNotice(event.text)
+  else if (event.type === 'provider_transfer_failed') {
+    addSystemNotice(`Transferência não concluída: ${event.message}`, 'failure')
+  }
+  else if (event.type === 'provider_failure') addProviderFailure(event)
+  else if (event.type === 'done') {
+    if (event.conversationId) currentConversationId = event.conversationId
+    if (event.providerId) {
+      activeProviderId = event.providerId
+      setActiveModel(`${providerLabelOf(event.providerId)} / ${event.modelId ?? 'padrão'}`)
+    }
+    if (!event.sessionId) return
     currentSessionId = event.sessionId
     elements.activeSession.textContent = `Sessão ${event.sessionId.slice(0, 8)}`
     elements.activeSession.title = event.sessionId
@@ -1554,7 +1894,8 @@ async function sendPrompt(text) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         prompt,
-        model: elements.model.value,
+        providerId: selectedIdentity().providerId,
+        modelId: selectedIdentity().modelId,
         permissionMode: elements.permissionMode.value,
         consensus: elements.consensus.value === 'on',
         codexModel: elements.codexModel.value,
@@ -1662,17 +2003,51 @@ elements.permissionMode.addEventListener('change', async () => {
 })
 elements.sessions.addEventListener('click', showSessions)
 elements.impeccable.addEventListener('click', showImpeccableInstaller)
-elements.graphButton.addEventListener('click', () => setGraphPanelOpen(!graphState.open))
-elements.graphClose.addEventListener('click', () => setGraphPanelOpen(false))
-elements.menu.addEventListener('click', () => elements.sidebar.classList.toggle('open'))
+elements.providerModels.addEventListener('click', showProviderModelManager)
+elements.graphButton.addEventListener('click', () => {
+  if (graphState.open) closeGraphPanel()
+  else setGraphPanelOpen(true)
+})
+elements.graphClose.addEventListener('click', closeGraphPanel)
+elements.menu.addEventListener('click', () => {
+  setSidebarOpen(!elements.sidebar.classList.contains('open'))
+})
+elements.scrim.addEventListener('click', () => {
+  if (graphState.open) closeGraphPanel()
+  else setSidebarOpen(false)
+})
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return
+  if (!elements.backdrop.classList.contains('hidden')) {
+    if (modalCanClose()) closeModal()
+    return
+  }
+  if (graphState.open) {
+    closeGraphPanel()
+    return
+  }
+  if (elements.sidebar.classList.contains('open')) setSidebarOpen(false)
+})
+// Ao voltar para o desktop a sidebar deixa de ser drawer: o estado precisa ser
+// normalizado, senão `inert` e scrim ficam presos ao layout anterior.
+mobileLayout.addEventListener('change', () => {
+  if (!mobileLayout.matches) elements.sidebar.classList.remove('open')
+  syncDrawers()
+})
 document.querySelectorAll('[data-prompt]').forEach(button => {
   button.addEventListener('click', () => sendPrompt(button.dataset.prompt))
 })
 
 const state = await fetch('/api/state').then(response => response.json())
-elements.activeModel.textContent = state.activeModel
-elements.cwd.textContent = state.cwd
-elements.cwd.title = state.cwd
+providerCatalog = state.providerCatalog ?? { groups: [] }
+currentConversationId = state.conversationId ?? null
+activeProviderId = state.activeProviderId ?? null
+setActiveModel(
+  state.activeProviderId
+    ? `${providerLabelOf(state.activeProviderId)} / ${state.activeModelId ?? 'padrão'}`
+    : state.activeModel,
+)
+setWorkingDirectory(state.cwd)
 commands = state.commands ?? []
 models = state.models ?? []
 syncPermissionMode(state.permissionMode || 'default')
@@ -1686,6 +2061,7 @@ elements.commandCount.textContent = String(commands.length)
 renderCommands()
 renderModels()
 syncGraphControl()
+syncDrawers()
 if (state.catalogError) {
   elements.status.textContent = 'Não foi possível carregar os modelos'
   addError(`Catálogo do Claude Code: ${state.catalogError}`)

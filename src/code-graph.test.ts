@@ -130,6 +130,44 @@ describe('code-review-graph project panel', () => {
     assert.equal(snapshot.state, 'stale')
   })
 
+  test('treats the plain no-changes response as an empty successful analysis', async () => {
+    const run = successfulRunner()
+    const snapshot = await inspectCodeGraph(cwd, {
+      run: async (args, options) => {
+        if (args[0] === 'detect-changes') return 'No changes detected.\n'
+        if (args[0] === 'impact') {
+          return JSON.stringify({
+            status: 'ok',
+            summary: 'No changed files detected.',
+            changed_files: [],
+            impacted_files: [],
+            truncated: false,
+            total_impacted: 0,
+          })
+        }
+        return run(args, options)
+      },
+    })
+
+    assert.equal(snapshot.state, 'ready')
+    assert.equal(snapshot.analysisError, undefined)
+    assert.deepEqual(snapshot.analysis, {
+      summary: 'No changes detected.',
+      impactSummary: 'No changed files detected.',
+      riskScore: 0,
+      changedFiles: [],
+      impactedFiles: [],
+      changedSymbols: 0,
+      affectedFlows: [],
+      totalImpacted: 0,
+      impactTruncated: false,
+      reviewPriorities: [],
+      testGaps: [],
+      relatedTests: [],
+      contextSavings: undefined,
+    })
+  })
+
   test('reports an unavailable graph without breaking the caller', async () => {
     const snapshot = await inspectCodeGraph(cwd, {
       run: async () => {
