@@ -26,7 +26,17 @@ const PROMPT_TEMPLATES = [
   },
 ]
 
-export function createPromptLibrary({ button, panel, prompt, status }) {
+/**
+ * Cards are instructions in English for the model, not text for the user to
+ * edit. Inserting them into the textarea used to send them through the
+ * pt→en translator with the user's own text, wasting a request and eroding
+ * exact negations like "Do not implement yet." Selecting a card now attaches
+ * it as a removable chip instead, kept out of the textbox entirely.
+ */
+export function createPromptLibrary({ button, panel, prompt, status, chipList, escapeHtml }) {
+  const selected = new Map()
+  const actions = new Map()
+
   function setOpen(open) {
     panel.hidden = !open
     button.setAttribute('aria-expanded', String(open))
@@ -34,19 +44,45 @@ export function createPromptLibrary({ button, panel, prompt, status }) {
     else button.focus()
   }
 
-  function insertPromptTemplate(text) {
-    const start = prompt.selectionStart ?? prompt.value.length
-    const end = prompt.selectionEnd ?? start
-    const before = prompt.value.slice(0, start)
-    const after = prompt.value.slice(end)
-    const prefix = before && !before.endsWith('\n\n')
-      ? '\n\n'
-      : ''
-    const suffix = after && !after.startsWith('\n\n') ? '\n\n' : ''
-    prompt.setRangeText(`${prefix}${text}${suffix}`, start, end, 'end')
-    prompt.dispatchEvent(new Event('input', { bubbles: true }))
+  function deselect(title) {
+    selected.delete(title)
+    actions.get(title)?.classList.remove('selected')
+  }
+
+  function renderChips() {
+    chipList.replaceChildren()
+    chipList.classList.toggle('hidden', selected.size === 0)
+    for (const template of selected.values()) {
+      const chip = document.createElement('div')
+      chip.className = 'instruction-chip'
+      const label = document.createElement('span')
+      label.innerHTML = `<strong>${escapeHtml(template.title)}</strong>`
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.setAttribute('aria-label', `Remover instrução ${template.title}`)
+      remove.textContent = '×'
+      remove.addEventListener('click', () => {
+        deselect(template.title)
+        renderChips()
+        status.textContent = 'Instrução removida do envio.'
+      })
+      chip.append(label, remove)
+      chipList.append(chip)
+    }
+  }
+
+  function toggleTemplate(template) {
+    const action = actions.get(template.title)
+    if (selected.has(template.title)) {
+      deselect(template.title)
+      status.textContent = 'Instrução removida do envio.'
+    } else {
+      selected.set(template.title, template)
+      action?.classList.add('selected')
+      status.textContent = 'Instrução anexada ao envio.'
+    }
+    renderChips()
     prompt.focus()
-    status.textContent = 'Instrução adicionada. Revise o texto antes de enviar.'
   }
 
   const list = document.createElement('div')
@@ -60,7 +96,8 @@ export function createPromptLibrary({ button, panel, prompt, status }) {
     const description = document.createElement('span')
     description.textContent = template.description
     action.append(title, description)
-    action.addEventListener('click', () => insertPromptTemplate(template.prompt))
+    action.addEventListener('click', () => toggleTemplate(template))
+    actions.set(template.title, action)
     list.append(action)
   }
   panel.append(list)
@@ -73,5 +110,12 @@ export function createPromptLibrary({ button, panel, prompt, status }) {
   return {
     close: () => setOpen(false),
     isOpen: () => !panel.hidden,
+    /** `{ title, prompt }` pairs, in the order the user selected them. */
+    selected: () => [...selected.values()],
+    clear: () => {
+      if (!selected.size) return
+      selected.clear()
+      renderChips()
+    },
   }
 }

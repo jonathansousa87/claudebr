@@ -21,12 +21,15 @@ import {
   PORTUGUESE_RESPONSE_INSTRUCTIONS,
   Translator,
   translateUserInput,
+  type FetchLike,
 } from './translator.js'
 import { createTranslationCache, type TranslationCache } from './translation-cache.js'
 import {
   CodexAppServer,
   extractConsensus,
+  type CodexImplementationPolicy,
   type CodexModelInfo,
+  type CodexServerRequest,
   type CodexServerRequestHandler,
   type CodexStreamEvent,
   type CodexTurnResult,
@@ -57,6 +60,8 @@ import {
 } from './provider-profiles.js'
 import {
   buildProviderModelCatalog,
+  chosenImplementer,
+  implementerChoices,
   localModelsPath,
   publishPrimaryModels,
   readLocalModels,
@@ -72,6 +77,7 @@ import {
   SqliteWorkflowSessionStore,
   acceptedHandoff,
   buildHandoff,
+  clampText,
   htmlToText,
   migrateLegacyConversation,
   newConversationRecord,
@@ -86,10 +92,16 @@ import {
 import {
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
+  clearCodexThreadMapping,
   codexElicitationResult,
+  composeTurnPrompt,
+  consensusLeader,
   consensusPreparationPrompt,
   editPreview,
+  isSlashCommand,
   parseAttachments,
+  parseInstructions,
+  parseReviewers,
   permissionPresentation,
   permissionRules,
   promptWithAttachments,
@@ -104,11 +116,20 @@ import {
   writeCodexThreadMapping,
   writePersistedSessionHistory,
   type FileAttachment,
+  type ImplementationArtifact,
   type InteractionResponse,
   type PersistedSessionHistory,
 } from './web-protocol.js'
 import {
+  formatRoundUsage,
+  formatTurnUsage,
+  roundUsageFrom,
+  summarizeTurn,
+  type RoundUsage,
+} from './turn-usage.js'
+import {
   CONSENSUS_PREPARATION_POLICY,
+  CONSENSUS_REVIEWER_POLICY,
   runConsensusDebate,
   type ClaudeConsensusPolicy,
   type ConsensusDebate,
@@ -121,10 +142,13 @@ export {
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
   codexElicitationResult,
+  composeTurnPrompt,
   consensusPreparationPrompt,
   editPreview,
+  isSlashCommand,
   parseAttachments,
   parseImageAttachments,
+  parseInstructions,
   permissionPresentation,
   permissionRules,
   promptWithAttachments,
@@ -143,6 +167,7 @@ export type {
   EditPreview,
   FileAttachment,
   ImageAttachment,
+  InstructionCard,
   PersistedSessionHistory,
   SessionHistoryBlock,
 } from './web-protocol.js'
@@ -172,7 +197,46 @@ export type CodexClient = {
     model?: string,
     onRequest?: CodexServerRequestHandler,
   ): Promise<CodexTurnResult>
+  /** A separate, writable thread for implementing an agreed plan. */
+  startImplementationThread(signal?: AbortSignal): Promise<string>
+  runImplementationTurn(
+    threadId: string,
+    prompt: string,
+    onEvent: (event: CodexStreamEvent) => void,
+    signal: AbortSignal | undefined,
+    policy: CodexImplementationPolicy,
+    model?: string,
+    onRequest?: CodexServerRequestHandler,
+  ): Promise<CodexTurnResult>
   close(): void
+}
+
+/**
+ * Explicit, exhaustive mapping of the user's existing permission mode to the
+ * Codex app-server policy. A mode without a safe equivalent fails before any
+ * thread is created — it never silently widens or narrows permissions.
+ */
+export function codexImplementationPolicy(mode: PermissionMode): CodexImplementationPolicy {
+  switch (mode) {
+    case 'acceptEdits':
+      // File changes are accepted in the handler below; commands still ask.
+      return { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspace-write', networkAccess: true } }
+    case 'auto':
+      return { approvalPolicy: 'never', sandboxPolicy: { type: 'workspace-write', networkAccess: true } }
+    case 'default':
+      return { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspace-write', networkAccess: true } }
+    case 'plan':
+      throw new Error(
+        'O modo Planejamento é somente leitura: o Codex não pode implementar o plano nele. ' +
+          'Troque para Manual, Aceitar edições ou Automático antes de escolher o Codex como implementador.',
+      )
+    case 'bypassPermissions':
+    case 'dontAsk':
+      throw new Error(
+        `O modo de permissão "${mode}" não tem equivalente seguro no Codex. ` +
+          'Troque para Manual, Aceitar edições ou Automático antes de escolher o Codex como implementador.',
+      )
+  }
 }
 
 export type ClaudeCatalog = {
@@ -204,6 +268,7 @@ type WebConfig = {
   translate: boolean
   // Seams for tests: all default to the real Codex and Claude integrations.
   createCodex?: (cwd: string) => CodexClient
+  translateFetch?: FetchLike
   fetchClaudeCatalog?: () => Promise<ClaudeCatalog>
   resolvePermissionMode?: () => Promise<PermissionMode>
   providerProfiles?: ClaudeProviderProfiles
@@ -228,11 +293,6 @@ type PendingInteraction = {
 type StreamEvent = Record<string, unknown> & { type: string }
 
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
-const AUTOMATIC_IMPLEMENTATION_PROMPT =
-  'Continue the implementation using the agreed plan in the transferred context. ' +
-  'Do not repeat the analysis or reopen decisions that were already settled. ' +
-  'Inspect only what is necessary to execute the plan, implement it incrementally, ' +
-  'preserve unrelated behavior, and run the relevant tests and repository quality check.'
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
@@ -995,17 +1055,25 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
-        const translator = new Translator(fetch, config.translate)
+        // Instruction cards are the prompt library's fixed English text: only
+        // the user's own text goes through translation.
+        const instructionCards = isSlashCommand(rawPrompt) ? [] : parseInstructions(body.instructions)
+        const translator = new Translator(config.translateFetch ?? fetch, config.translate)
         let translationWarning: string | undefined
         translator.setFailureHandler(failure => {
           translationWarning = failure.message
         })
-        const prompt = await translateUserInput(translator, promptToTranslate)
+        const task = await translateUserInput(translator, promptToTranslate)
         translator.setFailureHandler()
+        const prompt = composeTurnPrompt({
+          instructions: instructionCards.map(card => card.prompt),
+          task,
+        })
         await activeQuery.streamInput(promptWithAttachments(prompt, attachments, 'now'))
         await appendHistory({
           type: 'user',
           text: promptToTranslate,
+          instructions: instructionCards.map(card => card.title),
           attachments: attachments.map(attachment => ({
             name: attachment.name,
             mediaType: attachment.mediaType,
@@ -1029,6 +1097,9 @@ export function createWebServer(config: WebConfig) {
         }
         const body = await readJson(request)
         const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+        // Instruction cards are the prompt library's fixed English text: they
+        // never enter translation, and a slash command ignores them entirely.
+        const instructionCards = isSlashCommand(rawPrompt) ? [] : parseInstructions(body.instructions)
         let attachments: FileAttachment[]
         try {
           attachments = parseAttachments(body.attachments ?? body.images)
@@ -1108,15 +1179,53 @@ export function createWebServer(config: WebConfig) {
           return
         }
 
+        // Optional reviewers (0–2), chosen from the combined Claude/OmniRoute
+        // catalog. They only run after consensus, and only when the user
+        // actually picked a model: an empty list means no review at all.
+        const leader = consensusLeader(body.mainBrain)
+        let reviewers: Array<{
+          providerId: ProviderId
+          modelId: string
+          label: string
+          providerLabel: string
+        }> = []
+        try {
+          for (const parsed of parseReviewers(body.reviewers)) {
+            const option = resolveProviderModelSelection(catalog, parsed)
+            reviewers.push({
+              providerId: option.providerId,
+              modelId: option.modelId,
+              label: option.label,
+              providerLabel: providerProfiles[option.providerId].label,
+            })
+          }
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+        try {
+          const statuses = await loadProviderStatuses()
+          for (const reviewer of reviewers) {
+            assertProviderProfileReady(statuses[reviewer.providerId])
+          }
+        } catch (error) {
+          sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+
         busy = true
         activeAbort = new AbortController()
+        // Narrowed once for the whole turn: nested consensus helpers read the
+        // abort signal, and TypeScript does not keep outer narrowing inside
+        // closures for a `let` that is reassigned per turn.
+        const turnAbort = activeAbort
         response.writeHead(200, {
           'content-type': 'application/x-ndjson; charset=utf-8',
           'cache-control': 'no-cache, no-transform',
           connection: 'keep-alive',
         })
         const emit = (event: StreamEvent) => response.write(`${JSON.stringify(event)}\n`)
-        const translator = new Translator(fetch, config.translate)
+        const translator = new Translator(config.translateFetch ?? fetch, config.translate)
         translator.setFailureHandler(failure => {
           emit({
             type: 'translation_warning',
@@ -1149,6 +1258,7 @@ export function createWebServer(config: WebConfig) {
             payload: {
               type: 'user',
               text: promptToTranslate,
+              instructions: instructionCards.map(card => card.title),
               attachments: attachments.map(attachment => ({
                 name: attachment.name,
                 mediaType: attachment.mediaType,
@@ -1186,22 +1296,57 @@ export function createWebServer(config: WebConfig) {
         let lastFailure: { category?: string; httpStatus?: number; message: string } | undefined
         const toolInputs = new Map<string, { name: string; input: unknown }>()
         const summarizedToolUses = new Set<string>()
+        // One user message is several technical sessions. Ephemeral ones leave
+        // no transcript on disk, so this is the only surviving record of what
+        // the message cost.
+        const turnRounds: RoundUsage[] = []
+        let rebuttalIndex = 0
+        let plainRoundLabel = 'turno'
+        let turnUsageReported = false
+        const reportTurnUsage = async (): Promise<void> => {
+          if (turnUsageReported || turnRounds.length === 0) return
+          turnUsageReported = true
+          const turn = summarizeTurn(turnRounds)
+          const event = {
+            type: 'usage',
+            scope: 'turn',
+            costUsd: turn.costUsd,
+            contextTokens: turn.contextTokens,
+            outputTokens: turn.outputTokens,
+            rounds: turn.rounds.length,
+            text: formatTurnUsage(turn),
+          }
+          emit(event)
+          await appendHistory(event, event.text).catch(() => undefined)
+        }
 
         try {
           const runClaudeRound = async (
             roundPrompt: string | AsyncIterable<SDKUserMessage>,
             roundPolicy?: ClaudeConsensusPolicy,
+            roundOverrides?: { profile?: ClaudeProviderProfile; modelId?: string },
           ): Promise<string> => {
+            // A reviewer is an ephemeral round against an arbitrary
+            // provider/model of its own, never the active leg's: the override
+            // keeps the reviewer from silently reusing the turn's selection.
+            const roundProfile = roundOverrides?.profile ?? turnProfile
+            const roundModelId = roundOverrides?.modelId ?? requestedModel
             const ephemeral = roundPolicy?.ephemeral === true
+            const isolated = roundPolicy?.harness === 'isolated'
+            const roundLabel = roundPolicy
+              ? roundPolicy.label === 'réplica'
+                ? `réplica ${(rebuttalIndex += 1)}`
+                : roundPolicy.label
+              : plainRoundLabel
             let roundText = ''
             let roundPrinted = false
             const claudeQuery = (config.createQuery ?? query)({
               prompt: roundPrompt,
               options: {
-                ...claudeProfileSdkOptions(turnProfile),
+                ...claudeProfileSdkOptions(roundProfile),
                 abortController: activeAbort,
                 cwd: config.cwd,
-                model: requestedModel,
+                model: roundModelId,
                 permissionMode: requestedPermissionMode,
                 ...(ephemeral ? { persistSession: false } : { resume: legSessionId }),
                 ...(roundPolicy
@@ -1213,11 +1358,20 @@ export function createWebServer(config: WebConfig) {
                       effort: roundPolicy.effort,
                     }
                   : {}),
-                systemPrompt: {
-                  type: 'preset',
-                  preset: 'claude_code',
-                  append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
-                },
+                // An isolated round replaces the preset and drops the
+                // filesystem settings: no CLAUDE.md, no skills, no MCP servers.
+                ...(isolated
+                  ? {
+                      settingSources: [] as [],
+                      systemPrompt: roundPolicy?.systemPrompt ?? '',
+                    }
+                  : {
+                      systemPrompt: {
+                        type: 'preset' as const,
+                        preset: 'claude_code' as const,
+                        append: PORTUGUESE_RESPONSE_INSTRUCTIONS,
+                      },
+                    }),
                 hooks: {
                   PreToolUse: [{ matcher: 'AskUserQuestion', hooks: [askUserQuestionPermissionHook] }],
                 },
@@ -1472,24 +1626,45 @@ export function createWebServer(config: WebConfig) {
                   )
                 }
               }
+              if (message.type === 'result') {
+                // Recorded before the failure branch below: a round stopped by
+                // `maxBudgetUsd` is exactly the one worth reporting.
+                const round = roundUsageFrom(roundLabel, message)
+                if (round) {
+                  turnRounds.push(round)
+                  emit({ type: 'usage', scope: 'round', ...round, text: formatRoundUsage(round) })
+                }
+              }
               if (message.type === 'result' && message.subtype !== 'success') {
                 lastFailure = {
                   category: message.subtype,
                   message: message.errors.join('\n'),
                 }
-                throw new Error(message.errors.join('\n'))
+                // maxTurns/maxBudgetUsd exist precisely so an ephemeral round
+                // stops itself — that is the limiter working, not a failure.
+                // Failing the whole turn here would discard money already
+                // spent and whatever position the round did produce.
+                const cappedByOwnPolicy =
+                  roundPolicy !== undefined &&
+                  (message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd')
+                if (!cappedByOwnPolicy) throw new Error(message.errors.join('\n'))
+                emit({
+                  type: 'status',
+                  text: `${roundLabel}: limite da rodada atingido, seguindo com o texto já produzido.`,
+                })
               }
             }
             activeQuery = undefined
             return roundText.trim()
           }
 
-          const consensusRequested = body.consensus !== false && !/^\s*\//.test(rawPrompt)
+          const consensusRequested = body.consensus !== false && !isSlashCommand(rawPrompt)
           const codexStatus = codexState
           const consensusActive = consensusRequested && codexStatus.available
+          const instructionTexts = instructionCards.map(card => card.prompt)
           const firstClaudePrompt = consensusActive
-            ? consensusPreparationPrompt(prompt)
-            : prompt
+            ? consensusPreparationPrompt(prompt, instructionTexts)
+            : composeTurnPrompt({ instructions: instructionTexts, task: prompt })
           const consensusContextPrefix =
             consensusActive && !handoffPrefix && currentUserSeq > 1
               ? `${buildHandoff({
@@ -1500,57 +1675,312 @@ export function createWebServer(config: WebConfig) {
                   to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
                 })}\n\n`
               : handoffPrefix
-          if (consensusActive) emit({ type: 'consensus', phase: 'preparing' })
-          let claudePosition = await runClaudeRound(
-            promptWithAttachments(`${consensusContextPrefix}${firstClaudePrompt}`, attachments),
-            consensusActive ? CONSENSUS_PREPARATION_POLICY : undefined,
-          )
-          if (consensusActive && claudePosition) {
+          // The user can pick who opens the debate: Claude (today, with its
+          // read-only preparation) or Codex, whose first turn produces the
+          // opening position and whose thread is never made writable.
+          const codexLeads = consensusActive && leader === 'codex'
+          if (consensusActive && !codexLeads) emit({ type: 'consensus', phase: 'preparing' })
+          let claudePosition = ''
+          if (!codexLeads) {
+            claudePosition = await runClaudeRound(
+              promptWithAttachments(`${consensusContextPrefix}${firstClaudePrompt}`, attachments),
+              consensusActive ? CONSENSUS_PREPARATION_POLICY : undefined,
+            )
+          }
+          if (consensusActive && (codexLeads || claudePosition)) {
             // The debate follows the active leg, and is keyed by the logical
             // conversation so the Codex thread survives a provider switch.
-            const debateResult = await runConsensusDebate({
-              codex,
-              cache: translationCache,
-              sessionId: active.record.conversationId,
-              prompt,
-              claudePosition,
-              runClaudeRound,
-              emit,
-              appendHistory: async event => {
-                await appendHistory(event)
-              },
-              requestElicitation: event => waitForInteraction(event, emit),
-              signal: activeAbort.signal,
-              model: selectedCodexModel,
-              displayModel: effectiveCodexModel,
-            })
-            if (debateResult.outcome === 'reached') {
-              const implementerGroup = catalog.groups.find(group =>
-                group.providerId === 'implementer' && group.ready)
-              const implementerOption = implementerGroup?.options[0]
-              if (!implementerOption) {
+            let settledArtifact: ImplementationArtifact | undefined
+            const runDebateCycle = (reviewContext?: string) =>
+              runConsensusDebate({
+                codex,
+                cache: translationCache,
+                sessionId: active.record.conversationId,
+                prompt,
+                instructions: instructionTexts,
+                claudePosition,
+                leader,
+                reviewContext,
+                runClaudeRound,
+                emit,
+                appendHistory: async event => {
+                  await appendHistory(event)
+                },
+                requestElicitation: event => waitForInteraction(event, emit),
+                signal: turnAbort.signal,
+                model: selectedCodexModel,
+                displayModel: effectiveCodexModel,
+                onArtifact: artifact => {
+                  settledArtifact = artifact
+                },
+              })
+            // The agreed plan (or the non-consensus draft) reaches the
+            // implementer as an explicit, reserved block — never through the
+            // handoff budget, which may have omitted older content.
+            const implementationPrompt = (artifact: ImplementationArtifact): string => {
+              const planBlock =
+                artifact.kind === 'agreed-plan'
+                  ? `PLANO ACORDADO:\n${artifact.plan}`
+                  : `RASCUNHO SEM CONSENSO — rodada ${artifact.roundOfOrigin}:\n${artifact.plan}` +
+                    (artifact.subsequentPositions.length
+                      ? `\n\nDIVERGÊNCIAS PENDENTES:\n${artifact.subsequentPositions.join('\n\n')}`
+                      : '') +
+                    '\n\nIMPORTANTE: este plano NÃO foi acordado. Valide as premissas e reinspecione o estado antes de escrever qualquer código.'
+              return (
+                `${planBlock}\n\n` +
+                'Continue a implementação conforme o plano acima, sem repetir a análise já feita. ' +
+                'Inspecione apenas o necessário, preserve comportamento não relacionado e rode os testes e o ' +
+                'npm run check antes de concluir.'
+              )
+            }
+            // Reviewers are optional (0–2), run sequentially after consensus,
+            // each in its own ephemeral round against the provider/model the
+            // user picked — never the active leg's selection.
+            const runReviewers = async (): Promise<
+              Array<{
+                index: number
+                providerId: ProviderId
+                modelId: string
+                providerLabel: string
+                label: string
+                parecer: string
+              }>
+            > => {
+              const results: Array<{
+                index: number
+                providerId: ProviderId
+                modelId: string
+                providerLabel: string
+                label: string
+                parecer: string
+              }> = []
+              for (let index = 0; index < reviewers.length; index += 1) {
+                // The loop bound guarantees the index, so the access is safe.
+                const reviewer = reviewers[index]!
+                const policy = { ...CONSENSUS_REVIEWER_POLICY, label: `revisor ${index + 1}` }
+                emit({
+                  type: 'review',
+                  phase: 'started',
+                  index,
+                  providerId: reviewer.providerId,
+                  modelId: reviewer.modelId,
+                  providerLabel: reviewer.providerLabel,
+                  label: reviewer.label,
+                })
+                const artifact = settledArtifact
+                const parecer = await runClaudeRound(
+                  [
+                    'Revise o plano abaixo com o olhar de um engenheiro sênior. Aponte falhas, riscos e lacunas ' +
+                      'concretas; se estiver adequado, diga que está adequado e por quê. Não reescreva o plano.',
+                    `TAREFA ORIGINAL DO USUÁRIO:\n${clampText(prompt, 2_000)}`,
+                    artifact?.kind === 'unagreed-draft'
+                      ? `RASCUNHO SEM CONSENSO — rodada ${artifact.roundOfOrigin}:\n${artifact.plan}`
+                      : `PLANO ACORDADO:\n${artifact?.plan ?? ''}`,
+                    ...(results.length
+                      ? [`PARECERES ANTERIORES:\n${results.map(r => `${r.index + 1}: ${r.parecer}`).join('\n\n')}`]
+                      : []),
+                  ].join('\n\n'),
+                  policy,
+                  { profile: providerProfiles[reviewer.providerId], modelId: reviewer.modelId },
+                )
+                results.push({ index, ...reviewer, parecer })
+                const resultEvent = {
+                  type: 'review',
+                  phase: 'result',
+                  index,
+                  providerId: reviewer.providerId,
+                  modelId: reviewer.modelId,
+                  providerLabel: reviewer.providerLabel,
+                  label: reviewer.label,
+                  parecer,
+                }
+                emit(resultEvent)
+                await appendHistory(resultEvent, parecer)
+              }
+              return results
+            }
+            // Codex implements in a fresh, writable thread created only now —
+            // never the debate thread, which stays read-only. The permission
+            // policy maps the user's existing mode; a mode with no safe
+            // equivalent refuses before any thread is created.
+            async function executeWithCodex(
+              modelId: string,
+              label: string,
+              artifact: ImplementationArtifact,
+            ): Promise<void> {
+              let policy: CodexImplementationPolicy
+              try {
+                policy = codexImplementationPolicy(activePermissionMode)
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error)
+                const declined = { type: 'consensus', phase: 'implementation_declined', message }
+                emit(declined)
+                await appendHistory(declined, message)
+                return
+              }
+              const from = {
+                providerLabel: selection.providerLabel,
+                modelLabel: selection.label,
+              }
+              const to = { providerLabel: 'Codex', modelLabel: label }
+              emit({ type: 'provider_transfer_pending', from, to })
+              const implementing = {
+                type: 'consensus',
+                phase: 'implementing',
+                runtime: 'codex',
+                providerLabel: 'Codex',
+                modelId,
+                modelLabel: label,
+              }
+              emit(implementing)
+              await appendHistory(implementing)
+              const implementationThreadId = await codex.startImplementationThread(turnAbort.signal)
+              const onEvent = (event: CodexStreamEvent) => {
+                if (event.type === 'reasoning') {
+                  emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
+                } else if (event.type === 'message') {
+                  emit({ type: 'message', role: 'assistant', html: markdown.render(event.text), model: label })
+                } else if (event.type === 'activity') {
+                  emit({ type: 'codex_activity', name: event.name, details: toolSummary(event.details) })
+                } else if (event.type === 'diff') {
+                  emit({ type: 'codex_activity', name: 'diff', details: event.diff })
+                } else if (event.type === 'warning') {
+                  emit({ type: 'codex_warning', message: event.message })
+                }
+              }
+              const onRequest = async (request: CodexServerRequest): Promise<Record<string, unknown>> => {
+                const method = request.method
+                const params = request.params
+                if (method === 'mcpServer/elicitation/request') {
+                  const response = await waitForInteraction(
+                    {
+                      type: 'interaction',
+                      kind: 'codex_elicitation',
+                      serverName: typeof params.serverName === 'string' ? params.serverName : 'MCP',
+                      mode: typeof params.mode === 'string' ? params.mode : 'form',
+                      message: typeof params.message === 'string' ? params.message : 'O Codex precisa de uma resposta.',
+                      requestedSchema:
+                        params.requestedSchema && typeof params.requestedSchema === 'object'
+                          ? params.requestedSchema
+                          : { type: 'object', properties: {} },
+                      url: typeof params.url === 'string' ? params.url : undefined,
+                    },
+                    emit,
+                  )
+                  return codexElicitationResult(response)
+                }
+                // acceptEdits accepts file changes without asking, but commands
+                // and anything else still go through the normal permission card.
+                if (
+                  activePermissionMode === 'acceptEdits' &&
+                  (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval')
+                ) {
+                  return { decision: 'approve' }
+                }
+                const reply = await waitForInteraction(
+                  {
+                    type: 'interaction',
+                    kind: 'permission',
+                    toolName: method,
+                    details: params,
+                    diff: undefined,
+                    canSession: false,
+                    canPersist: false,
+                  },
+                  emit,
+                )
+                return reply.choice === 'deny' ? { decision: 'decline' } : { decision: 'approve' }
+              }
+              await codex.runImplementationTurn(
+                implementationThreadId,
+                implementationPrompt(artifact),
+                onEvent,
+                turnAbort.signal,
+                policy,
+                modelId,
+                onRequest,
+              )
+            }
+            // The Claude executor (subscription or OmniRoute) is the existing
+            // leg flow, with the plan delivered explicitly ahead of the task.
+            async function executeWithClaude(artifact: ImplementationArtifact): Promise<void> {
+              const choices = implementerChoices({ catalog, codexModels })
+              const chosen = choices.length
+                ? chosenImplementer(
+                    choices,
+                    await waitForInteraction(
+                      {
+                        type: 'interaction',
+                        kind: 'implementer_choice',
+                        options: choices.map(choice => ({
+                          label: choice.label,
+                          providerLabel: choice.providerLabel,
+                        })),
+                      },
+                      emit,
+                    ),
+                  )
+                : undefined
+              if (!choices.length) {
                 const unavailable = {
                   type: 'consensus',
                   phase: 'implementation_unavailable',
-                  message: 'Nenhum modelo OmniRoute disponível para executar o plano acordado.',
+                  message: 'Nenhum modelo disponível para executar o plano acordado.',
                 }
                 emit(unavailable)
                 await appendHistory(unavailable)
-              } else {
-                const planningSelection = selection
-                transferSource = planningSelection
-                const implementationSelection: TurnSelection = {
-                  providerId: 'implementer',
-                  modelId: implementerOption.modelId,
-                  label: implementerOption.label,
-                  providerLabel: providerProfiles.implementer.label,
+                return
+              }
+              if (!chosen) {
+                // The plan is already in the history: nothing is lost by
+                // stopping here, and nothing else spends quota.
+                const declined = {
+                  type: 'consensus',
+                  phase: 'implementation_declined',
+                  message: 'Plano acordado e guardado. Nenhum modelo foi escolhido para implementar.',
                 }
-                transferSyncedThroughSeq = active.events.at(-1)?.seq ?? currentUserSeq
-                targetLeg = legFor('implementer')
-                handoffPrefix = `${buildHandoff({
-                  events: active.events,
-                  sinceSeq: targetLeg?.syncedThroughSeq ?? 0,
-                  throughSeq: transferSyncedThroughSeq,
+                emit(declined)
+                await appendHistory(declined, String(declined.message))
+                return
+              }
+              if (chosen.runtime === 'codex') {
+                await executeWithCodex(chosen.modelId, chosen.label, artifact)
+                return
+              }
+              const planningSelection = selection
+              transferSource = planningSelection
+              const implementationSelection: TurnSelection = {
+                providerId: chosen.providerId,
+                modelId: chosen.modelId,
+                label: chosen.label,
+                providerLabel: chosen.providerLabel,
+              }
+              transferSyncedThroughSeq = active.events.at(-1)?.seq ?? currentUserSeq
+              targetLeg = legFor(chosen.providerId)
+              handoffPrefix = `${buildHandoff({
+                events: active.events,
+                sinceSeq: targetLeg?.syncedThroughSeq ?? 0,
+                throughSeq: transferSyncedThroughSeq,
+                from: {
+                  providerLabel: planningSelection.providerLabel,
+                  modelLabel: planningSelection.label,
+                },
+                to: {
+                  providerLabel: implementationSelection.providerLabel,
+                  modelLabel: implementationSelection.label,
+                },
+              })}\n\n`
+              previousProviderId = active.record.activeProviderId ?? planningSelection.providerId
+              selection = implementationSelection
+              turnProfile = providerProfiles[chosen.providerId]
+              requestedModel = implementationSelection.modelId
+              requestedModelLabel = implementationSelection.label
+              switchingProvider = previousProviderId !== chosen.providerId
+              transferSettled = !switchingProvider
+              legSessionId = targetLeg?.sessionId
+              if (switchingProvider) {
+                emit({
+                  type: 'provider_transfer_pending',
                   from: {
                     providerLabel: planningSelection.providerLabel,
                     modelLabel: planningSelection.label,
@@ -1559,41 +1989,132 @@ export function createWebServer(config: WebConfig) {
                     providerLabel: implementationSelection.providerLabel,
                     modelLabel: implementationSelection.label,
                   },
-                })}\n\n`
-                previousProviderId = active.record.activeProviderId ?? planningSelection.providerId
-                selection = implementationSelection
-                turnProfile = providerProfiles.implementer
-                requestedModel = implementationSelection.modelId
-                requestedModelLabel = implementationSelection.label
-                switchingProvider = previousProviderId !== 'implementer'
-                transferSettled = !switchingProvider
-                legSessionId = targetLeg?.sessionId
-                if (switchingProvider) {
-                  emit({
-                    type: 'provider_transfer_pending',
-                    from: {
-                      providerLabel: planningSelection.providerLabel,
-                      modelLabel: planningSelection.label,
-                    },
-                    to: {
-                      providerLabel: implementationSelection.providerLabel,
-                      modelLabel: implementationSelection.label,
-                    },
-                  })
+                })
+              }
+              const implementing = {
+                type: 'consensus',
+                phase: 'implementing',
+                providerId: implementationSelection.providerId,
+                providerLabel: implementationSelection.providerLabel,
+                modelId: implementationSelection.modelId,
+                modelLabel: implementationSelection.label,
+              }
+              emit(implementing)
+              await appendHistory(implementing)
+              plainRoundLabel = 'implementação'
+              await runClaudeRound(`${handoffPrefix}${implementationPrompt(artifact)}`)
+            }
+            // A new debate cycle is an explicit second round, never a resume of
+            // the closed one: the Codex thread mapping is cleared and the
+            // reviewer pareceres (from the cycle that just ended) become context.
+            const restartDebate = async (reviewContext?: string): Promise<boolean> => {
+              emit({ type: 'consensus', phase: 're_debate' })
+              await clearCodexThreadMapping(translationCache, active.record.conversationId)
+              if (leader === 'claude') {
+                const pareceres = reviewContext
+                  ? `PARECERES DOS REVISORES:\n${reviewContext}\n\n`
+                  : ''
+                claudePosition = await runClaudeRound(
+                  promptWithAttachments(
+                    `${consensusContextPrefix}${pareceres}${consensusPreparationPrompt(prompt, instructionTexts)}`,
+                    attachments,
+                  ),
+                  CONSENSUS_PREPARATION_POLICY,
+                )
+              } else {
+                claudePosition = ''
+              }
+              const restarted = await runDebateCycle(reviewContext)
+              return restarted.outcome === 'reached' && settledArtifact !== undefined
+            }
+            const keepOnlyThePlan = async (): Promise<void> => {
+              const declined = {
+                type: 'consensus',
+                phase: 'implementation_declined',
+                message: 'Plano acordado e guardado. Nenhum modelo foi escolhido para implementar.',
+              }
+              emit(declined)
+              await appendHistory(declined, String(declined.message))
+            }
+            let debateResult = await runDebateCycle()
+            if (debateResult.outcome === 'reached') {
+              if (reviewers.length && settledArtifact) {
+                // Reviewers run only after consensus, sequentially; each parecer
+                // is persisted with its provider, model and cost.
+                const reviews = await runReviewers()
+                const gate = await waitForInteraction(
+                  {
+                    type: 'interaction',
+                    kind: 'review_decision',
+                    reviews: reviews.map(review => ({
+                      providerLabel: review.providerLabel,
+                      label: review.label,
+                      parecer: review.parecer,
+                    })),
+                    options: [
+                      { label: 'Implementar', description: 'Prosseguir para a escolha do modelo.' },
+                      { label: 'Abrir novo debate', description: 'Reiniciar o debate com os pareceres como contexto.' },
+                      { label: 'Manter só o plano', description: 'Guardar o plano sem implementar.' },
+                    ],
+                  },
+                  emit,
+                )
+                // Safe by default: silence, refusal or an invalid reply keeps
+                // the plan unimplemented, exactly like the implementer gate.
+                const choice = gate.choice === 'deny' ? 2 : gate.option
+                if (choice === 1) {
+                  const reviewContext = reviews
+                    .map(review => `Revisor ${review.index + 1} (${review.providerLabel} / ${review.label}): ${review.parecer}`)
+                    .join('\n\n')
+                  if (await restartDebate(reviewContext)) {
+                    await executeWithClaude(settledArtifact)
+                  }
+                } else if (choice === 0) {
+                  await executeWithClaude(settledArtifact)
+                } else {
+                  await keepOnlyThePlan()
                 }
-                const implementing = {
-                  type: 'consensus',
-                  phase: 'implementing',
-                  providerId: implementationSelection.providerId,
-                  providerLabel: implementationSelection.providerLabel,
-                  modelId: implementationSelection.modelId,
-                  modelLabel: implementationSelection.label,
+              } else if (settledArtifact) {
+                await executeWithClaude(settledArtifact)
+              }
+            } else if (settledArtifact?.kind === 'unagreed-draft') {
+              // An impasse never starts implementation on its own, but the last
+              // syntactically valid block survives as a clearly-labelled draft
+              // that the user may explicitly choose to hand to an implementer.
+              const draft = await waitForInteraction(
+                {
+                  type: 'interaction',
+                  kind: 'draft_choice',
+                  plan: settledArtifact.plan,
+                  roundOfOrigin: settledArtifact.roundOfOrigin,
+                  options: [
+                    { label: 'Implementar rascunho sem consenso', description: 'Entregar o rascunho ao implementador com o marcador de não-acordo.' },
+                    { label: 'Abrir novo debate', description: 'Reiniciar o debate.' },
+                    { label: 'Encerrar', description: 'Guardar o rascunho e não implementar.' },
+                  ],
+                },
+                emit,
+              )
+              const choice = draft.choice === 'deny' ? 2 : draft.option
+              if (choice === 0) {
+                await executeWithClaude(settledArtifact)
+              } else if (choice === 1) {
+                if (await restartDebate()) {
+                  await executeWithClaude(settledArtifact)
                 }
-                emit(implementing)
-                await appendHistory(implementing)
-                await runClaudeRound(`${handoffPrefix}${AUTOMATIC_IMPLEMENTATION_PROMPT}`)
               }
             }
+          } else if (consensusActive && !codexLeads && !claudePosition) {
+            // The preparation round produced no usable text before stopping
+            // (whether capped or otherwise): say so instead of ending the
+            // turn in silence, since money was already spent on it.
+            const incomplete = {
+              type: 'consensus',
+              phase: 'preparation_incomplete',
+              message: 'Claude não produziu uma posição utilizável dentro do limite configurado para a preparação.',
+            }
+            emit(incomplete)
+            await appendHistory(incomplete, String(incomplete.message))
           } else if (consensusRequested && !codexStatus.available) {
             emit({
               type: 'consensus',
@@ -1660,6 +2181,7 @@ export function createWebServer(config: WebConfig) {
             await appendHistory(aborted, `Transferência não concluída: ${text}`).catch(() => undefined)
           }
         } finally {
+          await reportTurnUsage()
           translator.setFailureHandler()
           busy = false
           activeAbort = undefined

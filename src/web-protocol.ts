@@ -15,18 +15,159 @@ const MAX_PDF_BYTES = 20 * 1024 * 1024
 const MAX_TEXT_BYTES = 2 * 1024 * 1024
 const MAX_ATTACHMENTS = 10
 const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024
+const MAX_INSTRUCTION_CARDS = 5
+const MAX_INSTRUCTION_CHARS = 2_000
 const SESSION_HISTORY_VERSION = 1
 const CODEX_THREAD_MAPPING_VERSION = 1
 const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
 const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 
-export function consensusPreparationPrompt(prompt: string): string {
+/**
+ * Instructions come from the prompt library cards, which are written in
+ * English and never pass through translation. They must stay ahead of the
+ * task, in their own labeled block, so the model reads method-and-constraints
+ * before what-to-do.
+ */
+function instructionsBlock(instructions: string[]): string {
+  const clean = instructions.map(instruction => instruction.trim()).filter(Boolean)
+  if (!clean.length) return ''
+  return `INSTRUÇÕES SELECIONADAS:\n${clean.join('\n\n')}\n\n`
+}
+
+/**
+ * Every substantive position of the main brain ends with an explicit,
+ * delimited plan block. The respondente accepts exactly that block, so a
+ * `CONSENSO: SIM` without one never closes — the agreement is structural, not
+ * inferred from prose.
+ */
+export const PLAN_BLOCK_REQUIREMENT =
+  `Termine sua posição com o bloco exato <plano-acordado>…</plano-acordado> contendo o plano completo ` +
+  `proposto, sem truncá-lo. Sem esse bloco, o outro participante não pode fechar o consenso.`
+
+const PLAN_BLOCK_OPEN = '<plano-acordado>'
+const PLAN_BLOCK_CLOSE = '</plano-acordado>'
+const MAX_PLAN_CHARS = 8_000
+
+export type PlanBlockValidation =
+  | { ok: true; plan: string }
+  | { ok: false; reason: 'missing' | 'malformed' | 'oversized' }
+
+/**
+ * Extracts the delimited plan block from a position. A block that is absent,
+ * unclosed, empty or oversized is rejected — it is never truncated silently,
+ * because closing on a partial plan would implement the wrong thing.
+ */
+export function validatePlanBlock(text: string): PlanBlockValidation {
+  if (!text) return { ok: false, reason: 'missing' }
+  const start = text.indexOf(PLAN_BLOCK_OPEN)
+  if (start < 0) return { ok: false, reason: 'missing' }
+  const end = text.indexOf(PLAN_BLOCK_CLOSE, start + PLAN_BLOCK_OPEN.length)
+  if (end < 0) return { ok: false, reason: 'malformed' }
+  const plan = text.slice(start + PLAN_BLOCK_OPEN.length, end).trim()
+  if (!plan) return { ok: false, reason: 'malformed' }
+  if (plan.length > MAX_PLAN_CHARS) return { ok: false, reason: 'oversized' }
+  return { ok: true, plan }
+}
+
+/**
+ * What the debate settled on and handed to an implementer. The two cases are
+ * structurally distinct so a draft can never be mistaken for an agreed plan:
+ * `unagreed-draft` carries the round it came from and the positions produced
+ * after it, and the implementer prompt prefixes it with a non-consensus marker.
+ */
+export type ImplementationArtifact =
+  | { kind: 'agreed-plan'; plan: string }
+  | { kind: 'unagreed-draft'; plan: string; roundOfOrigin: number; subsequentPositions: string[] }
+
+/** No cards selected: byte-identical to the translated task, no label attached. */
+export function composeTurnPrompt(input: { instructions: string[]; task: string }): string {
+  const block = instructionsBlock(input.instructions)
+  return block ? `${block}TAREFA DO USUÁRIO:\n${input.task}` : input.task
+}
+
+export function consensusPreparationPrompt(prompt: string, instructions: string[] = []): string {
   return 'Antes de executar ou concluir a tarefa, formule uma posição técnica completa para debater com o ' +
     'Codex. Investigue o projeto com as ferramentas de leitura necessárias, mas não edite arquivos nesta ' +
     'etapa. Não execute nem invoque o comando `codex`, o Codex CLI ou o app-server por ferramentas: o ' +
     'orquestrador iniciará o Codex automaticamente depois que sua posição estiver pronta. Explicite a solução ' +
-    'proposta, riscos, evidências e validações. Responda em português do Brasil.\n\n' +
-    `TAREFA DO USUÁRIO:\n${prompt}`
+    `proposta, riscos, evidências e validações. Responda em português do Brasil.\n\n${PLAN_BLOCK_REQUIREMENT}` +
+    `\n\n${instructionsBlock(instructions)}TAREFA DO USUÁRIO:\n${prompt}`
+}
+
+/** `/compact`, `/clear`… are handled locally by Claude Code, never by the model. */
+export function isSlashCommand(prompt: string): boolean {
+  return /^\s*\//.test(prompt)
+}
+
+export type InstructionCard = { title: string; prompt: string }
+
+/**
+ * Prompt library cards, sent alongside the user's own text. They are not a
+ * new trust boundary — same origin as the rest of the turn body — but a
+ * malformed value must degrade to "no instructions" rather than fail the
+ * turn.
+ */
+export function parseInstructions(value: unknown): InstructionCard[] {
+  if (!Array.isArray(value)) return []
+  const cards: InstructionCard[] = []
+  for (const item of value) {
+    if (cards.length >= MAX_INSTRUCTION_CARDS) break
+    if (!item || typeof item !== 'object') continue
+    const candidate = item as { title?: unknown; prompt?: unknown }
+    if (typeof candidate.title !== 'string' || typeof candidate.prompt !== 'string') continue
+    const title = candidate.title.trim()
+    const prompt = candidate.prompt.trim().slice(0, MAX_INSTRUCTION_CHARS)
+    if (!title || !prompt) continue
+    cards.push({ title, prompt })
+  }
+  return cards
+}
+
+export type ReviewerSelection = {
+  providerId: string
+  modelId: string
+}
+
+const MAX_REVIEWERS = 2
+
+/**
+ * Optional reviewers (0, 1 or 2) chosen from the combined Claude/OmniRoute
+ * catalog. Only used when the user actually picks a model: an empty value is a
+ * deliberate "no review". Rejects more than two selections and duplicates. The
+ * catalog resolution happens in the server, against the same registry that
+ * fills the selector, so an unknown id degrades to a clear 400.
+ */
+export function parseReviewers(value: unknown): ReviewerSelection[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('Revisores inválidos.')
+  if (value.length > MAX_REVIEWERS) {
+    throw new Error(`São permitidos no máximo ${MAX_REVIEWERS} revisores.`)
+  }
+  const reviewers: ReviewerSelection[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('Cada revisor precisa ser um objeto com provedor e modelo.')
+    }
+    const candidate = item as { providerId?: unknown; modelId?: unknown }
+    if (typeof candidate.providerId !== 'string' || !candidate.providerId) {
+      throw new Error('Revisor sem provedor.')
+    }
+    if (typeof candidate.modelId !== 'string' || !candidate.modelId.trim()) {
+      throw new Error('Revisor sem modelo.')
+    }
+    const reviewer = { providerId: candidate.providerId, modelId: candidate.modelId.trim() }
+    const key = `${reviewer.providerId}${reviewer.modelId}`
+    if (seen.has(key)) throw new Error('Revisor duplicado.')
+    seen.add(key)
+    reviewers.push(reviewer)
+  }
+  return reviewers
+}
+
+/** Who opens the consensus debate: Claude (today) or Codex, picked by the user. */
+export function consensusLeader(value: unknown): 'claude' | 'codex' {
+  return value === 'codex' ? 'codex' : 'claude'
 }
 
 export function requestedCodexModel(value: unknown, models: CodexModelInfo[]): string | undefined {
@@ -64,6 +205,7 @@ export type InteractionResponse = {
   reason?: string
   answers?: Array<{ selected?: number[]; text?: string }>
   content?: Record<string, unknown> | null
+  option?: number
 }
 
 export type SessionHistoryBlock =
@@ -124,6 +266,19 @@ export async function writeCodexThreadMapping(
   threadId: string,
 ): Promise<void> {
   await cache.set(codexThreadCacheKey(sessionId), threadId)
+}
+
+/**
+ * Starts the Codex on a fresh thread for the next debate cycle: a "voltar ao
+ * debate" after a review is a new cycle, not a resume of the closed one.
+ * `readCodexThreadMapping` treats an empty value as "no thread", so clearing
+ * to `''` makes the next `runConsensusDebate` open a new thread.
+ */
+export async function clearCodexThreadMapping(
+  cache: TranslationCache,
+  sessionId: string,
+): Promise<void> {
+  await cache.set(codexThreadCacheKey(sessionId), '')
 }
 
 export async function readPersistedSessionHistory(

@@ -180,19 +180,33 @@ describe('assets web', () => {
     assert.equal(button.hidden, false)
   })
 
-  test('ações preparadas acrescentam prompts em inglês sem enviá-los', () => {
+  test('ações preparadas ficam anexadas como instruções, fora da caixa de mensagem', () => {
     assert.match(html, /id="prompt-library-button"/)
     assert.match(html, /id="prompt-library"/)
+    assert.match(html, /id="instruction-list"/)
     assert.match(browserSource, /Planejar com consenso/)
     assert.match(browserSource, /Implementar com economia/)
     assert.match(browserSource, /Use the code-review-graph MCP/)
     assert.match(browserSource, /Use the installed Impeccable skill/)
-    assert.match(browserSource, /setRangeText/)
+    // O card nunca deve escrever na textarea: nem inserir texto nela, nem
+    // usar a API de edição de seleção que a antiga inserção usava.
+    assert.doesNotMatch(promptLibrarySource, /prompt\.value/)
+    assert.doesNotMatch(promptLibrarySource, /setRangeText/)
+    assert.match(promptLibrarySource, /selected: \(\) =>/)
+    assert.match(promptLibrarySource, /clear: \(\) =>/)
     assert.doesNotMatch(
-      browserSource.slice(browserSource.indexOf('function insertPromptTemplate')),
+      promptLibrarySource.slice(promptLibrarySource.indexOf('function toggleTemplate')),
       /sendPrompt\(/,
       'clicar numa ação preparada não pode enviar o turno',
     )
+  })
+
+  test('o turno envia as instruções selecionadas junto com o prompt', () => {
+    assert.match(script, /const sentInstructions = promptLibrary\.selected\(\)/)
+    assert.match(script, /instructions:\s*sentInstructions/)
+    // Só depois do servidor aceitar o turno: uma falha de rede não pode
+    // apagar silenciosamente os cards que o usuário escolheu.
+    assert.match(script, /promptLibrary\.clear\(\)/)
   })
 })
 
@@ -200,7 +214,7 @@ describe('seletor agrupado de provedor e modelo', () => {
   test('recarrega o catálogo agrupado depois da carga inicial não bloqueante', () => {
     const startup = script.slice(script.lastIndexOf("const state = await fetch('/api/state')"))
 
-    assert.match(startup, /renderModels\(\)\s*void refreshProviderCatalog\(\)\.catch/)
+    assert.match(startup, /renderModels\(\)\s*renderReviewerOptions\(\)\s*void refreshProviderCatalog\(\)\.catch/)
   })
 
   test('o seletor usa optgroup nativo, que já é navegável por teclado', () => {

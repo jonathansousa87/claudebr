@@ -18,6 +18,7 @@ const elements = {
   attach: document.querySelector('#attach-button'),
   fileInput: document.querySelector('#file-input'),
   attachmentList: document.querySelector('#attachment-list'),
+  instructionList: document.querySelector('#instruction-list'),
   status: document.querySelector('#session-status'),
   activeModel: document.querySelector('#active-model'),
   activeMode: document.querySelector('#active-mode'),
@@ -33,6 +34,9 @@ const elements = {
   permissionMode: document.querySelector('#permission-mode-select'),
   consensus: document.querySelector('#consensus-select'),
   codexModel: document.querySelector('#codex-model-select'),
+  mainBrain: document.querySelector('#main-brain-select'),
+  reviewer1: document.querySelector('#reviewer-1-select'),
+  reviewer2: document.querySelector('#reviewer-2-select'),
   commandList: document.querySelector('#command-list'),
   commandSearch: document.querySelector('#command-search'),
   commandCount: document.querySelector('#command-count'),
@@ -141,6 +145,8 @@ const promptLibrary = createPromptLibrary({
   panel: elements.promptLibrary,
   prompt: elements.prompt,
   status: elements.promptLibraryStatus,
+  chipList: elements.instructionList,
+  escapeHtml,
 })
 
 function setBusy(value) {
@@ -154,6 +160,9 @@ function setBusy(value) {
   elements.model.disabled = value
   elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
   elements.codexModel.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
+  elements.mainBrain.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
+  elements.reviewer1.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
+  elements.reviewer2.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.attach.disabled = value
   elements.sessions.disabled = value
   syncImpeccableControl()
@@ -216,13 +225,24 @@ function removeWelcome() {
   elements.welcome = null
 }
 
-function addUserMessage(text, messageAttachments = [], deliveryState) {
+function addUserMessage(text, messageAttachments = [], deliveryState, messageInstructions = []) {
   removeWelcome()
   const row = document.createElement('div')
   row.className = 'message-row user-row'
   row.classList.toggle('steering-user-row', Boolean(deliveryState))
   const card = document.createElement('div')
   card.className = 'message-card'
+  if (messageInstructions.length) {
+    const chips = document.createElement('div')
+    chips.className = 'instruction-list instruction-list-static'
+    for (const title of messageInstructions) {
+      const chip = document.createElement('div')
+      chip.className = 'instruction-chip static'
+      chip.innerHTML = `<span><strong>${escapeHtml(title)}</strong></span>`
+      chips.append(chip)
+    }
+    card.append(chips)
+  }
   if (messageAttachments.length) {
     const gallery = document.createElement('div')
     gallery.className = 'message-images'
@@ -416,9 +436,11 @@ function codexReasoningCard(round) {
   card.className = 'codex-reasoning'
   card.open = true
   // O raciocínio chega caractere a caractere dentro da região viva da conversa;
-  // sem `aria-live="off"` cada delta seria anunciado.
+  // sem `aria-live="off"` cada delta seria anunciado. A implementação do Codex
+  // não tem rodada: o rótulo cai para "implementação".
+  const roundLabel = round === undefined ? 'implementação' : `rodada ${round}`
   card.innerHTML = `
-    <summary><span class="reasoning-pulse" aria-hidden="true"></span>Raciocínio disponibilizado pelo Codex · rodada ${round}</summary>
+    <summary><span class="reasoning-pulse" aria-hidden="true"></span>Raciocínio disponibilizado pelo Codex · ${roundLabel}</summary>
     <section class="reasoning-section reasoning-summary"><strong>Resumo</strong><pre aria-live="off"></pre></section>
     <section class="reasoning-section reasoning-raw hidden"><strong>Detalhes brutos disponibilizados</strong><pre aria-live="off"></pre></section>`
   codexReasoningNodes.set(round, card)
@@ -437,7 +459,8 @@ function updateCodexReasoning(event, complete = false) {
     rawSection.querySelector('pre').textContent = event.rawText || ''
     rawSection.classList.toggle('hidden', !event.rawText)
     card.classList.add('completed')
-    card.querySelector('summary').lastChild.textContent = `Raciocínio do Codex · rodada ${event.round}`
+    const roundLabel = event.round === undefined ? 'implementação' : `rodada ${event.round}`
+    card.querySelector('summary').lastChild.textContent = `Raciocínio do Codex · ${roundLabel}`
   } else {
     pre.append(document.createTextNode(event.delta || ''))
   }
@@ -457,12 +480,18 @@ function addConsensusStatus(event) {
   const labels = {
     preparing: 'Claude preparando a posição inicial · Codex aguardando',
     started: `Debate Claude ↔ Codex iniciado · até ${event.rounds} rodadas`,
-    codex: `Codex analisando a posição do Claude · rodada ${event.round}`,
-    claude: `Claude revendo a posição após o Codex · rodada ${event.round}`,
+    codex: `Codex em ação · rodada ${event.round}`,
+    claude: `Claude em ação · rodada ${event.round}`,
     reached: `Consenso alcançado na rodada ${event.round}`,
-    ready: 'Plano acordado · preparando transferência automática',
-    implementing: `Implementação iniciada em ${event.modelLabel || 'OmniRoute'} · somente Claude`,
-    implementation_unavailable: event.message || 'Plano acordado, mas nenhum implementador OmniRoute está disponível.',
+    ready: 'Plano acordado · escolha quem implementa',
+    preparation_incomplete:
+      event.message || 'Claude não produziu uma posição utilizável dentro do limite configurado.',
+    implementation_declined: event.message || 'Plano acordado e guardado, sem implementação.',
+    implementing: `Implementação iniciada em ${event.modelLabel || event.providerLabel || 'Codex'}`,
+    implementation_unavailable: event.message || 'Plano acordado, mas nenhum modelo disponível para implementar.',
+    plan_invalid:
+      event.message || 'A posição aceita não continha um plano válido; o debate continua.',
+    re_debate: 'Novo ciclo de debate iniciado com os pareceres como contexto',
     impasse: `Sem consenso após ${event.rounds} rodadas`,
     unavailable: `Codex indisponível · ${event.message || 'use Somente Claude'}`,
   }
@@ -470,6 +499,83 @@ function addConsensusStatus(event) {
   card.className = `consensus-status ${event.phase}`
   card.textContent = labels[event.phase] || 'Estado do debate atualizado.'
   elements.conversation.append(card)
+  scrollToBottom()
+}
+
+function addReviewStatus(event) {
+  removeWelcome()
+  if (event.phase === 'started') {
+    const status = document.createElement('div')
+    status.className = 'consensus-status review-start'
+    status.textContent = `Revisor ${event.index + 1} revisando o plano · ${event.providerLabel} / ${event.label}`
+    elements.conversation.append(status)
+    scrollToBottom()
+    return
+  }
+  const card = document.createElement('details')
+  card.className = 'review-card'
+  card.open = true
+  const summary = document.createElement('summary')
+  summary.textContent = `Parecer do revisor ${event.index + 1} · ${event.providerLabel} / ${event.label}`
+  const body = document.createElement('div')
+  body.className = 'review-body'
+  const pre = document.createElement('pre')
+  pre.textContent = event.parecer
+  body.append(pre)
+  card.append(summary, body)
+  elements.conversation.append(card)
+  scrollToBottom()
+}
+
+// The agreed plan and the non-consensus draft are structurally distinct in the
+// UI too: a draft always carries the "sem consenso" marker and its round.
+function addPlanArtifact(event) {
+  removeWelcome()
+  const card = document.createElement('details')
+  card.className = 'plan-card'
+  card.open = true
+  const summary = document.createElement('summary')
+  if (event.type === 'consensus_plan') {
+    summary.textContent = `Plano acordado · rodada ${event.round}`
+    card.classList.add('agreed')
+  } else {
+    summary.textContent = `Rascunho sem consenso · rodada ${event.roundOfOrigin}`
+    card.classList.add('draft')
+  }
+  const pre = document.createElement('pre')
+  pre.textContent = event.plan
+  card.append(summary, pre)
+  elements.conversation.append(card)
+  scrollToBottom()
+}
+
+let usageCard
+
+/** The running consumption meter for the current user message. */
+function addUsage(event) {
+  removeWelcome()
+  if (!usageCard) {
+    usageCard = document.createElement('details')
+    usageCard.className = 'usage-card'
+    const summary = document.createElement('summary')
+    summary.textContent = 'Medindo o consumo desta mensagem…'
+    const rounds = document.createElement('div')
+    rounds.className = 'usage-rounds'
+    usageCard.append(summary, rounds)
+    elements.conversation.append(usageCard)
+  }
+  if (event.scope === 'round') {
+    const line = document.createElement('div')
+    line.className = 'usage-round'
+    line.textContent = event.text
+    usageCard.querySelector('.usage-rounds').append(line)
+    usageCard.querySelector('summary').textContent = `Consumo parcial · ${event.label}`
+  } else {
+    usageCard.querySelector('summary').textContent = event.text
+    usageCard.classList.add('total')
+    // The next user message opens its own meter.
+    usageCard = undefined
+  }
   scrollToBottom()
 }
 
@@ -740,7 +846,11 @@ function selectedCodexModelLabel() {
 
 function syncCodexControls() {
   const available = elements.consensus.dataset.available === 'true'
-  elements.codexModel.disabled = busy || !available || elements.consensus.value !== 'on'
+  const enabled = !busy && available && elements.consensus.value === 'on'
+  elements.codexModel.disabled = !enabled
+  elements.mainBrain.disabled = !enabled
+  elements.reviewer1.disabled = !enabled
+  elements.reviewer2.disabled = !enabled
   if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
 }
 
@@ -804,6 +914,46 @@ function renderCodexModels() {
     elements.codexModel.value = saved
   }
   syncCodexControls()
+}
+
+// Reviewers (0–2, optional) come from the same combined Claude/OmniRoute
+// catalog as the main selector — never from the Codex list, which belongs to
+// the debate, not to review. An empty value is the deliberate "no review".
+function renderReviewerOptions() {
+  for (const select of [elements.reviewer1, elements.reviewer2]) {
+    const saved = select.value
+    select.replaceChildren()
+    const none = document.createElement('option')
+    none.value = ''
+    none.textContent = 'Nenhum'
+    select.append(none)
+    for (const group of providerCatalog.groups ?? []) {
+      const options = group.options ?? []
+      if (!options.length || group.ready === false) continue
+      const optgroup = document.createElement('optgroup')
+      optgroup.label = group.ready === false
+        ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
+        : group.providerLabel
+      if (group.ready === false) optgroup.disabled = true
+      for (const option of options) {
+        if (group.providerId === 'primary' && option.modelId === 'default') continue
+        const element = document.createElement('option')
+        element.value = modelValue(option.providerId, option.modelId)
+        element.textContent = option.label || option.modelId
+        optgroup.append(element)
+      }
+      select.append(optgroup)
+    }
+    if ([...select.querySelectorAll('option')].some(option => option.value === saved)) {
+      select.value = saved
+    }
+  }
+}
+
+function reviewerIdentity(raw) {
+  const index = raw.indexOf(IDENTITY_SEPARATOR)
+  if (index < 0) return { providerId: raw, modelId: '' }
+  return { providerId: raw.slice(0, index), modelId: raw.slice(index + 1) }
 }
 
 // O rótulo é "Modelo reportado": o identificador cru é o que deixa perceber que
@@ -895,6 +1045,7 @@ function resetConversation() {
   elements.conversation.replaceChildren()
   elements.welcome = null
   translationWarningNode = undefined
+  usageCard = undefined
   codexReasoningNodes.clear()
 }
 
@@ -907,16 +1058,21 @@ function renderHistory(history) {
   for (const event of history) {
     if (event.type === 'assistant') addAssistantMessage(event.html, event.model)
     else if (event.type === 'activity') addActivity(event)
-    else if (event.type === 'user') addUserMessage(event.text, event.attachments ?? event.images)
+    else if (event.type === 'user') {
+      addUserMessage(event.text, event.attachments ?? event.images, undefined, event.instructions ?? [])
+    }
     else if (event.type === 'codex_message') addCodexMessage(event.html, event.round, event.model)
     else if (event.type === 'codex_reasoning') updateCodexReasoning(event, true)
     else if (event.type === 'codex_activity') addCodexActivity(event)
     else if (event.type === 'consensus') addConsensusStatus(event)
+    else if (event.type === 'review') addReviewStatus(event)
+    else if (event.type === 'consensus_plan' || event.type === 'consensus_draft') addPlanArtifact(event)
     else if (event.type === 'provider_transfer') addSystemNotice(event.text)
     else if (event.type === 'provider_transfer_failed') {
       addSystemNotice(`Transferência não concluída: ${event.message}`, 'failure')
     }
     else if (event.type === 'provider_failure') addProviderFailure(event)
+    else if (event.type === 'usage') addUsage(event)
   }
   if (!history.length) {
     const note = document.createElement('div')
@@ -962,6 +1118,7 @@ async function refreshProviderCatalog() {
   if (!response.ok) throw new Error(body.error || 'Não foi possível ler o catálogo.')
   providerCatalog = body
   renderModels()
+  renderReviewerOptions()
   const gateway = providerCatalog.groups?.find(group => group.providerId === 'implementer')
   elements.providerModelsStatus.textContent = gateway?.ready
     ? `${gateway.options?.length ?? 0} modelo(s) disponíveis`
@@ -1051,8 +1208,11 @@ async function showSessions() {
 const {
   expireActiveInteractions,
   showCodexElicitation,
+  showDraftChoice,
+  showImplementerChoice,
   showPermission,
   showQuestions,
+  showReviewDecision,
 } = createInteractionController({
   elements,
   hideTyping,
@@ -1074,6 +1234,7 @@ function handleEvent(event) {
     elements.commandCount.textContent = String(commands.length)
     renderCommands(elements.commandSearch.value)
     renderModels()
+    renderReviewerOptions()
   } else if (event.type === 'message') {
     addAssistantMessage(event.html, event.model, event.requestedModel)
     updateAgentActivity('claude', 'Resposta recebida')
@@ -1099,6 +1260,7 @@ function handleEvent(event) {
     updateAgentActivity('codex', `Usando ${event.name}`)
   }
   else if (event.type === 'codex_warning') addError(`Codex: ${event.message}`)
+  else if (event.type === 'usage') addUsage(event)
   else if (event.type === 'consensus') {
     addConsensusStatus(event)
     if (event.phase === 'codex') updateAgentActivity('codex', `Analisando · rodada ${event.round}`)
@@ -1108,23 +1270,32 @@ function handleEvent(event) {
       updateAgentActivity('codex', 'Consenso alcançado')
     }
     if (event.phase === 'implementing') {
-      const target = modelValue(event.providerId, event.modelId)
-      if ([...elements.model.options].some(option => option.value === target)) {
-        elements.model.value = target
-        syncSelectedModel()
+      // The Codex implements on its own runtime, not a leg: only the Claude
+      // executors move the active selector.
+      if (event.runtime !== 'codex' && event.providerId) {
+        const target = modelValue(event.providerId, event.modelId)
+        if ([...elements.model.options].some(option => option.value === target)) {
+          elements.model.value = target
+          syncSelectedModel()
+        }
       }
       elements.consensus.value = 'off'
       localStorage.setItem('claudebr:consensus', 'off')
       syncCodexControls()
-      updateAgentActivity('claude', `Implementando com ${event.modelLabel || 'OmniRoute'}`)
-      updateAgentActivity('codex', 'Consenso concluído')
+      updateAgentActivity('claude', `Implementando com ${event.modelLabel || event.providerLabel || 'Codex'}`)
+      updateAgentActivity('codex', event.runtime === 'codex' ? 'Implementando' : 'Consenso concluído')
     }
   }
+  else if (event.type === 'review') addReviewStatus(event)
+  else if (event.type === 'consensus_plan' || event.type === 'consensus_draft') addPlanArtifact(event)
   else if (event.type === 'compaction') updateCompaction(event)
   else if (event.type === 'translation_warning') showTranslationWarning(event)
   else if (event.type === 'interaction' && event.kind === 'permission') showPermission(event)
   else if (event.type === 'interaction' && event.kind === 'question') showQuestions(event)
   else if (event.type === 'interaction' && event.kind === 'codex_elicitation') showCodexElicitation(event)
+  else if (event.type === 'interaction' && event.kind === 'implementer_choice') showImplementerChoice(event)
+  else if (event.type === 'interaction' && event.kind === 'review_decision') showReviewDecision(event)
+  else if (event.type === 'interaction' && event.kind === 'draft_choice') showDraftChoice(event)
   else if (event.type === 'status') elements.status.textContent = event.text
   else if (event.type === 'permission_mode') syncPermissionMode(event.permissionMode)
   else if (event.type === 'error') {
@@ -1161,11 +1332,17 @@ async function steerPrompt(text) {
   if (!text.trim() && !attachments.length) return
   const prompt = text.trim()
   const sentAttachments = attachments
+  const sentInstructions = promptLibrary.selected()
   attachments = []
   renderAttachments()
   elements.prompt.value = ''
   elements.prompt.style.height = 'auto'
-  const row = addUserMessage(prompt, sentAttachments, 'Enviando ao turno ativo…')
+  const row = addUserMessage(
+    prompt,
+    sentAttachments,
+    'Enviando ao turno ativo…',
+    sentInstructions.map(instruction => instruction.title),
+  )
   try {
     const payloadAttachments = await Promise.all(
       sentAttachments.map(async attachment => ({
@@ -1179,11 +1356,15 @@ async function steerPrompt(text) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         prompt,
+        instructions: sentInstructions,
         attachments: payloadAttachments,
       }),
     })
     const body = await response.json()
     if (!response.ok) throw new Error(body.error || 'Não foi possível enviar ao turno ativo.')
+    // Cleared only once the server accepted the turn: a network failure must
+    // not silently drop the cards the user picked.
+    promptLibrary.clear()
     if (body.translationWarning) showTranslationWarning({ message: body.translationWarning })
     row.querySelector('.delivery-label').textContent = 'Enviada ao turno ativo'
     elements.status.textContent = 'Mensagem incorporada · Claude continua trabalhando…'
@@ -1202,12 +1383,13 @@ async function sendPrompt(text) {
   const sentAttachments = attachments
   if (!text.trim() && !sentAttachments.length) return
   const prompt = text.trim()
+  const sentInstructions = promptLibrary.selected()
   const isCompaction = /^\/compact(?:\s|$)/i.test(prompt)
   attachments = []
   renderAttachments()
   elements.prompt.value = ''
   elements.prompt.style.height = 'auto'
-  addUserMessage(prompt, sentAttachments)
+  addUserMessage(prompt, sentAttachments, undefined, sentInstructions.map(instruction => instruction.title))
   setBusy(true)
   if (isCompaction) updateCompaction({ phase: 'started' })
   else showTyping()
@@ -1225,11 +1407,16 @@ async function sendPrompt(text) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         prompt,
+        instructions: sentInstructions,
         providerId: selectedIdentity().providerId,
         modelId: selectedIdentity().modelId,
         permissionMode: elements.permissionMode.value,
         consensus: elements.consensus.value === 'on',
         codexModel: elements.codexModel.value,
+        mainBrain: elements.mainBrain.value || 'claude',
+        reviewers: [elements.reviewer1, elements.reviewer2]
+          .map(select => (select.value ? reviewerIdentity(select.value) : null))
+          .filter(Boolean),
         attachments: payloadAttachments,
       }),
     })
@@ -1237,6 +1424,9 @@ async function sendPrompt(text) {
       const body = await response.json()
       throw new Error(body.error ?? 'Não foi possível conversar com o Claude.')
     }
+    // Cleared only once the server accepted the turn: a network failure must
+    // not silently drop the cards the user picked.
+    promptLibrary.clear()
     await readNdjson(response, handleEvent)
   } catch (error) {
     if (compactionInProgress) updateCompaction({ phase: 'failed', error: error.message })
@@ -1391,6 +1581,7 @@ if (state.sessionId) {
 elements.commandCount.textContent = String(commands.length)
 renderCommands()
 renderModels()
+renderReviewerOptions()
 void refreshProviderCatalog().catch(error => {
   elements.providerModelsStatus.textContent = 'Não foi possível atualizar os modelos'
   elements.providerModelsStatus.title = error.message

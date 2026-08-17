@@ -229,6 +229,199 @@ export function createInteractionController({
     scrollToBottom()
   }
 
+  function showImplementerChoice(event) {
+    const card = createInteractionCard(event, 'implementer-choice')
+    const form = document.createElement('form')
+    form.innerHTML = `
+      <div class="interaction-heading">
+        <div>
+          <h2>Consenso alcançado · quem implementa?</h2>
+          <p class="interaction-subtitle">O plano já está no histórico. Escolha o modelo que vai executá-lo.</p>
+        </div>
+        <button class="interaction-close" type="button" data-implementer-cancel aria-label="Não implementar agora">×</button>
+      </div>`
+    const block = document.createElement('section')
+    block.className = 'question-block'
+    event.options.forEach((option, index) => {
+      const label = document.createElement('label')
+      label.className = 'option'
+      label.innerHTML = `
+        <input type="radio" name="implementer" value="${index}"${index === 0 ? ' checked' : ''} />
+        <span><strong>${escapeHtml(option.label)}</strong><span>${escapeHtml(option.providerLabel)}</span></span>`
+      block.append(label)
+    })
+    form.append(block)
+    const actions = document.createElement('div')
+    actions.className = 'interaction-actions'
+    actions.innerHTML = `
+      <button class="danger" type="button" data-implementer-cancel>Só o plano, não implementar</button>
+      <button class="primary" type="submit">Implementar</button>`
+    form.append(actions)
+    form.querySelectorAll('[data-implementer-cancel]').forEach(button => {
+      button.addEventListener('click', async () => {
+        form.querySelectorAll('button').forEach(control => { control.disabled = true })
+        try {
+          await replyToInteraction(event.id, { choice: 'deny' })
+          finishInteraction(card, event, 'Plano guardado sem implementação.', 'denied')
+        } catch (error) {
+          addError(error.message)
+          finishInteraction(card, event, 'Esta escolha não está mais disponível.', 'expired')
+        }
+      })
+    })
+    form.addEventListener('submit', async submitEvent => {
+      submitEvent.preventDefault()
+      const picked = form.querySelector('[name="implementer"]:checked')
+      form.querySelectorAll('button').forEach(control => { control.disabled = true })
+      try {
+        await replyToInteraction(event.id, { option: Number(picked.value) })
+        finishInteraction(card, event, `Implementação com ${event.options[Number(picked.value)].label}.`)
+      } catch (error) {
+        addError(error.message)
+        finishInteraction(card, event, 'Esta escolha não está mais disponível.', 'expired')
+      }
+    })
+    card.append(form)
+    enableArrowNavigation(form, '.option input')
+    scrollToBottom()
+  }
+
+  function showReviewDecision(event) {
+    const card = createInteractionCard(event, 'review-decision')
+    const form = document.createElement('form')
+    form.innerHTML = `
+      <div class="interaction-heading">
+        <div>
+          <h2>Consenso alcançado · revisores concluíram</h2>
+          <p class="interaction-subtitle">Os pareceres estão no histórico. Como deseja seguir?</p>
+        </div>
+        <button class="interaction-close" type="button" data-review-cancel aria-label="Manter só o plano">×</button>
+      </div>`
+    const reviews = document.createElement('div')
+    reviews.className = 'review-summary'
+    ;(event.reviews ?? []).forEach((review, index) => {
+      const block = document.createElement('details')
+      const summary = document.createElement('summary')
+      summary.textContent = `Revisor ${index + 1} · ${review.providerLabel} / ${review.label}`
+      const pre = document.createElement('pre')
+      pre.textContent = review.parecer
+      block.append(summary, pre)
+      reviews.append(block)
+    })
+    form.append(reviews)
+    const block = document.createElement('section')
+    block.className = 'question-block'
+    event.options.forEach((option, index) => {
+      const label = document.createElement('label')
+      label.className = 'option'
+      label.innerHTML = `
+        <input type="radio" name="review" value="${index}"${index === 0 ? ' checked' : ''} />
+        <span><strong>${escapeHtml(option.label)}</strong><span>${escapeHtml(option.description)}</span></span>`
+      block.append(label)
+    })
+    form.append(block)
+    const actions = document.createElement('div')
+    actions.className = 'interaction-actions'
+    actions.innerHTML = `
+      <button class="danger" type="button" data-review-cancel>Manter só o plano</button>
+      <button class="primary" type="submit">Prosseguir</button>`
+    form.append(actions)
+    form.querySelectorAll('[data-review-cancel]').forEach(button => {
+      button.addEventListener('click', async () => {
+        form.querySelectorAll('button').forEach(control => { control.disabled = true })
+        try {
+          await replyToInteraction(event.id, { option: 2 })
+          finishInteraction(card, event, 'Plano guardado sem implementação.', 'denied')
+        } catch (error) {
+          addError(error.message)
+          finishInteraction(card, event, 'Esta escolha não está mais disponível.', 'expired')
+        }
+      })
+    })
+    form.addEventListener('submit', async submitEvent => {
+      submitEvent.preventDefault()
+      const picked = form.querySelector('[name="review"]:checked')
+      form.querySelectorAll('button').forEach(control => { control.disabled = true })
+      try {
+        await replyToInteraction(event.id, { option: Number(picked.value) })
+        const label = event.options[Number(picked.value)].label
+        finishInteraction(card, event, `Decisão enviada: ${label}.`)
+      } catch (error) {
+        addError(error.message)
+        finishInteraction(card, event, 'Esta escolha não está mais disponível.', 'expired')
+      }
+    })
+    card.append(form)
+    enableArrowNavigation(form, '.option input')
+    scrollToBottom()
+  }
+
+  function showDraftChoice(event) {
+    const card = createInteractionCard(event, 'draft-choice')
+    const form = document.createElement('form')
+    form.innerHTML = `
+      <div class="interaction-heading">
+        <div>
+          <h2>Sem consenso · rascunho preservado</h2>
+          <p class="interaction-subtitle">Não houve acordo; o último plano válido ficou guardado como rascunho da rodada ${event.roundOfOrigin} e pode estar desatualizado.</p>
+        </div>
+        <button class="interaction-close" type="button" data-draft-cancel aria-label="Encerrar">×</button>
+      </div>`
+    const plan = document.createElement('div')
+    plan.className = 'message-card permission-plan draft-plan'
+    const heading = document.createElement('h3')
+    heading.textContent = 'Rascunho sem consenso'
+    const pre = document.createElement('pre')
+    pre.textContent = event.plan
+    plan.append(heading, pre)
+    form.append(plan)
+    const block = document.createElement('section')
+    block.className = 'question-block'
+    event.options.forEach((option, index) => {
+      const label = document.createElement('label')
+      label.className = 'option'
+      label.innerHTML = `
+        <input type="radio" name="draft" value="${index}"${index === 0 ? ' checked' : ''} />
+        <span><strong>${escapeHtml(option.label)}</strong><span>${escapeHtml(option.description)}</span></span>`
+      block.append(label)
+    })
+    form.append(block)
+    const actions = document.createElement('div')
+    actions.className = 'interaction-actions'
+    actions.innerHTML = `
+      <button class="danger" type="button" data-draft-cancel>Encerrar</button>
+      <button class="primary" type="submit">Prosseguir</button>`
+    form.append(actions)
+    form.querySelectorAll('[data-draft-cancel]').forEach(button => {
+      button.addEventListener('click', async () => {
+        form.querySelectorAll('button').forEach(control => { control.disabled = true })
+        try {
+          await replyToInteraction(event.id, { option: 2 })
+          finishInteraction(card, event, 'Rascunho guardado sem implementação.', 'denied')
+        } catch (error) {
+          addError(error.message)
+          finishInteraction(card, event, 'Esta escolha não está mais disponível.', 'expired')
+        }
+      })
+    })
+    form.addEventListener('submit', async submitEvent => {
+      submitEvent.preventDefault()
+      const picked = form.querySelector('[name="draft"]:checked')
+      form.querySelectorAll('button').forEach(control => { control.disabled = true })
+      try {
+        await replyToInteraction(event.id, { option: Number(picked.value) })
+        const label = event.options[Number(picked.value)].label
+        finishInteraction(card, event, `Decisão enviada: ${label}.`)
+      } catch (error) {
+        addError(error.message)
+        finishInteraction(card, event, 'Esta escolha não está mais disponível.', 'expired')
+      }
+    })
+    card.append(form)
+    enableArrowNavigation(form, '.option input')
+    scrollToBottom()
+  }
+
   function showCodexElicitation(event) {
     const card = createInteractionCard(event, 'codex-elicitation')
     const form = document.createElement('form')
@@ -348,7 +541,10 @@ export function createInteractionController({
     expireActiveInteractions,
     hasActiveInteractions: () => activeInteractionIds.size > 0,
     showCodexElicitation,
+    showDraftChoice,
+    showImplementerChoice,
     showPermission,
     showQuestions,
+    showReviewDecision,
   }
 }

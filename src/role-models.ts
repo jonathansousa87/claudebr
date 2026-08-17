@@ -305,3 +305,69 @@ export function resolveProviderModelSelection(
   }
   return option
 }
+
+/**
+ * Who may receive an agreed plan.
+ *
+ * The subscription now also implements, but never by default: spending its
+ * quota on execution is what exhausted a single consensus session once, so
+ * picking it is an explicit choice the user makes in the gate. The Codex
+ * app-server is a second *runtime*, not a provider id — it never enters this
+ * list, because it does not run through the Claude Agent SDK.
+ */
+const IMPLEMENTER_PROVIDERS: ProviderId[] = ['primary', 'implementer']
+
+export type ImplementerChoice =
+  | {
+      runtime: 'claude'
+      providerId: ProviderId
+      modelId: string
+      label: string
+      providerLabel: string
+    }
+  | {
+      runtime: 'codex'
+      modelId: string
+      label: string
+      providerLabel: string
+    }
+
+/**
+ * The aggregate implementer catalog for presentation only: the Claude SDK
+ * groups (subscription and OmniRoute) plus the Codex app-server models, each
+ * qualified by runtime so a same-named model id can never be conflated.
+ */
+export function implementerChoices(input: {
+  catalog: ProviderModelCatalog
+  codexModels?: Array<{ id: string; displayName: string }>
+}): ImplementerChoice[] {
+  const claude: ImplementerChoice[] = input.catalog.groups
+    .filter(group => group.ready && IMPLEMENTER_PROVIDERS.includes(group.providerId))
+    .flatMap(group =>
+      group.options.map(option => ({
+        runtime: 'claude' as const,
+        providerId: group.providerId,
+        modelId: option.modelId,
+        label: option.label,
+        providerLabel: group.providerLabel,
+      })),
+    )
+  const codex: ImplementerChoice[] = (input.codexModels ?? []).map(model => ({
+    runtime: 'codex' as const,
+    modelId: model.id,
+    label: model.displayName,
+    providerLabel: 'Codex',
+  }))
+  return [...claude, ...codex]
+}
+
+/** Anything other than a real pick means the plan stays unimplemented. */
+export function chosenImplementer(
+  choices: ImplementerChoice[],
+  response: { choice?: string; option?: number },
+): ImplementerChoice | undefined {
+  if (response.choice === 'deny') return undefined
+  const index = response.option
+  if (typeof index !== 'number' || !Number.isInteger(index)) return undefined
+  return choices[index]
+}

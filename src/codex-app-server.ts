@@ -31,6 +31,16 @@ export type CodexModelInfo = {
   isDefault: boolean
 }
 
+/**
+ * The sandbox/approval combination an implementation turn runs under. It is
+ * mapped explicitly from the user's existing permission mode; the debate
+ * thread never uses it.
+ */
+export type CodexImplementationPolicy = {
+  approvalPolicy: 'never' | 'on-request' | 'on-failure'
+  sandboxPolicy: { type: 'workspace-write'; networkAccess: boolean }
+}
+
 type PendingRequest = {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
@@ -43,6 +53,8 @@ type ActiveTurn = {
   reject: (error: Error) => void
   onEvent: (event: CodexStreamEvent) => void
   onRequest?: CodexServerRequestHandler
+  /** Implementation turns route every server request to `onRequest`; analysis turns only elicitation. */
+  implementation: boolean
   text: string
   reasoning: string
   rawReasoning: string
@@ -192,6 +204,77 @@ export class CodexAppServer {
     model?: string,
     onRequest?: CodexServerRequestHandler,
   ): Promise<CodexTurnResult> {
+    return this.startTurn({
+      threadId,
+      prompt,
+      onEvent,
+      signal,
+      approvalPolicy: 'never',
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      implementation: false,
+      model,
+      onRequest,
+    })
+  }
+
+  /**
+   * A fresh, writable thread for implementing an agreed plan. Created only
+   * after the user picks the Codex as implementer — the debate thread is never
+   * promoted to writable.
+   */
+  async startImplementationThread(signal?: AbortSignal): Promise<string> {
+    await this.ensureInitialized(signal)
+    const common = {
+      cwd: this.cwd,
+      approvalPolicy: 'on-request',
+      sandbox: 'workspace-write',
+      developerInstructions:
+        'Você é um engenheiro de software sênior implementando o plano acordado. Responda sempre em ' +
+        'português do Brasil. Execute apenas o que o plano pede, inspecione o estado real antes de escrever, ' +
+        'preserve comportamento não relacionado e rode os testes e o npm run check antes de concluir.',
+    }
+    const result = (await this.request('thread/start', common, signal)) as { thread?: { id?: unknown } }
+    const resolved = result.thread?.id
+    if (typeof resolved !== 'string' || !resolved) {
+      throw new Error('Codex não retornou uma thread de implementação válida.')
+    }
+    return resolved
+  }
+
+  async runImplementationTurn(
+    threadId: string,
+    prompt: string,
+    onEvent: (event: CodexStreamEvent) => void,
+    signal?: AbortSignal,
+    policy?: CodexImplementationPolicy,
+    model?: string,
+    onRequest?: CodexServerRequestHandler,
+  ): Promise<CodexTurnResult> {
+    return this.startTurn({
+      threadId,
+      prompt,
+      onEvent,
+      signal,
+      approvalPolicy: policy?.approvalPolicy ?? 'on-request',
+      sandboxPolicy: policy?.sandboxPolicy ?? { type: 'workspace-write', networkAccess: true },
+      implementation: true,
+      model,
+      onRequest,
+    })
+  }
+
+  private async startTurn(input: {
+    threadId: string
+    prompt: string
+    onEvent: (event: CodexStreamEvent) => void
+    signal?: AbortSignal
+    approvalPolicy: string
+    sandboxPolicy: { type: string; networkAccess: boolean }
+    implementation: boolean
+    model?: string
+    onRequest?: CodexServerRequestHandler
+  }): Promise<CodexTurnResult> {
+    const { threadId, prompt, onEvent, signal, approvalPolicy, sandboxPolicy, implementation, model, onRequest } = input
     if (signal?.aborted) throw abortedError()
     await this.ensureInitialized(signal)
     if (this.activeTurn) throw new Error('Codex já está processando outro turno.')
@@ -204,6 +287,7 @@ export class CodexAppServer {
         reject,
         onEvent,
         onRequest,
+        implementation,
         text: '',
         reasoning: '',
         rawReasoning: '',
@@ -233,8 +317,8 @@ export class CodexAppServer {
         threadId,
         input: [{ type: 'text', text: prompt }],
         cwd: this.cwd,
-        approvalPolicy: 'never',
-        sandboxPolicy: { type: 'readOnly', networkAccess: false },
+        approvalPolicy,
+        sandboxPolicy,
         summary: 'detailed',
         ...(model ? { model } : {}),
       }, signal)) as { turn?: { id?: unknown } }
@@ -419,11 +503,17 @@ export class CodexAppServer {
     method: string,
     params: JsonObject,
   ): Promise<void> {
-    const interactive = method === 'mcpServer/elicitation/request' && this.activeTurn?.onRequest
+    // Analysis turns only surface MCP elicitation; implementation turns route
+    // every server request (approvals included) to the interactive handler, so
+    // the user's permission mode decides instead of a blanket decline.
+    const active = this.activeTurn
+    const onRequest = active?.onRequest
+    const interactive =
+      onRequest && (active.implementation || method === 'mcpServer/elicitation/request')
     let result: JsonObject
     if (interactive) {
       try {
-        result = await interactive({ method, params })
+        result = await onRequest({ method, params })
       } catch {
         result = declinedCodexServerRequest(method)
       }

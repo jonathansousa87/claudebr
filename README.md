@@ -302,15 +302,18 @@ composer continua utilizável. Se o perfil implementador estiver pronto, aparece
 a ação **Continuar com OmniRoute** — que apenas seleciona o grupo e devolve o
 foco. Numa falha comum, escolher o modelo e reenviar continua sendo decisão sua.
 A exceção é um consenso explicitamente alcançado no modo **Claude + Codex**:
-nesse fluxo, a transferência automática acordada inicia o implementador descrito
-abaixo.
+nesse fluxo o ClaudeBR pergunta qual implementador usar, como descrito abaixo.
 
-No modo **Claude + Codex**, a posição inicial roda numa sessão efêmera somente
-leitura, limitada a oito turnos e orçamento estimado de US$ 1,50. Cada uma das
-até cinco revisões usa uma sessão efêmera sem ferramentas, com um turno e teto
-de US$ 0,35. Esses limites pertencem ao perfil selecionado: com OmniRoute ativo,
-as chamadas são cobradas no gateway; com a assinatura ativa, usam a franquia da
-Anthropic. O acordo encerra antes do teto sempre que possível.
+No modo **Claude + Codex**, o cérebro principal — quem abre o debate — é
+escolhido pelo seletor **Cérebro**. Com **Claude**, a posição inicial roda numa
+sessão efêmera somente leitura, limitada a vinte turnos e orçamento estimado de
+US$ 1,50. Com **Codex**, a primeira rodada do Codex abre o debate com a posição
+inicial e o Claude passa a ser o respondente. Cada uma das até cinco réplicas
+usa uma sessão efêmera sem ferramentas, com um turno e teto de US$ 0,35; cada
+revisor selecionado usa a mesma política isolada com teto de US$ 0,25. Esses
+limites pertencem ao perfil selecionado: com OmniRoute ativo, as chamadas são
+cobradas no gateway; com a assinatura ativa, usam a franquia da Anthropic. O
+acordo encerra antes do teto sempre que possível.
 
 Endpoints privados e credenciais são removidos das mensagens de erro antes de
 serem gravadas ou exibidas. Resultados de ferramentas que tocam arquivos
@@ -383,14 +386,34 @@ instalado. **Padrão do Codex** respeita o modelo definido no `config.toml`; uma
 escolha explícita é guardada no navegador e aplicada aos próximos turnos, inclusive
 quando a thread vinculada à sessão do Claude é retomada.
 
-Nesse modo, o Claude primeiro investiga o projeto e formula uma posição sem
-editar arquivos. O Codex recebe a tarefa e essa posição, investiga o mesmo
-projeto em modo somente leitura e apresenta contrapontos. O diálogo pode durar
-até seis rodadas. A tarefa e a inspeção do projeto são enviadas ao Codex apenas
-na primeira; as demais rodadas trocam posições limitadas e não repetem
-ferramentas. Quando o Codex confirma explicitamente que concorda, o ClaudeBR
-seleciona o primeiro modelo disponível no registro do perfil OmniRoute, muda a
-interface para **Somente Claude** e inicia a implementação automaticamente.
+Nesse modo, o cérebro principal formula uma posição sem editar arquivos e
+sempre a encerra com um bloco delimitado `<plano-acordado>…</plano-acordado>`
+contendo o plano completo. O outro participante responde e só fecha com
+`CONSENSO: SIM` se concordar integralmente com esse bloco — um `SIM` sem bloco
+válido nunca encerra o debate, e emendas exigem `CONSENSO: NÃO`. O diálogo pode
+durar até seis rodadas; a tarefa e a inspeção do projeto são enviadas ao Codex
+apenas na primeira.
+
+Alcançado o consenso, os **Revisores** selecionados (0, 1 ou 2, do catálogo
+Claude/OmniRoute) rodam em sequência, cada um numa sessão efêmera sem
+ferramentas, e o parecer, o provedor, o modelo e o custo de cada um aparecem no
+histórico. Depois a interface pergunta como seguir: **implementar**, **abrir um
+novo debate** com os pareceres como contexto, ou **manter só o plano**. Se não
+houver acordo, o último plano válido fica guardado como um **rascunho sem
+consenso**, marcado com a rodada de origem — e só uma escolha explícita
+("Implementar rascunho sem consenso") o entrega a um implementador, com o aviso
+de que não houve acordo.
+
+Em qualquer caminho, implementar **para e pergunta** quem executa: aparece um
+cartão com os modelos prontos dos três grupos — assinatura, OmniRoute e Codex —
+e a opção **Só o plano, não implementar**. Nada é executado antes da sua
+escolha; recusar deixa o plano guardado sem gastar mais nenhuma cota.
+
+A assinatura aparece entre as opções, mas nunca como padrão: gastar a cota dela
+na execução é o que esvaziava o limite numa única sessão. O Codex implementa
+numa thread própria de escrita criada só depois do gate, com a política de
+permissão derivada do modo ativo — **Planejamento** recusa antes de criar a
+thread.
 
 A conversa visual permanece a mesma, mas cada provedor conserva uma sessão
 técnica separada. O destino recebe somente um handoff limitado e a ordem de
@@ -405,14 +428,15 @@ Codex efetivamente transmitir. Isso não expõe raciocínio interno oculto e pod
 variar conforme o modelo e a configuração. Comandos locais iniciados por `/`,
 como `/compact`, são tratados diretamente pelo Claude Code e não abrem debate.
 
-O Codex atua apenas como cérebro de análise: recebe sandbox somente leitura e
-política sem aprovação. Qualquer solicitação de comando privilegiado, alteração
-de arquivo ou permissão adicional feita por ele é negada pelo ClaudeBR.
-perguntas estruturadas (`mcpServer/elicitation/request`) de servidores MCP são
-mostradas no chat para o usuário responder ou recusar; elas não concedem acesso
-de escrita ao Codex.
-O implementador OmniRoute executa a solução pelo harness normal do Claude Code,
-passando pelo fluxo de permissões visível no chat.
+Durante o debate, o Codex recebe sandbox somente leitura e política sem
+aprovação: solicitações de comando, alteração de arquivo ou permissão são
+negadas pelo ClaudeBR, e só as perguntas estruturadas (`mcpServer/elicitation/request`)
+de servidores MCP são mostradas no chat para o usuário responder ou recusar.
+Quando escolhido como implementador, ele executa numa thread de implementação
+separada, com escrita no workspace e política derivada do modo ativo — cada
+pedido de aprovação segue o fluxo de permissões visível no chat. Os
+implementadores Claude/OmniRoute executam pelo harness normal do Claude Code,
+também passando pelo fluxo de permissões.
 
 Se o Codex não responder, o ClaudeBR desiste da requisição, encerra o processo do
 app-server e segue funcionando em **Somente Claude** — a interface nunca fica
@@ -422,6 +446,28 @@ que a busca termina. Um prompt enviado antes disso roda somente com o Claude e
 avisa no chat. A disponibilidade do Codex é medida uma única vez, na abertura do
 servidor: se ele estiver ausente ou travado nesse momento, reinicie o `claudebr`
 para tentar novamente depois de resolver o problema.
+
+### Consumo por mensagem
+
+Uma mensagem em modo consenso não é uma chamada de API: é a preparação, até
+cinco réplicas e, havendo acordo, a implementação — cada uma em sua própria
+sessão técnica. As sessões efêmeras não gravam transcript em
+`~/.claude/projects`, então não haveria como saber o que foram custando.
+
+Por isso cada rodada reporta o que gastou. Abaixo da resposta aparece um cartão
+recolhível com o custo parcial durante o debate e, ao final, o total da
+mensagem: `Custo do turno: US$ 1,42 · 6 rodadas · 191.532 tokens de contexto ·
+4.120 de saída`. O total é persistido no histórico e reaparece ao retomar a
+conversa; abra o cartão para ver rodada a rodada.
+
+Os valores vêm de `total_cost_usd` e `usage` do próprio Agent SDK. Numa
+assinatura eles são a medida do consumo, não uma cobrança.
+
+As réplicas rodam fora do harness do projeto — `systemPrompt` próprio,
+`settingSources: []`, nenhuma ferramenta e nenhum servidor MCP. Uma réplica é um
+único turno que só revê a posição já escrita: carregar CLAUDE.md, skills e
+plugins custava mais do que a própria réplica (12.381 tokens de contexto contra
+539 medidos neste projeto).
 
 ### Impeccable por projeto
 

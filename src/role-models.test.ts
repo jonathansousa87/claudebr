@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
   buildProviderModelCatalog,
+  chosenImplementer,
+  implementerChoices,
   parseLocalModels,
   publishPrimaryModels,
   readLocalModels,
@@ -286,5 +288,89 @@ describe('local model registry', () => {
     const entries = [{ id: 'deepseek', label: 'DeepSeek Flash V4' }]
 
     assert.deepEqual(parseLocalModels(serializeLocalModels(entries)).entries, entries)
+  })
+})
+
+describe('choosing who implements an agreed plan', () => {
+  const catalog = (): ProviderModelCatalog => ({
+    groups: [
+      {
+        providerId: 'primary',
+        providerLabel: 'Assinatura Anthropic',
+        role: 'subscription',
+        ready: true,
+        options: [
+          { providerId: 'primary', modelId: 'opus', label: 'Opus', source: 'sdk' },
+        ],
+      },
+      {
+        providerId: 'implementer',
+        providerLabel: 'Implementador econômico',
+        role: 'gateway',
+        ready: true,
+        options: [
+          { providerId: 'implementer', modelId: 'deepseek', label: 'DeepSeek Flash V4', source: 'local' },
+          { providerId: 'implementer', modelId: 'glm', label: 'GLM 5.1', source: 'local' },
+        ],
+      },
+    ],
+  })
+
+  const catalogWithCodex = () => ({
+    catalog: catalog(),
+    codexModels: [{ id: 'gpt-5.6', displayName: 'GPT-5.6' }],
+  })
+
+  test('offers the Claude SDK groups and the Codex app-server, qualified by runtime', () => {
+    assert.deepEqual(implementerChoices(catalogWithCodex()), [
+      {
+        runtime: 'claude',
+        providerId: 'primary',
+        modelId: 'opus',
+        label: 'Opus',
+        providerLabel: 'Assinatura Anthropic',
+      },
+      {
+        runtime: 'claude',
+        providerId: 'implementer',
+        modelId: 'deepseek',
+        label: 'DeepSeek Flash V4',
+        providerLabel: 'Implementador econômico',
+      },
+      {
+        runtime: 'claude',
+        providerId: 'implementer',
+        modelId: 'glm',
+        label: 'GLM 5.1',
+        providerLabel: 'Implementador econômico',
+      },
+      { runtime: 'codex', modelId: 'gpt-5.6', label: 'GPT-5.6', providerLabel: 'Codex' },
+    ])
+  })
+
+  test('lists the subscription only as one explicit option, never as a fallback', () => {
+    const choices = implementerChoices(catalogWithCodex())
+    assert.ok(choices.some(choice => choice.runtime === 'claude' && choice.providerId === 'primary'))
+    assert.ok(choices.some(choice => choice.runtime === 'codex'))
+  })
+
+  test('skips a profile that is not ready', () => {
+    const unavailable = catalog()
+    unavailable.groups[0]!.ready = false
+    unavailable.groups[1]!.ready = false
+    assert.deepEqual(implementerChoices({ catalog: unavailable, codexModels: [] }), [])
+  })
+
+  test('resolves the option the user picked', () => {
+    assert.equal(chosenImplementer(implementerChoices(catalogWithCodex()), { option: 2 })?.modelId, 'glm')
+  })
+
+  test('implements nothing when the user declines or answers with nonsense', () => {
+    const choices = implementerChoices(catalogWithCodex())
+    // Silence must never be read as consent to spend another model's quota.
+    assert.equal(chosenImplementer(choices, { choice: 'deny' }), undefined)
+    assert.equal(chosenImplementer(choices, {}), undefined)
+    assert.equal(chosenImplementer(choices, { option: 9 }), undefined)
+    assert.equal(chosenImplementer(choices, { option: -1 }), undefined)
   })
 })

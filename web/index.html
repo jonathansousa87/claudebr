@@ -154,11 +154,12 @@
                 <header>
                   <div>
                     <strong>Ações preparadas</strong>
-                    <span>Adicione uma instrução ao campo e ajuste antes de enviar.</span>
+                    <span>Anexe uma instrução ao envio, sem editar o texto da mensagem.</span>
                   </div>
                 </header>
                 <p class="prompt-library-status" id="prompt-library-status" role="status"></p>
               </section>
+              <div class="instruction-list hidden" id="instruction-list"></div>
               <div class="attachment-list hidden" id="attachment-list"></div>
               <label class="sr-only" for="prompt">Mensagem para o Claude</label>
               <textarea
@@ -194,6 +195,25 @@
                   <span>Codex</span>
                   <select id="codex-model-select">
                     <option value="">Padrão do Codex</option>
+                  </select>
+                </label>
+                <label class="composer-field composer-main-brain">
+                  <span>Cérebro</span>
+                  <select id="main-brain-select">
+                    <option value="claude">Claude</option>
+                    <option value="codex">Codex</option>
+                  </select>
+                </label>
+                <label class="composer-field composer-reviewer">
+                  <span>Revisor 1</span>
+                  <select id="reviewer-1-select">
+                    <option value="">Nenhum</option>
+                  </select>
+                </label>
+                <label class="composer-field composer-reviewer">
+                  <span>Revisor 2</span>
+                  <select id="reviewer-2-select">
+                    <option value="">Nenhum</option>
                   </select>
                 </label>
               </div>

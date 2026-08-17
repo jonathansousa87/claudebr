@@ -6,15 +6,18 @@ import { PassThrough } from 'node:stream'
 import type { AddressInfo } from 'node:net'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { CodexAppServer, type CodexTurnResult } from './codex-app-server.js'
+import { validatePlanBlock, type ImplementationArtifact } from './consensus-debate.js'
 import { MemoryTranslationCache } from './translation-cache.js'
 import { MemoryWorkflowSessionStore } from './workflow-sessions.js'
 import {
   createWebServer,
   runConsensusDebate,
+  codexImplementationPolicy,
   type ConsensusDebate,
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
   codexElicitationResult,
+  composeTurnPrompt,
   consensusPreparationPrompt,
   editPreview,
   parseAttachments,
@@ -62,6 +65,51 @@ describe('Claude and Codex orchestration', () => {
       action: 'accept',
       content: null,
     })
+  })
+
+  test('composes an unlabeled task when no instruction cards are selected', () => {
+    // The most important regression: a turn without a card must be
+    // byte-identical to the raw translated task, with no label attached.
+    assert.equal(
+      composeTurnPrompt({ instructions: [], task: 'Corrija o redirecionamento do login.' }),
+      'Corrija o redirecionamento do login.',
+    )
+  })
+
+  test('puts instruction cards before the task, both under their own label', () => {
+    const prompt = composeTurnPrompt({
+      instructions: ['Do not implement yet.', 'Run the tests after each slice.'],
+      task: 'Corrija o redirecionamento do login.',
+    })
+
+    assert.equal(
+      prompt,
+      'INSTRUÇÕES SELECIONADAS:\nDo not implement yet.\n\nRun the tests after each slice.\n\n' +
+        'TAREFA DO USUÁRIO:\nCorrija o redirecionamento do login.',
+    )
+  })
+
+  test('drops blank instructions instead of leaving an empty block', () => {
+    assert.equal(
+      composeTurnPrompt({ instructions: ['  ', ''], task: 'Tarefa.' }),
+      'Tarefa.',
+    )
+  })
+
+  test('keeps the consensus preamble unlabeled without instruction cards', () => {
+    const prompt = consensusPreparationPrompt('Revise as alterações atuais.')
+
+    assert.match(prompt, /TAREFA DO USUÁRIO:\nRevise as alterações atuais\./)
+    assert.equal(prompt.includes('INSTRUÇÕES SELECIONADAS:'), false)
+  })
+
+  test('puts instruction cards ahead of the task inside the consensus preamble', () => {
+    const prompt = consensusPreparationPrompt('Revise as alterações atuais.', ['Do not implement yet.'])
+
+    const instructionsAt = prompt.indexOf('INSTRUÇÕES SELECIONADAS:')
+    const taskAt = prompt.indexOf('TAREFA DO USUÁRIO:')
+    assert.ok(instructionsAt > -1 && instructionsAt < taskAt)
+    assert.match(prompt, /INSTRUÇÕES SELECIONADAS:\nDo not implement yet\.\n\nTAREFA DO USUÁRIO:/)
   })
 })
 
@@ -438,6 +486,8 @@ async function withServer(overrides: Partial<Parameters<typeof createWebServer>[
       startOrResumeThread: async () => 'codex-thread-test',
       runTurn: async () => codexTurn(''),
       close: () => undefined,
+      startImplementationThread: async () => 'thread-implementacao',
+      runImplementationTurn: async () => codexTurn('Implementação concluída.'),
     }),
     ...overrides,
   })
@@ -453,6 +503,15 @@ async function withServer(overrides: Partial<Parameters<typeof createWebServer>[
 
 function codexTurn(text: string): CodexTurnResult {
   return { text, reasoning: '', rawReasoning: '', status: 'completed' }
+}
+
+/**
+ * The closing protocol rejects implicit consensus: the main brain's position
+ * must carry the delimited <plano-acordado> block for a CONSENSO: SIM to close.
+ * Fixtures that reach agreement wrap their Claude positions with it.
+ */
+function comPlano(text: string): string {
+  return `${text}\n\n<plano-acordado>\n${text}\n</plano-acordado>`
 }
 
 describe('browser module allowlist', () => {
@@ -512,11 +571,11 @@ function recordedDebate(
       cache: new MemoryTranslationCache(),
       sessionId: 'sessao-claude',
       prompt: 'Revise as alterações atuais.',
-      claudePosition: 'Posição inicial do Claude.',
+      claudePosition: comPlano('Posição inicial do Claude.'),
       runClaudeRound: async (prompt, policy) => {
         claudePrompts.push(prompt)
         claudePolicies.push(policy)
-        return `Posição revisada ${claudePrompts.length}`
+        return comPlano(`Posição revisada ${claudePrompts.length}`)
       },
       emit: event => {
         if (event.type === 'consensus') phases.push(String(event.phase))
@@ -567,6 +626,11 @@ describe('Claude and Codex consensus loop', () => {
       assert.equal(policy?.maxTurns, 1)
       assert.equal(policy?.effort, 'low')
       assert.ok((policy?.maxBudgetUsd ?? Infinity) <= 0.35)
+      // A one-turn, tool-free rebuttal has no use for CLAUDE.md, project
+      // settings or the Claude Code preset, and they cost more than the
+      // rebuttal itself.
+      assert.equal(policy?.harness, 'isolated')
+      assert.match(String(policy?.systemPrompt), /engenheir/i)
     }
   })
 
@@ -583,6 +647,49 @@ describe('Claude and Codex consensus loop', () => {
     assert.match(recorded.codexPrompts[1] ?? '', /não use ferramentas/i)
     assert.ok((recorded.claudePrompts[0]?.length ?? Infinity) < 10_000)
     assert.ok((recorded.codexPrompts[1]?.length ?? Infinity) < 10_000)
+  })
+
+  test('sends the selected instructions to Codex once, and to every rebuttal, ahead of the task', async () => {
+    const recorded = recordedDebate(['Ainda discordo.\nCONSENSO: NÃO', 'Concordo.\nCONSENSO: SIM'], {
+      instructions: ['Do not implement yet.'],
+    })
+
+    await runConsensusDebate(recorded.debate)
+
+    // Codex only receives the task (and therefore the instructions bound to
+    // it) on round 1: later rounds already hold both in the thread.
+    const instructionsAt = (recorded.codexPrompts[0] ?? '').indexOf('INSTRUÇÕES SELECIONADAS:')
+    const codexTaskAt = (recorded.codexPrompts[0] ?? '').indexOf('Tarefa original do usuário:')
+    assert.ok(instructionsAt > -1 && instructionsAt < codexTaskAt, recorded.codexPrompts[0])
+    assert.match(recorded.codexPrompts[0] ?? '', /INSTRUÇÕES SELECIONADAS:\nDo not implement yet\./)
+    assert.equal((recorded.codexPrompts[1] ?? '').includes('INSTRUÇÕES SELECIONADAS:'), false)
+
+    for (const prompt of recorded.claudePrompts) {
+      const at = prompt.indexOf('INSTRUÇÕES SELECIONADAS:')
+      const taskAt = prompt.indexOf('TAREFA ORIGINAL:')
+      assert.ok(at > -1 && at < taskAt, prompt)
+    }
+  })
+
+  test('a long instruction does not crowd out the task, each with its own limit', async () => {
+    const longInstruction = 'restrição '.repeat(1_000)
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], { instructions: [longInstruction] })
+
+    await runConsensusDebate(recorded.debate)
+
+    const prompt = recorded.codexPrompts[0] ?? ''
+    assert.match(prompt, /Tarefa original do usuário:\nRevise as alterações atuais\./)
+    assert.ok(prompt.length < 10_000)
+  })
+
+  test('a debate without instructions produces exactly the prompts of today', async () => {
+    const recorded = recordedDebate(['Ainda discordo.\nCONSENSO: NÃO', 'Concordo.\nCONSENSO: SIM'])
+
+    await runConsensusDebate(recorded.debate)
+
+    for (const prompt of [...recorded.codexPrompts, ...recorded.claudePrompts]) {
+      assert.equal(prompt.includes('INSTRUÇÕES SELECIONADAS'), false)
+    }
   })
 
   test('resumes the Codex thread already mapped to the Claude session', async () => {
@@ -628,7 +735,7 @@ describe('Claude and Codex consensus loop', () => {
     const running = await withServer({
       workflowStore: store,
       createQuery: scriptedQuery(
-        () => [assistantText('sessao-efemera', 'Posição inicial.'), successResult('sessao-efemera')],
+        () => [assistantText('sessao-efemera', comPlano('Posição inicial.')), successResult('sessao-efemera')],
         captured,
       ),
       fetchClaudeCatalog: async () => ({
@@ -641,6 +748,8 @@ describe('Claude and Codex consensus loop', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
     })
     try {
@@ -649,26 +758,32 @@ describe('Claude and Codex consensus loop', () => {
         if (state.status !== 'checking') break
         await new Promise(resolve => setImmediate(resolve))
       }
-      const events = await fetch(`${running.origin}/api/turn`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
           prompt: 'Planeje a correção.',
           providerId: 'primary',
           modelId: 'opus',
           consensus: true,
           codexModel: 'codex-reviewer',
-        }),
-      }).then(readStream)
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { choice: 'deny' }
+            : undefined,
+      )
 
       assert.equal(captured.length, 1)
       assert.equal(captured[0]?.options.persistSession, false)
       assert.equal(captured[0]?.options.resume, undefined)
-      assert.equal(captured[0]?.options.maxTurns, 8)
+      assert.equal(captured[0]?.options.maxTurns, 20)
       assert.equal(captured[0]?.options.maxBudgetUsd, 1.5)
       assert.equal(captured[0]?.options.effort, 'medium')
       assert.equal((captured[0]?.options.tools as string[]).includes('Bash'), false)
       assert.equal((captured[0]?.options.tools as string[]).includes('Edit'), false)
+      // The preparation keeps the project harness: it is the round that is
+      // allowed to look at the repository.
+      assert.deepEqual(captured[0]?.options.settingSources, ['user', 'project', 'local'])
 
       const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
       const state = await store.loadConversation(conversationId)
@@ -679,14 +794,14 @@ describe('Claude and Codex consensus loop', () => {
     }
   })
 
-  test('automatically hands an agreed plan to the first ready OmniRoute implementer', async () => {
+  test('asks who implements an agreed plan and hands it to the chosen model', async () => {
     const captured: CapturedTurn[] = []
     const store = new MemoryWorkflowSessionStore()
     const running = await withServer({
       workflowStore: store,
       createQuery: scriptedQuery(
         () => captured.length === 1
-          ? [assistantText('sessao-planejamento', 'Plano inicial.'), successResult('sessao-planejamento')]
+          ? [assistantText('sessao-planejamento', comPlano('Plano inicial.')), successResult('sessao-planejamento')]
           : [assistantText('sessao-deepseek', 'Implementação concluída.'), successResult('sessao-deepseek')],
         captured,
       ),
@@ -708,6 +823,8 @@ describe('Claude and Codex consensus loop', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
     })
     try {
@@ -716,18 +833,37 @@ describe('Claude and Codex consensus loop', () => {
         if (state.status !== 'checking') break
         await new Promise(resolve => setImmediate(resolve))
       }
-      const events = await fetch(`${running.origin}/api/turn`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
           prompt: 'Planeje e implemente a correção.',
           providerId: 'primary',
           modelId: 'opus',
           consensus: true,
           codexModel: 'codex-reviewer',
-        }),
-      }).then(readStream)
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { option: 1 }
+            : undefined,
+      )
 
+      const question = events.find(
+        event => event.type === 'interaction' && event.kind === 'implementer_choice',
+      )
+      assert.ok(question, 'the plan must not start implementing on its own')
+      // The aggregate implementer catalog now spans the Claude SDK groups and
+      // the Codex app-server, each qualified by runtime.
+      assert.deepEqual(
+        (question?.options as Array<{ label: string; providerLabel: string }>).map(
+          option => `${option.providerLabel} / ${option.label}`,
+        ),
+        [
+          'Assinatura Anthropic / Opus',
+          'Implementador econômico / DeepSeek Flash V4',
+          'Codex / Codex reviewer',
+        ],
+      )
       assert.equal(captured.length, 2)
       assert.equal(captured[0]?.options.persistSession, false)
       assert.equal(captured[1]?.options.model, 'deepseek')
@@ -751,11 +887,11 @@ describe('Claude and Codex consensus loop', () => {
     }
   })
 
-  test('does not fall back to the subscription when consensus has no ready implementer', async () => {
+  test('offers the subscription only as an explicit choice, never as a fallback', async () => {
     const captured: CapturedTurn[] = []
     const running = await withServer({
       createQuery: scriptedQuery(
-        () => [assistantText('sessao-planejamento', 'Plano inicial.'), successResult('sessao-planejamento')],
+        () => [assistantText('sessao-planejamento', comPlano('Plano inicial.')), successResult('sessao-planejamento')],
         captured,
       ),
       fetchClaudeCatalog: async () => ({
@@ -768,6 +904,8 @@ describe('Claude and Codex consensus loop', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
     })
     try {
@@ -776,15 +914,454 @@ describe('Claude and Codex consensus loop', () => {
         if (state.status !== 'checking') break
         await new Promise(resolve => setImmediate(resolve))
       }
-      const events = await fetch(`${running.origin}/api/turn`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: 'Planeje.', providerId: 'primary', modelId: 'opus', consensus: true }),
-      }).then(readStream)
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Planeje.', providerId: 'primary', modelId: 'opus', consensus: true },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { choice: 'deny' }
+            : undefined,
+      )
 
+      // Without a ready OmniRoute profile the subscription still appears among
+      // the choices, but declining leaves the plan unimplemented: no leg is
+      // opened and no execution quota is spent. Nothing falls back silently.
       assert.equal(captured.length, 1)
       assert.ok(events.some(event =>
-        event.type === 'consensus' && event.phase === 'implementation_unavailable'))
+        event.type === 'consensus' && event.phase === 'implementation_declined'))
+      assert.equal(events.some(event => event.type === 'provider_transfer'), false)
+      const done = events.find(event => event.type === 'done')
+      assert.notEqual(done?.providerId, 'implementer')
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('the agreed-plan closing protocol', () => {
+  test('a CONSENSO: SIM without a valid block never closes the debate', async () => {
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      claudePosition: 'Posição sem bloco.',
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    // Round 1 acceptance is rejected; round 2 re-prepares with a block and closes.
+    assert.ok(recorded.phases.includes('plan_invalid'))
+    assert.deepEqual(result, { outcome: 'reached', round: 2 })
+    assert.equal(recorded.claudePrompts.length, 1)
+  })
+
+  test('an oversized block is rejected, never truncated silently', async () => {
+    const oversized = `<plano-acordado>\n${'plano '.repeat(9_000)}\n</plano-acordado>`
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      claudePosition: `Posição.\n\n${oversized}`,
+    })
+
+    await runConsensusDebate(recorded.debate)
+
+    assert.ok(recorded.phases.includes('plan_invalid'))
+    assert.equal(recorded.phases.includes('reached'), false)
+  })
+
+  test('validatePlanBlock only accepts a delimited, closed, non-empty block', () => {
+    assert.deepEqual(validatePlanBlock(''), { ok: false, reason: 'missing' })
+    assert.deepEqual(validatePlanBlock('sem bloco'), { ok: false, reason: 'missing' })
+    assert.deepEqual(validatePlanBlock('<plano-acordado>aberto'), { ok: false, reason: 'malformed' })
+    assert.deepEqual(validatePlanBlock('<plano-acordado>\n</plano-acordado>'), { ok: false, reason: 'malformed' })
+    assert.deepEqual(validatePlanBlock('<plano-acordado>\nPlano.\n</plano-acordado>'), {
+      ok: true,
+      plan: 'Plano.',
+    })
+  })
+
+  test('agreement emits a consensus_plan and hands the artifact to the caller', async () => {
+    const artifacts: ImplementationArtifact[] = []
+    const plans: Array<Record<string, unknown>> = []
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      onArtifact: artifact => artifacts.push(artifact),
+      emit: event => {
+        if (event.type === 'consensus') recorded.phases.push(String(event.phase))
+        if (event.type === 'consensus_plan') plans.push(event)
+      },
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(result, { outcome: 'reached', round: 1 })
+    assert.deepEqual(artifacts, [{ kind: 'agreed-plan', plan: 'Posição inicial do Claude.' }])
+    assert.equal(plans[0]?.round, 1)
+    assert.equal(plans[0]?.plan, 'Posição inicial do Claude.')
+  })
+
+  test('an impasse preserves the last valid block as a non-consensus draft', async () => {
+    const artifacts: ImplementationArtifact[] = []
+    const drafts: Array<Record<string, unknown>> = []
+    const recorded = recordedDebate(['Ainda discordo.\nCONSENSO: NÃO'], {
+      onArtifact: artifact => artifacts.push(artifact),
+      emit: event => {
+        if (event.type === 'consensus') recorded.phases.push(String(event.phase))
+        if (event.type === 'consensus_draft') drafts.push(event)
+      },
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(result, { outcome: 'impasse', rounds: 6 })
+    assert.equal(drafts.length, 1)
+    assert.equal(drafts[0]?.state, 'not_agreed')
+    assert.equal(drafts[0]?.roundOfOrigin, 1)
+    assert.equal(drafts[0]?.plan, 'Posição inicial do Claude.')
+    assert.deepEqual(artifacts, [{
+      kind: 'unagreed-draft',
+      plan: 'Posição inicial do Claude.',
+      roundOfOrigin: 1,
+      subsequentPositions: [],
+    }])
+  })
+
+  test('an impasse without any valid block produces no draft at all', async () => {
+    const artifacts: ImplementationArtifact[] = []
+    const recorded = recordedDebate(['Ainda discordo.\nCONSENSO: NÃO'], {
+      claudePosition: 'Posição sem bloco.',
+      runClaudeRound: async () => 'Réplica sem bloco.',
+      onArtifact: artifact => artifacts.push(artifact),
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(result, { outcome: 'impasse', rounds: 6 })
+    assert.deepEqual(artifacts, [])
+  })
+
+  test('leader codex: the Codex opens the debate and Claude is the respondente', async () => {
+    const recorded = recordedDebate([
+      'Posição do Codex.\n\n<plano-acordado>\nPlano do Codex.\n</plano-acordado>\nCONSENSO: NÃO',
+    ], {
+      leader: 'codex',
+      runClaudeRound: async () => 'Aceito o plano.\nCONSENSO: SIM',
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(result, { outcome: 'reached', round: 2 })
+    assert.deepEqual(recorded.phases, ['started', 'codex', 'claude', 'reached', 'ready'])
+    // The Codex opening must not reference a Claude position that does not exist.
+    assert.doesNotMatch(recorded.codexPrompts[0] ?? '', /Posição mais recente do Claude/)
+    assert.match(recorded.codexPrompts[0] ?? '', /Abra o debate/i)
+    assert.equal(recorded.claudePrompts.length, 1)
+  })
+})
+
+describe('codex implementation policy mapping', () => {
+  test('maps each permission mode explicitly and refuses plan mode', () => {
+    assert.deepEqual(codexImplementationPolicy('default'), {
+      approvalPolicy: 'on-request',
+      sandboxPolicy: { type: 'workspace-write', networkAccess: true },
+    })
+    assert.deepEqual(codexImplementationPolicy('acceptEdits'), {
+      approvalPolicy: 'on-request',
+      sandboxPolicy: { type: 'workspace-write', networkAccess: true },
+    })
+    assert.deepEqual(codexImplementationPolicy('auto'), {
+      approvalPolicy: 'never',
+      sandboxPolicy: { type: 'workspace-write', networkAccess: true },
+    })
+    assert.throws(() => codexImplementationPolicy('plan'), /Planejamento/)
+  })
+})
+
+describe('reviewers and the post-consensus gate', () => {
+  // The preparation (call 0) and the re-debate preparation (call 3) carry the
+  // plan block so the debate can actually close; the rest are plain texts.
+  async function reviewerServer(captured: CapturedTurn[]) {
+    let calls = 0
+    const running = await withServer({
+      createQuery: scriptedQuery(() => {
+        const call = calls++
+        const text = call === 0 || call === 3 ? comPlano('Plano inicial.') : 'Resposta da rodada.'
+        return [assistantText('sess-review', text), successResult('sess-review')]
+      }, captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const state = await running.get('/api/codex').then(response => response.json())
+      if (state.status !== 'checking') break
+      await new Promise(resolveTick => setImmediate(resolveTick))
+    }
+    return running
+  }
+
+  const reviewersBody = [
+    { providerId: 'primary', modelId: 'opus' },
+    { providerId: 'implementer', modelId: 'deepseek' },
+  ]
+
+  test('reviewers run sequentially after consensus and the gate decides', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await reviewerServer(captured)
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e revise.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          reviewers: reviewersBody,
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'review_decision') return { option: 0 }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 0 }
+          return undefined
+        },
+      )
+
+      assert.equal(events.filter(event => event.type === 'review').length, 4)
+      assert.ok(events.some(event =>
+        event.type === 'interaction' && event.kind === 'review_decision'))
+      // preparation + 2 reviewers + implementation on the picked model.
+      assert.equal(captured.length, 4)
+      assert.equal(captured[1]?.options.model, 'opus')
+      assert.equal(captured[2]?.options.model, 'deepseek')
+      assert.equal(captured[1]?.options.persistSession, false)
+      assert.deepEqual(captured[1]?.options.tools, [])
+      assert.equal(captured[3]?.options.model, 'opus')
+      assert.notEqual(captured[3]?.options.persistSession, false)
+      assert.ok(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementing'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('the gate can keep the plan unimplemented after the reviews', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await reviewerServer(captured)
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e revise.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          reviewers: reviewersBody,
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'review_decision'
+            ? { option: 2 }
+            : undefined,
+      )
+
+      assert.ok(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementation_declined'))
+      // Only the preparation and the two reviewers ran: no implementer choice,
+      // no execution round.
+      assert.equal(captured.length, 3)
+      assert.equal(events.some(event => event.type === 'provider_transfer'), false)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('the gate can reopen the debate with the pareceres as context', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await reviewerServer(captured)
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e revise.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          reviewers: reviewersBody,
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'review_decision') return { option: 1 }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { choice: 'deny' }
+          return undefined
+        },
+      )
+
+      assert.ok(events.some(event =>
+        event.type === 'consensus' && event.phase === 're_debate'))
+      // preparation + 2 reviewers + the re-debate preparation.
+      assert.equal(captured.length, 4)
+      const secondPrep = await capturedPromptText(captured[3])
+      assert.match(secondPrep, /PARECERES DOS REVISORES:/)
+      assert.match(secondPrep, /Revisor 1/)
+      assert.match(secondPrep, /Revisor 2/)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('the non-consensus draft reaches an implementer only by explicit choice', () => {
+  test('an impasse offers the draft and the explicit choice delivers it with the marker', async () => {
+    const captured: CapturedTurn[] = []
+    let calls = 0
+    const running = await withServer({
+      createQuery: scriptedQuery(() => {
+        const call = calls++
+        if (call === 0) {
+          return [assistantText('sess-p', comPlano('Plano inicial.')), successResult('sess-p')]
+        }
+        if (call === 6) {
+          return [assistantText('sess-i', 'Implementação do rascunho.'), successResult('sess-i')]
+        }
+        return [assistantText('sess-r', 'Réplica técnica.'), successResult('sess-r')]
+      }, captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Ainda discordo.\nCONSENSO: NÃO'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje a correção.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'draft_choice') return { option: 0 }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 0 }
+          return undefined
+        },
+      )
+
+      const draft = events.find(event => event.type === 'consensus_draft')
+      assert.ok(draft, 'the impasse must preserve the last valid block as a draft')
+      assert.equal(draft?.roundOfOrigin, 1)
+      assert.equal(draft?.state, 'not_agreed')
+      assert.ok(events.some(event =>
+        event.type === 'interaction' && event.kind === 'draft_choice'))
+      // preparation + 5 rebuttals + the implementation round.
+      assert.equal(captured.length, 7)
+      const implementationPrompt = await capturedPromptText(captured[6])
+      assert.match(implementationPrompt, /RASCUNHO SEM CONSENSO/)
+      assert.match(implementationPrompt, /IMPORTANTE/)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('the Codex implements on its own runtime', () => {
+  test('starts a fresh writable thread only after the gate and delivers the plan', async () => {
+    const captured: CapturedTurn[] = []
+    let implementationThreads = 0
+    const implementationPrompts: string[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-p', comPlano('Plano inicial.')), successResult('sess-p')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'gpt-5.6', displayName: 'GPT-5.6', isDefault: true }],
+        startOrResumeThread: async () => 'thread-debate',
+        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => {
+          implementationThreads += 1
+          return 'thread-implementacao'
+        },
+        runImplementationTurn: async (_threadId, prompt) => {
+          implementationPrompts.push(String(prompt))
+          return codexTurn('Implementação concluída.')
+        },
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'gpt-5.6',
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { option: 2 }
+            : undefined,
+      )
+
+      // choices: 0 = Assinatura/Opus, 1 = Implementador/DeepSeek, 2 = Codex/GPT-5.6.
+      assert.equal(implementationThreads, 1)
+      assert.equal(implementationPrompts.length, 1)
+      assert.match(implementationPrompts[0] ?? '', /PLANO ACORDADO:/)
+      assert.match(implementationPrompts[0] ?? '', /Plano inicial\./)
+      const implementing = events.find(event =>
+        event.type === 'consensus' && event.phase === 'implementing')
+      assert.equal(implementing?.runtime, 'codex')
+      assert.equal(implementing?.modelId, 'gpt-5.6')
+      // The debate thread itself stays untouched: only the new thread is writable.
+      assert.equal(captured.length, 1)
     } finally {
       await running.close()
     }
@@ -980,6 +1557,8 @@ describe('web server startup with a broken Codex', () => {
         startOrResumeThread: async () => 'codex-thread-1',
         runTurn: async () => codexTurn(''),
         close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
     })
     try {
@@ -1334,7 +1913,7 @@ function assistantText(sessionId: string, text: string, outputTokens = 20) {
   }
 }
 
-function successResult(sessionId: string, outputTokens = 20) {
+function successResult(sessionId: string, outputTokens = 20, costUsd = 0.25) {
   return {
     type: 'result',
     subtype: 'success',
@@ -1342,7 +1921,39 @@ function successResult(sessionId: string, outputTokens = 20) {
     uuid: `r-${sessionId}`,
     is_error: false,
     result: 'ok',
-    usage: { output_tokens: outputTokens },
+    total_cost_usd: costUsd,
+    usage: {
+      input_tokens: 5,
+      cache_creation_input_tokens: 1_000,
+      cache_read_input_tokens: 2_000,
+      output_tokens: outputTokens,
+    },
+  }
+}
+
+function errorResult(
+  sessionId: string,
+  subtype: 'error_max_turns' | 'error_max_budget_usd' | 'error_during_execution',
+  costUsd = 0.48,
+) {
+  return {
+    type: 'result',
+    subtype,
+    session_id: sessionId,
+    uuid: `r-${sessionId}`,
+    is_error: true,
+    num_turns: 8,
+    stop_reason: null,
+    total_cost_usd: costUsd,
+    usage: {
+      input_tokens: 5,
+      cache_creation_input_tokens: 200_000,
+      cache_read_input_tokens: 316_000,
+      output_tokens: 5_335,
+    },
+    modelUsage: {},
+    permission_denials: [],
+    errors: [`Reached maximum number of turns (8)`],
   }
 }
 
@@ -1358,6 +1969,43 @@ async function readStream(response: Response): Promise<Array<Record<string, unkn
         return []
       }
     })
+}
+
+/** Reads the turn stream as it arrives so a pending interaction can be answered. */
+async function turnAnsweringInteractions(
+  origin: string,
+  body: Record<string, unknown>,
+  answer: (event: Record<string, unknown>) => Record<string, unknown> | undefined,
+): Promise<Array<Record<string, unknown>>> {
+  const response = await fetch(`${origin}/api/turn`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  const events: Array<Record<string, unknown>> = []
+  let buffer = ''
+  for (;;) {
+    const chunk = await reader.read()
+    if (chunk.done) break
+    buffer += decoder.decode(chunk.value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line) continue
+      const event = JSON.parse(line) as Record<string, unknown>
+      events.push(event)
+      const reply = answer(event)
+      if (!reply) continue
+      await fetch(`${origin}/api/interactions/${String(event.id)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(reply),
+      })
+    }
+  }
+  return events
 }
 
 async function withSwitchingServer(script: () => Array<Record<string, unknown>>) {
@@ -1438,6 +2086,8 @@ describe('provider switching inside one conversation', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Acordado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
     })
     try {
@@ -1452,17 +2102,19 @@ describe('provider switching inside one conversation', () => {
       }).then(readStream)
       const conversationId = String(first.find(event => event.type === 'done')?.conversationId)
 
-      generatedText = 'Posição efêmera.'
+      generatedText = comPlano('Posição efêmera.')
       generatedSession = 'sess-ephemeral'
-      const secondResponse = await fetch(`${running.origin}/api/turn`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
+      await turnAnsweringInteractions(
+        running.origin,
+        {
           prompt: 'Continue a partir da decisão anterior.', conversationId,
           providerId: 'primary', consensus: true, codexModel: 'reviewer',
-        }),
-      })
-      assert.equal(secondResponse.status, 200, await secondResponse.clone().text())
-      await readStream(secondResponse)
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { choice: 'deny' }
+            : undefined,
+      )
 
       assert.equal(captured.length, 2)
       const prompt = await capturedPromptText(captured[1])
@@ -1724,6 +2376,524 @@ describe('OmniRoute model registry over HTTP', () => {
       })
       assert.equal(ok.status, 200)
       assert.deepEqual(saved, [[{ id: 'deepseek', label: 'DeepSeek' }]])
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+async function withConsensusServer(
+  captured: CapturedTurn[],
+  codexVerdict: string,
+  store = new MemoryWorkflowSessionStore(),
+) {
+  const running = await withServer({
+    workflowStore: store,
+    createQuery: scriptedQuery(
+      () => [assistantText('sessao-consenso', 'Posição técnica.'), successResult('sessao-consenso', 20, 0.4)],
+      captured,
+    ),
+    fetchClaudeCatalog: async () => ({
+      commands: [],
+      models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+    }),
+    validateProviderProfiles: async () => ({
+      primary: { id: 'primary', ready: true },
+      implementer: { id: 'implementer', ready: false },
+    }),
+    probeClaudeProfile: async () => ({ commands: [], models: [] }),
+    readImplementerModels: async () => ({ entries: [] }),
+    createCodex: () => ({
+      probe: async () => ({ available: true }),
+      listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+      startOrResumeThread: async () => 'thread-1',
+      runTurn: async () => codexTurn(codexVerdict),
+      close: () => undefined,
+      startImplementationThread: async () => 'thread-implementacao',
+      runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+    }),
+  })
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const state = await running.get('/api/codex').then(response => response.json())
+    if (state.status !== 'checking') break
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const run = () =>
+    fetch(`${running.origin}/api/turn`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Planeje a correção.',
+        providerId: 'primary',
+        modelId: 'opus',
+        consensus: true,
+        codexModel: 'codex-reviewer',
+      }),
+    }).then(readStream)
+  return { ...running, run, store }
+}
+
+describe('a round capped by its own policy degrades instead of failing the turn', () => {
+  function consensusServerWithScript(
+    captured: CapturedTurn[],
+    script: (callIndex: number) => Array<Record<string, unknown>>,
+  ) {
+    let calls = 0
+    return withServer({
+      createQuery: scriptedQuery(() => script(calls++), captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: false },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+  }
+
+  async function waitForCodex(running: RunningServer) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const state = await running.get('/api/codex').then(response => response.json())
+      if (state.status !== 'checking') break
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+
+  test('hitting maxTurns on the preparation keeps whatever position was already produced', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await consensusServerWithScript(captured, () => [
+      assistantText('sess-1', comPlano('Posição técnica parcial já suficiente para debater.')),
+      errorResult('sess-1', 'error_max_turns'),
+    ])
+    try {
+      await waitForCodex(running)
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Investigue o projeto inteiro.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { choice: 'deny' }
+            : undefined,
+      )
+
+      // The turn cap must not be treated as a crash: no failure card, and
+      // the debate proceeds with the partial position already produced.
+      assert.equal(events.some(event => event.type === 'provider_failure'), false)
+      assert.equal(captured.length, 1, 'the capped round must not be silently retried')
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
+      assert.ok(
+        events.some(event => event.type === 'status' && /limite/i.test(String(event.text))),
+        'the user must see that the round stopped at its own limit, not silence',
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a genuine execution error still fails the turn', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await consensusServerWithScript(captured, () => [
+      assistantText('sess-1', 'Investigando…'),
+      errorResult('sess-1', 'error_during_execution'),
+    ])
+    try {
+      await waitForCodex(running)
+      const events = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Investigue o projeto inteiro.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        }),
+      }).then(readStream)
+
+      const failure = events.find(event => event.type === 'provider_failure')
+      assert.ok(failure, 'a real execution error must still surface as a failure')
+      assert.equal(failure?.category, 'error_during_execution')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a round capped with no usable text yet tells the user instead of finishing in silence', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await consensusServerWithScript(captured, () => [errorResult('sess-1', 'error_max_turns')])
+    try {
+      await waitForCodex(running)
+      const events = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Investigue o projeto inteiro.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        }),
+      }).then(readStream)
+
+      assert.equal(events.some(event => event.type === 'provider_failure'), false)
+      assert.ok(
+        events.some(event => event.type === 'consensus' && event.phase === 'preparation_incomplete'),
+      )
+      assert.equal(events.some(event => event.type === 'codex_message'), false, 'Codex must not be invoked')
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('the agreed plan waits for a chosen implementer', () => {
+  test('leaves the plan unimplemented when the user declines', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => [assistantText('sessao-planejamento', comPlano('Plano inicial.')), successResult('sessao-planejamento')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje a correção.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { choice: 'deny' }
+            : undefined,
+      )
+
+      // Only the preparation ran: declining must not spend another quota.
+      assert.equal(captured.length, 1)
+      assert.ok(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementation_declined'))
+      assert.equal(events.some(event => event.type === 'provider_transfer'), false)
+      const done = events.find(event => event.type === 'done')
+      assert.notEqual(done?.providerId, 'implementer')
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+function fakeTranslateFetch(calls: string[]): typeof fetch {
+  return (async (_url, init) => {
+    const body = init?.body as URLSearchParams
+    const q = body.get('q') ?? ''
+    calls.push(q)
+    return new Response(JSON.stringify([[[`PT-EN(${q})`]]]), { status: 200 })
+  }) as typeof fetch
+}
+
+describe('prompt library cards stay out of translation and out of the textbox', () => {
+  test('sends only the translated task to the translator, never an instruction card', async () => {
+    const captured: CapturedTurn[] = []
+    const translateCalls: string[] = []
+    const running = await withServer({
+      translate: true,
+      translateFetch: fakeTranslateFetch(translateCalls),
+      createQuery: scriptedQuery(() => [assistantText('sess-1', 'ok'), successResult('sess-1')], captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Corrija o redirecionamento do login.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: false,
+          instructions: [
+            { title: 'Planejar com consenso', prompt: 'Do not implement yet. Read the docs first.' },
+          ],
+        }),
+      }).then(readStream)
+
+      assert.ok(translateCalls.length > 0, 'the translator must still run for the user text')
+      assert.ok(
+        translateCalls.every(call => !call.includes('Do not implement yet')),
+        'an instruction card must never reach the translator',
+      )
+      assert.ok(translateCalls.some(call => call === 'Corrija o redirecionamento do login.'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('puts the instruction card ahead of the translated task, in its own block', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      translate: true,
+      translateFetch: fakeTranslateFetch([]),
+      createQuery: scriptedQuery(() => [assistantText('sess-1', 'ok'), successResult('sess-1')], captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Corrija o bug.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: false,
+          instructions: [{ title: 'Card', prompt: 'Do not implement yet.' }],
+        }),
+      }).then(readStream)
+
+      const prompt = await capturedPromptText(captured[0])
+      assert.equal(
+        prompt,
+        'INSTRUÇÕES SELECIONADAS:\nDo not implement yet.\n\n' +
+          'TAREFA DO USUÁRIO:\nPT-EN(Corrija o bug.)',
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('leaves a turn without any card exactly as it was before this feature', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(() => [assistantText('sess-1', 'ok'), successResult('sess-1')], captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Corrija o bug.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: false,
+        }),
+      }).then(readStream)
+
+      const prompt = await capturedPromptText(captured[0])
+      assert.equal(prompt, 'Corrija o bug.')
+      assert.equal(prompt.includes('INSTRUÇÕES SELECIONADAS'), false)
+      assert.equal(prompt.includes('TAREFA DO USUÁRIO'), false)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a slash command ignores a selected instruction card', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(() => [assistantText('sess-1', 'ok'), successResult('sess-1')], captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: '/compact',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: false,
+          instructions: [{ title: 'Card', prompt: 'Do not implement yet.' }],
+        }),
+      }).then(readStream)
+
+      const prompt = await capturedPromptText(captured[0])
+      assert.equal(prompt.includes('Do not implement yet'), false)
+      assert.equal(prompt.includes('INSTRUÇÕES SELECIONADAS'), false)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a malformed instructions body degrades to no instructions instead of failing the turn', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(() => [assistantText('sess-1', 'ok'), successResult('sess-1')], captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      const response = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Corrija o bug.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: false,
+          instructions: 'não é um array',
+        }),
+      })
+      assert.equal(response.status, 200)
+      await readStream(response)
+
+      const prompt = await capturedPromptText(captured[0])
+      assert.equal(prompt, 'Corrija o bug.')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('records the instruction titles in the persisted conversation history', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(() => [assistantText('sess-1', 'ok'), successResult('sess-1')], captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      const events = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Corrija o bug.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: false,
+          instructions: [{ title: 'Planejar com consenso', prompt: 'Do not implement yet.' }],
+        }),
+      }).then(readStream)
+
+      const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+      const state = await store.loadConversation(conversationId)
+      const userEvent = state?.events.find(event => (event.payload as { type?: string }).type === 'user')
+      assert.deepEqual(
+        (userEvent?.payload as { instructions?: string[] } | undefined)?.instructions,
+        ['Planejar com consenso'],
+      )
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('consensus rebuttals run outside the project harness', () => {
+  test('drops settings sources and the Claude Code preset for a tool-free rebuttal', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO')
+    try {
+      await running.run()
+
+      // One preparation plus five rebuttals.
+      assert.equal(captured.length, 6)
+      const preparation = captured[0]?.options
+      assert.equal(typeof preparation?.systemPrompt, 'object')
+      assert.deepEqual(preparation?.settingSources, ['user', 'project', 'local'])
+
+      for (const rebuttal of captured.slice(1)) {
+        assert.equal(typeof rebuttal.options.systemPrompt, 'string')
+        assert.match(String(rebuttal.options.systemPrompt), /português/i)
+        assert.deepEqual(rebuttal.options.settingSources, [])
+        assert.deepEqual(rebuttal.options.tools, [])
+        assert.equal(rebuttal.options.persistSession, false)
+      }
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('turn consumption is measurable', () => {
+  test('reports the cost of each round and of the whole user message', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO')
+    try {
+      const events = await running.run()
+
+      const rounds = events.filter(event => event.type === 'usage' && event.scope === 'round')
+      assert.equal(rounds.length, 6)
+      assert.equal(rounds[0]?.label, 'preparação')
+      assert.equal(rounds[1]?.label, 'réplica 1')
+      assert.equal(rounds[5]?.label, 'réplica 5')
+      assert.equal(rounds[0]?.costUsd, 0.4)
+      assert.equal(rounds[0]?.contextTokens, 3_005)
+
+      const turn = events.find(event => event.type === 'usage' && event.scope === 'turn')
+      assert.ok(turn, 'the turn total must reach the client')
+      assert.equal(Number((turn?.costUsd as number).toFixed(2)), 2.4)
+      assert.equal(turn?.contextTokens, 6 * 3_005)
+      assert.match(String(turn?.text), /Custo do turno: US\$ 2,40 · 6 rodadas/)
+
+      // The total outlives the stream: an ephemeral round leaves no transcript,
+      // so the conversation history is the only surviving record.
+      const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+      const state = await running.store.loadConversation(conversationId)
+      assert.ok(
+        state?.events.some(event => (event.payload as { type?: string }).type === 'usage'),
+        'the turn cost must be persisted',
+      )
     } finally {
       await running.close()
     }
