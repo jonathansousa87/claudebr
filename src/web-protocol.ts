@@ -44,7 +44,7 @@ export const PLAN_BLOCK_REQUIREMENT =
   `Termine sua posição com o bloco exato <plano-acordado>…</plano-acordado> contendo o plano completo ` +
   `proposto, sem truncá-lo. Sem esse bloco, o outro participante não pode fechar o consenso.`
 
-const PLAN_BLOCK_OPEN = '<plano-acordado>'
+export const PLAN_BLOCK_OPEN = '<plano-acordado>'
 const PLAN_BLOCK_CLOSE = '</plano-acordado>'
 const MAX_PLAN_CHARS = 8_000
 

@@ -14,6 +14,7 @@ import {
   CONSENSUS_IMPLEMENTATION_LIMITS,
   CONSENSUS_PREPARATION_POLICY,
   CONSENSUS_REBUTTAL_POLICY,
+  clampPosition,
   CONSENSUS_REVIEWER_POLICY,
   DEFAULT_EFFORT,
   EFFORT_LEVELS,
@@ -25,7 +26,7 @@ import {
   type ImplementationArtifact,
 } from './consensus-debate.js'
 import { MemoryTranslationCache } from './translation-cache.js'
-import { MemoryWorkflowSessionStore } from './workflow-sessions.js'
+import { clampText, MemoryWorkflowSessionStore } from './workflow-sessions.js'
 import {
   createWebServer,
   runConsensusDebate,
@@ -3936,6 +3937,44 @@ describe('an isolated round still reaches the route it was pointed at', () => {
     const isolated = rounds.filter(round => round.options.systemPrompt === CONSENSUS_REBUTTAL_POLICY.systemPrompt)
     assert.ok(isolated.length, 'a réplica da assinatura precisa ter rodado')
     for (const round of isolated) assert.deepEqual(round.options.settingSources, [])
+  })
+})
+
+// Measured on a real debate: the brain's positions were 8.013 and 6.068
+// characters, and the respondent read the first 2.500 of each. It voted on a
+// plan whose end it never saw, and the brain revised from a copy of its own
+// plan with the tail cut off. The implementer, meanwhile, always got the whole
+// thing — so the only participant reading the complete plan was the one with
+// no say in it.
+describe('the plan block survives every clamp on the way to a vote', () => {
+  const plano = (body: string) => `<plano-acordado>\n${body}\n</plano-acordado>`
+
+  test('a position longer than the budget still carries the whole plan', () => {
+    const prose = 'Análise preliminar. '.repeat(300)
+    const body = 'Passo detalhado do plano. '.repeat(60)
+    const position = `${prose}\n${plano(body)}`
+    assert.ok(position.length > 2_500, 'a posição precisa estourar o orçamento')
+
+    const clamped = clampPosition(position, 2_500)
+
+    assert.ok(clamped.includes(body), 'o plano precisa chegar inteiro')
+    assert.ok(clamped.includes('</plano-acordado>'), 'o bloco precisa fechar')
+    assert.ok(clamped.length < position.length, 'a prosa em volta ainda é cortada')
+  })
+
+  test('a plan alone bigger than the budget is never cut', () => {
+    const body = 'Passo detalhado do plano. '.repeat(200)
+    const position = plano(body)
+    assert.ok(position.length > 2_500)
+
+    assert.ok(clampPosition(position, 2_500).includes(body))
+  })
+
+  test('a position with no plan block is clamped as before', () => {
+    // No block to protect, so nothing changes: the contract is exactly the
+    // clamp that was there before, marker of omission included.
+    const text = 'Ainda estou analisando.\n'.repeat(300)
+    assert.equal(clampPosition(text, 2_500), clampText(text, 2_500))
   })
 })
 

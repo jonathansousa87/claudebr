@@ -9,6 +9,7 @@ import {
 import type { TranslationCache } from './translation-cache.js'
 import {
   codexElicitationResult,
+  PLAN_BLOCK_OPEN,
   PLAN_BLOCK_REQUIREMENT,
   readCodexThreadMapping,
   toolSummary,
@@ -217,6 +218,26 @@ export const CONSENSUS_REVIEWER_POLICY: ClaudeConsensusPolicy = {
   maxTurns: 1,
   maxBudgetUsd: 0.25,
   effort: 'low',
+}
+
+
+/**
+ * The plan block is the thing under vote. Clamping a position by raw length
+ * cut into it: measured on a real debate, positions of 8.013 and 6.068
+ * characters reached the respondent as their first 2.500, so it approved a
+ * plan whose end it never read — and the brain revised from a copy of its own
+ * plan with the tail missing. The prose around the block is still clamped;
+ * that part is context, not the decision.
+ */
+export function clampPosition(position: string, max: number): string {
+  const validated = validatePlanBlock(position)
+  if (!validated.ok) return clampText(position, max)
+  const start = position.indexOf(PLAN_BLOCK_OPEN)
+  const block = position.slice(start)
+  const prose = position.slice(0, start)
+  const room = max - block.length
+  if (room <= 0) return block
+  return `${clampText(prose, room)}${block}`
 }
 
 type StreamEvent = Record<string, unknown> & { type: string }
@@ -481,7 +502,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       const text = await speak(
         respondent,
         `${round === 1 ? taskBlock : ''}POSIÇÃO MAIS RECENTE DE ${brain.label}:\n` +
-          `${clampText(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
+          `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         round,
       )
       const parsed = extractConsensus(text)
@@ -510,7 +531,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         'Revise a posição de forma concisa, sem usar ferramentas. Responda somente com decisões, ' +
         'divergências restantes, evidências já disponíveis e o plano atualizado.\n\n' +
         `${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}` +
-        `SUA POSIÇÃO ANTERIOR:\n${clampText(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}`
+        `SUA POSIÇÃO ANTERIOR:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}`
       const revised = await speak(brain, revision, round + 1)
       recordBrainPosition(revised, round + 1)
       brainPosition = extractConsensus(revised).text
