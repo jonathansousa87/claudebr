@@ -1192,6 +1192,7 @@ function renderHistory(history) {
     else if (event.type === 'review') addReviewStatus(event)
     else if (event.type === 'consensus_plan' || event.type === 'consensus_draft') addPlanArtifact(event)
     else if (event.type === 'provider_transfer') addSystemNotice(event.text)
+    else if (event.type === 'round_limit') addSystemNotice(event.text, 'limit')
     else if (event.type === 'provider_transfer_failed') {
       addSystemNotice(`Transferência não concluída: ${event.message}`, 'failure')
     }
@@ -1260,6 +1261,52 @@ const { showProviderModelManager } = createProviderModelManager({
   renderModels,
 })
 
+/**
+ * Deleting is not undoable, so the button asks once before doing it — inline,
+ * because a modal dialog inside the session list would trap focus twice over.
+ * The second click within the confirmation window is the one that deletes.
+ */
+function deleteSessionButton(session, title) {
+  const remove = document.createElement('button')
+  remove.className = 'session-delete'
+  remove.type = 'button'
+  remove.textContent = 'Apagar'
+  remove.title = `Apagar “${title}” definitivamente`
+  remove.setAttribute('aria-label', `Apagar a conversa ${title}`)
+  let confirming = false
+  remove.addEventListener('click', async () => {
+    if (!confirming) {
+      confirming = true
+      remove.classList.add('confirming')
+      remove.textContent = 'Confirmar?'
+      setTimeout(() => {
+        confirming = false
+        remove.classList.remove('confirming')
+        remove.textContent = 'Apagar'
+      }, 4000)
+      return
+    }
+    remove.disabled = true
+    try {
+      const result = await fetch('/api/sessions/delete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: session.conversationId }),
+      })
+      const payload = await result.json()
+      if (!result.ok) throw new Error(payload.error || 'Não foi possível apagar a conversa.')
+      // The open conversation was just removed from the server, so the page
+      // must stop pointing at it before the list is redrawn.
+      if (session.conversationId === currentConversationId) currentConversationId = null
+      await loadSessions()
+    } catch (error) {
+      remove.disabled = false
+      addError(error.message)
+    }
+  })
+  return remove
+}
+
 async function showSessions() {
   elements.modal.innerHTML = `
     <div class="session-modal-heading">
@@ -1282,6 +1329,11 @@ async function showSessions() {
     }
   })
 
+  await loadSessions()
+}
+
+/** Split out so deleting can redraw the list without rebuilding the dialog. */
+async function loadSessions() {
   try {
     const response = await fetch('/api/sessions')
     const body = await response.json()
@@ -1294,6 +1346,8 @@ async function showSessions() {
       return
     }
     for (const session of body.sessions) {
+      const row = document.createElement('div')
+      row.className = 'session-row'
       const button = document.createElement('button')
       button.className = 'session-entry'
       if (session.sessionId === body.activeSessionId) button.classList.add('active')
@@ -1319,7 +1373,11 @@ async function showSessions() {
           closeModal()
         }
       })
-      list.append(button)
+      row.append(button)
+      // Only a conversation this server owns can be deleted; a transcript read
+      // off disk has no record to remove.
+      if (session.conversationId) row.append(deleteSessionButton(session, title))
+      list.append(row)
     }
   } catch (error) {
     const list = elements.modal.querySelector('.session-list')
@@ -1431,6 +1489,7 @@ function handleEvent(event) {
       `Transferindo para ${event.to?.providerLabel ?? 'outro provedor'}…`
   }
   else if (event.type === 'provider_transfer') addSystemNotice(event.text)
+  else if (event.type === 'round_limit') addSystemNotice(event.text, 'limit')
   else if (event.type === 'provider_transfer_failed') {
     addSystemNotice(`Transferência não concluída: ${event.message}`, 'failure')
   }

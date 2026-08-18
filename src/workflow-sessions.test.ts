@@ -489,6 +489,66 @@ describe('legacy migration', () => {
   })
 })
 
+// The history grew with no way to prune it from the interface: the only way
+// out was SQL by hand. Deleting has to take the three tables together, or a
+// conversation leaves its legs and events behind as unreachable rows.
+describe('deleting a conversation', () => {
+  const stores = [
+    { name: 'memória', open: () => ({ store: new MemoryWorkflowSessionStore(), cleanup: () => undefined }) },
+    {
+      name: 'sqlite',
+      open: () => {
+        const directory = mkdtempSync(join(tmpdir(), 'claudebr-delete-'))
+        const store = new SqliteWorkflowSessionStore(join(directory, 'events.sqlite'))
+        return { store, cleanup: () => { store.close(); rmSync(directory, { recursive: true, force: true }) } }
+      },
+    },
+  ]
+
+  for (const { name, open } of stores) {
+    test(`${name}: removes the conversation with its legs and events`, async () => {
+      const { store, cleanup } = open()
+      try {
+        for (const id of ['conversa-1', 'conversa-2']) {
+          await store.saveConversation(newConversationRecord(id, Date.now()))
+          await store.saveLeg(id, {
+            providerId: 'primary',
+            sessionId: `sessao-${id}`,
+            createdAt: Date.now(),
+            lastUsedAt: Date.now(),
+            syncedThroughSeq: 0,
+          })
+          await store.appendEvents(id, [{ payload: { type: 'user', text: id } }])
+        }
+
+        await store.deleteConversation('conversa-1')
+
+        assert.equal(await store.loadConversation('conversa-1'), undefined)
+        // The leg index must go with it, or a stale session id would resolve
+        // back to a conversation that no longer exists.
+        assert.equal(await store.findConversationBySessionId('sessao-conversa-1'), undefined)
+        const listed = await store.listConversations(10)
+        assert.deepEqual(listed.map(entry => entry.conversationId), ['conversa-2'])
+
+        // The neighbour is untouched.
+        const survivor = await store.loadConversation('conversa-2')
+        assert.equal(survivor?.events.length, 1)
+      } finally {
+        cleanup()
+      }
+    })
+
+    test(`${name}: deleting something that is not there is not an error`, async () => {
+      const { store, cleanup } = open()
+      try {
+        await store.deleteConversation('nunca-existiu')
+      } finally {
+        cleanup()
+      }
+    })
+  }
+})
+
 // The in-memory guard in the turn only covers one process. A redelivery that
 // crosses a restart, or a second writer, must not be able to write the same
 // Codex item twice into the durable log.

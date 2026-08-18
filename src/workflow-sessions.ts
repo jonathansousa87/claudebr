@@ -80,6 +80,8 @@ export type WorkflowSessionStore = {
   findConversationBySessionId(sessionId: string): Promise<string | undefined>
   listConversations(limit: number): Promise<ConversationSummary[]>
   commitTransfer(commit: TransferCommit): Promise<void>
+  /** Removes the conversation and everything hanging off it. A no-op when absent. */
+  deleteConversation(conversationId: string): Promise<void>
   importConversation(state: ConversationState): Promise<void>
   close(): void
 }
@@ -536,6 +538,10 @@ export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
     this.conversations.set(state.record.conversationId, structuredClone(state))
   }
 
+  async deleteConversation(conversationId: string): Promise<void> {
+    this.conversations.delete(conversationId)
+  }
+
   close(): void {}
 }
 
@@ -559,6 +565,9 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
   private readonly nextSeq: StatementSync
   private readonly selectBySession: StatementSync
   private readonly listRecent: StatementSync
+  private readonly deleteEvents: StatementSync
+  private readonly deleteLegs: StatementSync
+  private readonly deleteRecord: StatementSync
 
   constructor(path = defaultWorkflowStorePath()) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -644,6 +653,29 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     this.listRecent = this.database.prepare(
       'SELECT conversation_id FROM workflow_conversations ORDER BY updated_at DESC LIMIT ?',
     )
+    // No foreign keys between these tables, so the cascade is written out here.
+    // Dropping only the record would leave legs and events as rows nothing can
+    // reach — and a stale session id still resolving to a deleted conversation.
+    this.deleteEvents = this.database.prepare(
+      'DELETE FROM workflow_events WHERE conversation_id = ?',
+    )
+    this.deleteLegs = this.database.prepare('DELETE FROM workflow_legs WHERE conversation_id = ?')
+    this.deleteRecord = this.database.prepare(
+      'DELETE FROM workflow_conversations WHERE conversation_id = ?',
+    )
+  }
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    this.database.exec('BEGIN')
+    try {
+      this.deleteEvents.run(conversationId)
+      this.deleteLegs.run(conversationId)
+      this.deleteRecord.run(conversationId)
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
   }
 
   private readRecord(conversationId: string): ConversationRecord | undefined {

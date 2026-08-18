@@ -486,6 +486,10 @@ button { cursor: pointer; }
 .composer-field select { min-width: 0; flex: 1 1 auto; padding: 8px 26px 8px 10px; border: 1px solid var(--line); border-radius: 8px; outline: none; color: var(--text); background: var(--sidebar-soft); font-size: 12px; text-overflow: ellipsis; }
 .composer-field select:hover:not(:disabled) { border-color: var(--line-strong); }
 .composer-field select:disabled { cursor: default; opacity: .5; }
+/* Review runs after the debate closes, so it reads as its own step instead of
+   sitting among the controls that decide how the debate itself runs. */
+.composer-review { margin: 8px 16px 0; padding: 8px 12px 10px; border: 1px solid var(--line); border-radius: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.composer-review legend { padding: 0 6px; color: var(--muted); font-size: 11px; font-weight: 650; }
 .composer-actions { display: flex; align-items: center; gap: 10px; padding: 9px 12px 10px 16px; }
 .attach-button { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; padding: 8px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--sidebar-soft); font-size: 12px; }
 .attach-button:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
@@ -510,6 +514,14 @@ button { cursor: pointer; }
 .session-entry { display: block; width: 100%; padding: 12px 13px; border: 1px solid var(--line); border-radius: 11px; color: var(--text); background: rgba(2,6,23,.42); text-align: left; }
 .session-entry:hover, .session-entry.active { border-color: var(--accent); background: var(--accent-soft); }
 .session-entry:disabled { cursor: wait; opacity: .58; }
+.session-row { display: flex; align-items: stretch; gap: 8px; }
+.session-row .session-entry { flex: 1 1 auto; min-width: 0; }
+/* Destructive and irreversible, so it stays quiet until the pointer finds it
+   and only turns red once it is asking for confirmation. */
+.session-delete { flex: 0 0 auto; padding: 0 12px; border: 1px solid var(--line); border-radius: 11px; color: var(--muted); background: rgba(2,6,23,.42); font-size: 11px; }
+.session-delete:hover:not(:disabled) { border-color: var(--danger-line, #a33); color: #fca5a5; }
+.session-delete.confirming { border-color: var(--danger-line, #a33); color: #fca5a5; font-weight: 650; }
+.session-delete:disabled { cursor: wait; opacity: .58; }
 .session-entry-title { display: block; overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .session-entry-meta { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 6px; color: var(--subtle); font-size: 11px; }
 .current-session { color: var(--success); font-weight: 700; }
@@ -635,6 +647,14 @@ button { cursor: pointer; }
 .system-notice-failure {
   border-radius: 12px;
   border-color: var(--danger-line, #a33);
+  text-align: left;
+}
+
+/* A limit firing is the guard working, not a failure: visible, but never red. */
+.system-notice-limit {
+  border-radius: 12px;
+  border-color: #b4802a;
+  color: #fde68a;
   text-align: left;
 }
 

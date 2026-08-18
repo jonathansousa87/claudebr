@@ -327,6 +327,61 @@ describe('Codex activity cards', () => {
   })
 })
 
+describe('composer wording and grouping', () => {
+  // "Cérebro" dressed a single bit — who opens the debate — as if it were a
+  // model selector. The two participants already are the model and the Codex.
+  test('the opener is named for what it decides, not for a metaphor', () => {
+    assert.equal(html.includes('Cérebro'), false, '"Cérebro" não descreve a escolha')
+    assert.match(html, /<span>Quem inicia<\/span>/)
+    const select = html.slice(html.indexOf('id="main-brain-select"'))
+    assert.match(select.slice(0, 250), /<option value="claude">Modelo<\/option>/)
+    assert.match(select.slice(0, 250), /<option value="codex">Codex<\/option>/)
+  })
+
+  // Reviewers act after the debate closes; sitting among the controls that
+  // decide how the debate runs made them look like participants in it.
+  test('reviewers live in their own post-consensus section', () => {
+    assert.match(html, /<legend>Revisão pós-consenso<\/legend>/)
+    const section = html.slice(html.indexOf('Revisão pós-consenso'))
+    const end = section.indexOf('</fieldset>')
+    assert.ok(end > 0, 'a seção de revisão precisa ser um fieldset fechado')
+    const body = section.slice(0, end)
+    assert.match(body, /id="reviewer-1-select"/)
+    assert.match(body, /id="reviewer-2-select"/)
+    assert.equal(body.includes('main-brain-select'), false, 'quem inicia não é revisão')
+  })
+})
+
+describe('round limit notice', () => {
+  // As a `status` it said nothing about which cap fired and vanished on
+  // reload, leaving a round that visibly stopped short with no recorded reason.
+  test('the reason is rendered both live and on replay', () => {
+    const occurrences = script.split("event.type === 'round_limit'").length - 1
+    assert.equal(occurrences, 2, 'o motivo precisa aparecer no fluxo e no histórico')
+    assert.match(css, /\.system-notice-limit/)
+  })
+})
+
+describe('deleting a conversation', () => {
+  // The history only grew: pruning it meant opening the SQLite file by hand.
+  test('the session list offers a delete that asks before acting', () => {
+    const start = script.indexOf('function deleteSessionButton')
+    assert.ok(start > 0, 'deleteSessionButton precisa existir')
+    const body = script.slice(start, start + 1_800)
+
+    assert.match(body, /\/api\/sessions\/delete/)
+    assert.match(body, /Confirmar\?/, 'apagar é irreversível e precisa de confirmação')
+    assert.match(body, /aria-label/, 'o botão precisa de nome acessível')
+    assert.match(css, /\.session-delete/)
+  })
+
+  // Nesting a button inside a button is invalid, so the row is the container.
+  test('the delete button sits beside the entry, not inside it', () => {
+    assert.match(script, /session-row/)
+    assert.match(css, /\.session-row/)
+  })
+})
+
 describe('effort selector', () => {
   // Effort belongs to the model: the levels differ per model, and the two
   // runtimes do not even share a vocabulary. The options are therefore built

@@ -2563,7 +2563,7 @@ describe('a round capped by its own policy degrades instead of failing the turn'
       assert.equal(captured.length, 1, 'the capped round must not be silently retried')
       assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
       assert.ok(
-        events.some(event => event.type === 'status' && /limite/i.test(String(event.text))),
+        events.some(event => event.type === 'round_limit' && /limite/i.test(String(event.text))),
         'the user must see that the round stopped at its own limit, not silence',
       )
     } finally {
@@ -3289,10 +3289,85 @@ describe('a round that hits its own cap degrades instead of failing', () => {
       assert.equal(events.some(event => event.type === 'error'), false)
       assert.ok(
         events.some(event =>
-          event.type === 'status' && /limite da rodada atingido/.test(String(event.text))),
+          event.type === 'round_limit' && /limite da rodada atingido/.test(String(event.text))),
         'o usuário precisa ver por que a rodada terminou',
       )
       assert.ok(events.some(event => event.type === 'done'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  // A `status` event is transient by design: it says nothing about which of the
+  // two limits fired, and it is gone on reload. The reason a round stopped
+  // short is exactly the kind of fact the user comes back to look for.
+  test('the reason names the limit and survives a reload', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => [
+          assistantText('sessao-teto', 'Análise parcial.'),
+          errorResult('sessao-teto', 'error_max_budget_usd'),
+        ],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Investigue.', providerId: 'primary', modelId: 'opus', consensus: false },
+        () => undefined,
+      )
+
+      const limit = events.find(event => event.type === 'round_limit')
+      assert.ok(limit, 'o motivo do término precisa chegar ao navegador')
+      assert.equal(limit?.limit, 'budget')
+      assert.equal(limit?.limitUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
+      assert.match(String(limit?.text), /orçamento/i)
+
+      const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+      const state = await store.loadConversation(conversationId)
+      assert.ok(
+        state?.events.some(event => (event.payload as { type?: string }).type === 'round_limit'),
+        'o motivo do término precisa sobreviver ao recarregamento',
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a round stopped by the turn count says so, not "budget"', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => [
+          assistantText('sessao-teto', 'Análise parcial.'),
+          errorResult('sessao-teto', 'error_max_turns'),
+        ],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Investigue.', providerId: 'primary', modelId: 'opus', consensus: false },
+        () => undefined,
+      )
+
+      const limit = events.find(event => event.type === 'round_limit')
+      assert.equal(limit?.limit, 'turns')
+      assert.equal(limit?.maxTurns, ROUND_LIMIT_CEILING.maxTurns)
+      assert.match(String(limit?.text), /rodadas/i)
     } finally {
       await running.close()
     }
@@ -3607,6 +3682,98 @@ describe('canonical synchronisation by sequence', () => {
         0,
         'uma rodada que morreu no meio não provou ter absorvido o contexto',
       )
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+// The history only grew: pruning it meant opening the SQLite file by hand. The
+// endpoint is the interface's way in, and it has to refuse while a turn is in
+// flight — deleting the conversation being written to would strand the writer.
+describe('deleting a conversation from the interface', () => {
+  async function conversationWithOneTurn(store: MemoryWorkflowSessionStore) {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => [assistantText('sessao-1', 'Pronto.'), successResult('sessao-1')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    const events = await turnAnsweringInteractions(
+      running.origin,
+      { prompt: 'Olá.', providerId: 'primary', modelId: 'opus', consensus: false },
+      () => undefined,
+    )
+    const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+    return { running, conversationId }
+  }
+
+  test('removes the conversation and stops listing it', async () => {
+    const store = new MemoryWorkflowSessionStore()
+    const { running, conversationId } = await conversationWithOneTurn(store)
+    try {
+      const listed = await running.get('/api/sessions').then(response => response.json())
+      assert.ok(
+        listed.sessions.some((entry: { conversationId?: string }) =>
+          entry.conversationId === conversationId),
+        'a conversa precisa aparecer antes de ser apagada',
+      )
+
+      const removed = await fetch(`${running.origin}/api/sessions/delete`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId }),
+      })
+      assert.equal(removed.status, 200)
+
+      assert.equal(await store.loadConversation(conversationId), undefined)
+      const after = await running.get('/api/sessions').then(response => response.json())
+      assert.equal(
+        after.sessions.some((entry: { conversationId?: string }) =>
+          entry.conversationId === conversationId),
+        false,
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  // Deleting the open conversation must also clear it from the server's own
+  // state, or the next turn would keep writing to a record that no longer
+  // exists and silently recreate it.
+  test('forgets the conversation it was holding open', async () => {
+    const store = new MemoryWorkflowSessionStore()
+    const { running, conversationId } = await conversationWithOneTurn(store)
+    try {
+      await fetch(`${running.origin}/api/sessions/delete`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId }),
+      })
+
+      const state = await running.get('/api/sessions').then(response => response.json())
+      assert.equal(state.activeConversationId, undefined)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('refuses an unknown or empty identifier instead of deleting nothing quietly', async () => {
+    const store = new MemoryWorkflowSessionStore()
+    const { running } = await conversationWithOneTurn(store)
+    try {
+      const empty = await fetch(`${running.origin}/api/sessions/delete`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      assert.equal(empty.status, 400)
     } finally {
       await running.close()
     }

@@ -124,6 +124,7 @@ import {
 import {
   formatRoundUsage,
   formatTurnUsage,
+  formatUsd,
   roundUsageFrom,
   summarizeTurn,
   type RoundUsage,
@@ -974,6 +975,29 @@ export function createWebServer(config: WebConfig) {
         sendJson(response, 200, { ok: true })
         return
       }
+      if (request.method === 'POST' && url.pathname === '/api/sessions/delete') {
+        if (busy) {
+          sendJson(response, 409, { error: 'Claude is already processing a message' })
+          return
+        }
+        const body = await readJson(request)
+        const target =
+          typeof body.conversationId === 'string' ? body.conversationId.trim() : ''
+        if (!target) {
+          sendJson(response, 400, { error: 'Informe a conversa que deve ser apagada.' })
+          return
+        }
+        await store.deleteConversation(target)
+        // The open conversation is held in memory too. Left there, the next
+        // turn would keep writing to a record that no longer exists and
+        // silently bring it back.
+        if (conversation?.record.conversationId === target) {
+          conversation = undefined
+          sessionId = undefined
+        }
+        sendJson(response, 200, { ok: true })
+        return
+      }
       if (request.method === 'POST' && url.pathname === '/api/sessions/resume') {
         if (busy) {
           sendJson(response, 409, { error: 'Claude is already processing a message' })
@@ -1713,10 +1737,27 @@ export function createWebServer(config: WebConfig) {
                 const cappedByOwnLimit =
                   message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd'
                 if (!cappedByOwnLimit) throw new Error(message.errors.join('\n'))
-                emit({
-                  type: 'status',
-                  text: `${roundLabel}: limite da rodada atingido, seguindo com o texto já produzido.`,
-                })
+                // Durable, and specific about which limit fired. As a `status`
+                // this said neither: the two caps read the same, and the whole
+                // notice was gone on reload — leaving a round that visibly
+                // stopped short with no recorded reason for having done so.
+                const stoppedByBudget = message.subtype === 'error_max_budget_usd'
+                const roundLimit = {
+                  type: 'round_limit',
+                  round: roundLabel,
+                  limit: stoppedByBudget ? 'budget' : 'turns',
+                  ...(stoppedByBudget
+                    ? { limitUsd: limits.maxBudgetUsd }
+                    : { maxTurns: limits.maxTurns }),
+                  text:
+                    `${roundLabel}: limite da rodada atingido — ` +
+                    (stoppedByBudget
+                      ? `orçamento de ${formatUsd(limits.maxBudgetUsd)}`
+                      : `${limits.maxTurns} rodadas internas`) +
+                    '. Seguindo com o texto já produzido.',
+                }
+                emit(roundLimit)
+                await appendHistory(roundLimit, roundLimit.text)
               }
             }
             activeQuery = undefined
