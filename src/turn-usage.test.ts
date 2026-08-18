@@ -162,12 +162,58 @@ describe('turn usage', () => {
     assert.equal(
       formatTurnUsage(turn),
       'Custo estimado: US$ 0,58 · teto US$ 1,50 · 1 rodada · ' +
-        '31.861 tokens de contexto · 1.204 de saída',
+        '31.861 tokens de contexto · 37% em cache · 1.204 de saída',
     )
     assert.equal(
       formatRoundUsage(turn.rounds[0]!),
-      'preparação: US$ 0,58 de US$ 1,50 · 31.861 de contexto · 1.204 de saída',
+      'preparação: US$ 0,58 de US$ 1,50 · 31.861 de contexto · 37% em cache · 1.204 de saída',
     )
+  })
+
+  // Measured on this project: an implementation on a caching route carried
+  // 106.346 tokens of context at 99% hit, while one on a route that caches
+  // nothing carried 13.608 at 0% and cost more. Context alone ranks those two
+  // backwards, and behind a gateway — where no price can be shown — the hit
+  // rate is the only economic signal the round has left.
+  describe('the cache hit rate', () => {
+    const withCache = (read: number, write: number, input = 0) =>
+      roundUsageFrom(
+        'implementação',
+        result({
+          usage: {
+            input_tokens: input,
+            cache_creation_input_tokens: write,
+            cache_read_input_tokens: read,
+            output_tokens: 100,
+          },
+        }),
+        3,
+      )!
+
+    test('is the share of the context that did not have to be paid fresh', () => {
+      assert.equal(summarizeTurn([withCache(99_000, 1_000)]).cacheReadTokens, 99_000)
+      assert.match(formatRoundUsage(withCache(99_000, 1_000)), /99% em cache/)
+      assert.match(formatRoundUsage(withCache(0, 13_608)), /0% em cache/)
+    })
+
+    test('reaches the round even when no price could be shown', () => {
+      const round = roundUsageFrom(
+        'implementação',
+        result({
+          total_cost_usd: 9.99,
+          modelUsage: { deepseek: { provider: 'gateway' } },
+        }),
+        3,
+      )!
+      const text = formatRoundUsage(round)
+      assert.match(text, /custo não estimável/)
+      assert.match(text, /37% em cache/)
+    })
+
+    test('is left out when there was no context to hit', () => {
+      const round = roundUsageFrom('réplica 1', { type: 'result', usage: { output_tokens: 40 } }, LIMIT)!
+      assert.equal(/em cache/.test(formatRoundUsage(round)), false)
+    })
   })
 
   test('says plainly when the estimate does not cover every round', () => {

@@ -620,6 +620,15 @@ function addUsage(event) {
           ? [['Rodadas paradas pelo orçamento', String(event.stoppedByBudget)]]
           : []),
         ['Contexto', `${event.contextTokens} tokens`],
+        // Behind a gateway no price can be shown, so this is the only economic
+        // fact left: the same work on a route that caches nothing costs many
+        // times more while showing a smaller context.
+        ...(event.contextTokens > 0
+          ? [[
+              'Servido de cache',
+              `${Math.round((100 * (event.cacheReadTokens ?? 0)) / event.contextTokens)}% em cache`,
+            ]]
+          : []),
         ['Saída', `${event.outputTokens} tokens`],
       ]),
     )

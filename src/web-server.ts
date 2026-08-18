@@ -1456,6 +1456,7 @@ export function createWebServer(config: WebConfig) {
             stoppedByBudget: turn.stoppedByBudget,
             stoppedByLimit: turn.stoppedByLimit,
             contextTokens: turn.contextTokens,
+            cacheReadTokens: turn.cacheReadTokens,
             outputTokens: turn.outputTokens,
             rounds: turn.rounds.length,
             text: formatTurnUsage(turn),

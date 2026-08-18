@@ -446,6 +446,17 @@ describe('effort selector', () => {
 })
 
 describe('consumption card', () => {
+  // Behind a gateway the card can show no price at all, so the hit rate is the
+  // only economic fact left on screen. Context alone ranks a caching route
+  // below a non-caching one that carried a tenth as much and cost more.
+  test('the total shows how much of the context came from cache', () => {
+    const start = script.indexOf('function addUsage')
+    const body = script.slice(start, start + 2_400)
+
+    assert.match(body, /cacheReadTokens/)
+    assert.match(body, /em cache/)
+  })
+
   // A ceiling shown in the same field as a cost reads as a cost. The four facts
   // are separate in the event, and have to stay separate on screen.
   test('the total keeps cost, ceiling and unpriced rounds apart', () => {

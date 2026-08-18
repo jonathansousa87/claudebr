@@ -43,6 +43,8 @@ export type TurnUsage = {
   stoppedByBudget: number
   stoppedByLimit: number
   contextTokens: number
+  /** The share of that context the route served from its own cache. */
+  cacheReadTokens: number
   outputTokens: number
 }
 
@@ -131,6 +133,7 @@ export function summarizeTurn(rounds: RoundUsage[]): TurnUsage {
     stoppedByBudget: rounds.filter(round => round.stoppedBy === 'budget').length,
     stoppedByLimit: rounds.filter(round => round.stoppedBy !== undefined).length,
     contextTokens: add(round => round.contextTokens),
+    cacheReadTokens: add(round => round.cacheReadTokens),
     outputTokens: add(round => round.outputTokens),
   }
 }
@@ -150,6 +153,28 @@ function plural(count: number, singular: string, many: string): string {
   return `${count} ${count === 1 ? singular : many}`
 }
 
+/**
+ * How much of the context the route served from its own cache.
+ *
+ * Measured on this project, this is the figure that ranks two rounds the way
+ * the bill does. An implementation on a caching route carried 106.346 tokens
+ * of context at 99% hit; one on a route that caches nothing carried 13.608 at
+ * 0% and cost more. Context alone puts those two in the wrong order. And
+ * behind a gateway, where no price can honestly be shown, this is the only
+ * economic signal the round has left.
+ *
+ * Absent when there was no context, because a rate over nothing is not a fact
+ * about the route.
+ */
+export function formatCacheShare(round: {
+  contextTokens: number
+  cacheReadTokens: number
+}): string | undefined {
+  if (round.contextTokens <= 0) return undefined
+  const share = (100 * round.cacheReadTokens) / round.contextTokens
+  return `${Math.round(share)}% em cache`
+}
+
 export function formatRoundUsage(round: RoundUsage): string {
   const cost = round.priced
     ? `${formatUsd(round.costUsd ?? 0)} de ${formatUsd(round.limitUsd)}`
@@ -162,9 +187,11 @@ export function formatRoundUsage(round: RoundUsage): string {
       : round.stoppedBy === 'turns'
         ? ' · parada pelo limite de rodadas'
         : ''
+  const cache = formatCacheShare(round)
   return (
     `${round.label}: ${cost} · ` +
     `${formatTokens(round.contextTokens)} de contexto · ` +
+    `${cache ? `${cache} · ` : ''}` +
     `${formatTokens(round.outputTokens)} de saída${ending}`
   )
 }
@@ -175,6 +202,7 @@ export function formatTurnUsage(turn: TurnUsage): string {
     `teto ${formatUsd(turn.limitUsd)}`,
     plural(turn.rounds.length, 'rodada', 'rodadas'),
     `${formatTokens(turn.contextTokens)} tokens de contexto`,
+    ...(formatCacheShare(turn) ? [formatCacheShare(turn) as string] : []),
     `${formatTokens(turn.outputTokens)} de saída`,
   ]
   // Said out loud, because a total that silently covers fewer rounds than it
