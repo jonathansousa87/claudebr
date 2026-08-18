@@ -94,7 +94,12 @@ export type ClaudeConsensusPolicy = {
   tools: string[]
   disallowedTools?: string[]
   maxTurns: number
-  maxBudgetUsd: number
+  /**
+   * Stated only by a stage that wants less than the server's backstop. Left
+   * out, the round runs under the backstop — which is the honest default for a
+   * stage whose length is bounded by its steps rather than by a price.
+   */
+  maxBudgetUsd?: number
   effort: EffortLevel
 }
 
@@ -107,10 +112,16 @@ export type ClaudeConsensusPolicy = {
  * 66.229.313 context tokens that way. This ceiling is deliberately generous:
  * it is a backstop against an unbounded loop, not the budget of a stage. A
  * stage that wants less says so in its own policy; nothing can ask for more.
+ *
+ * US$ 5 was not generous enough to be only a backstop. A preparation measured
+ * at US$ 1,34 on Sonnet is roughly US$ 6,70 on Opus — same task, same steps,
+ * five times the price per token — so the ordinary case on the model this
+ * platform plans to plan with would have been cut off by the safety limit.
+ * US$ 10 is still an order of magnitude below the incident that created it.
  */
 export const ROUND_LIMIT_CEILING = {
   maxTurns: 50,
-  maxBudgetUsd: 5,
+  maxBudgetUsd: 10,
 } as const
 
 export type RoundLimits = {
@@ -201,11 +212,12 @@ export const CONSENSUS_PREPARATION_POLICY: ClaudeConsensusPolicy = {
   harness: 'project',
   tools: ['Read', 'Grep', 'Glob', ...CONSENSUS_GRAPH_TOOLS],
   maxTurns: 35,
-  // The dollar backstop, and now the one that actually binds: with 35 turns a
-  // real investigation on this project spent US$ 1,34 of the US$ 1,50 that
-  // used to be here. A stage whose ceiling it nearly touches is a stage about
-  // to be cut off by the ceiling rather than by being finished.
-  maxBudgetUsd: 2,
+  // No budget of its own, deliberately. A price is a bad way for this stage to
+  // say "enough": the same investigation costs five times more on Opus than on
+  // Sonnet, so a fixed allowance would end it on one model and not on the
+  // other — a limit that depends on who was picked rather than on the work.
+  // Steps mean the same thing on every model, so the steps are the limit and
+  // the money is left to the server's backstop.
   effort: 'medium',
 }
 

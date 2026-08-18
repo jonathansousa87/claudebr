@@ -806,7 +806,7 @@ describe('Claude and Codex consensus loop', () => {
       assert.equal(captured[0]?.options.persistSession, false)
       assert.equal(captured[0]?.options.resume, undefined)
       assert.equal(captured[0]?.options.maxTurns, 35)
-      assert.equal(captured[0]?.options.maxBudgetUsd, 2)
+      assert.equal(captured[0]?.options.maxBudgetUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
       assert.equal(captured[0]?.options.effort, 'medium')
       assert.equal((captured[0]?.options.tools as string[]).includes('Bash'), false)
       assert.equal((captured[0]?.options.tools as string[]).includes('Edit'), false)
@@ -3165,14 +3165,14 @@ describe('turn consumption is measurable', () => {
       const events = await running.run()
       const turn = events.find(event => event.type === 'usage' && event.scope === 'turn')
 
-      // preparação (US$ 2,00) plus nine rebuttals (US$ 0,35 each).
-      assert.equal(Number((turn?.limitUsd as number).toFixed(2)), 5.15)
+      // preparação (o backstop de US$ 10,00) plus nine rebuttals (US$ 0,35 each).
+      assert.equal(Number((turn?.limitUsd as number).toFixed(2)), 13.15)
       assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 4)
       assert.notEqual(turn?.estimatedCostUsd, turn?.limitUsd)
-      assert.match(String(turn?.text), /teto US\$ 5,15/)
+      assert.match(String(turn?.text), /teto US\$ 13,15/)
 
       const rounds = events.filter(event => event.type === 'usage' && event.scope === 'round')
-      assert.equal(rounds[0]?.limitUsd, 2)
+      assert.equal(rounds[0]?.limitUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
       assert.equal(rounds[1]?.limitUsd, 0.35)
       assert.equal(rounds[0]?.priced, true)
       assert.equal(turn?.unpricedRounds, 0)
@@ -3189,6 +3189,30 @@ describe('turn consumption is measurable', () => {
 // 66.229.313 context tokens that way. Limits now come in two layers: an absolute
 // server ceiling no caller can opt out of, and a per-stage policy inside it.
 describe('spending limits on every round', () => {
+  // A dollar figure is a bad way for a stage to say "enough". The same
+  // investigation, same repository, same steps, costs five times more on Opus
+  // than on Sonnet — so a fixed allowance ends the stage on one model and not
+  // on the other, which is not a limit but an accident of who was picked. And
+  // on a subscription the dollars are not even the currency: the figure is what
+  // those tokens would cost on the API, a price nobody is paying.
+  //
+  // What the stage bounds is steps, which mean the same thing on every model.
+  // Money stays where it belongs: one absolute backstop against a loop that
+  // never ends, kept far above any real round.
+  test('the preparation is bounded by its steps, not by a price', () => {
+    assert.equal(CONSENSUS_PREPARATION_POLICY.maxBudgetUsd, undefined)
+    assert.equal(CONSENSUS_PREPARATION_POLICY.maxTurns, 35)
+    assert.equal(roundLimits(CONSENSUS_PREPARATION_POLICY).maxBudgetUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
+  })
+
+  // Estimated at Opus rates from a preparation measured at US$ 1,34 on Sonnet:
+  // roughly US$ 6,70 for the same work. A backstop the ordinary case exceeds
+  // is not a backstop, it is the stage's budget again — and the incident that
+  // created this limit was US$ 78,62, an order of magnitude further out.
+  test('the backstop stays above the most expensive round anyone plans to run', () => {
+    assert.equal(ROUND_LIMIT_CEILING.maxBudgetUsd, 10)
+  })
+
   test('a round with no policy is never unlimited', () => {
     assert.deepEqual(roundLimits(undefined), {
       maxTurns: ROUND_LIMIT_CEILING.maxTurns,
@@ -3250,7 +3274,12 @@ describe('spending limits on every round', () => {
     for (const stage of stages) {
       assert.deepEqual(
         roundLimits(stage),
-        { maxTurns: stage.maxTurns, maxBudgetUsd: stage.maxBudgetUsd },
+        {
+          maxTurns: stage.maxTurns,
+          // A stage that states no budget runs under the backstop, which is
+          // not the same as being reduced to it: it never asked for less.
+          maxBudgetUsd: stage.maxBudgetUsd ?? ROUND_LIMIT_CEILING.maxBudgetUsd,
+        },
         'um estágio declarado acima do teto seria silenciosamente reduzido',
       )
     }
@@ -3441,7 +3470,9 @@ describe('spending limits on every round', () => {
       assert.equal(captured.length, 2)
       // The preparation keeps its own policy; the implementation, which used to
       // arrive uncapped, now carries the implementation stage explicitly.
-      assert.equal(captured[0]?.options.maxBudgetUsd, CONSENSUS_PREPARATION_POLICY.maxBudgetUsd)
+      // The preparation states no budget of its own, so it runs under the
+      // server's backstop rather than under a stage allowance.
+      assert.equal(captured[0]?.options.maxBudgetUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
       assert.equal(captured[1]?.options.model, 'deepseek')
       assert.equal(captured[1]?.options.maxTurns, CONSENSUS_IMPLEMENTATION_LIMITS.maxTurns)
       // The stage's dollar ceiling does not travel to the gateway: there the
