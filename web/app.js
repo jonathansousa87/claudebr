@@ -36,7 +36,6 @@ const elements = {
   codexEffort: document.querySelector('#codex-effort-select'),
   consensus: document.querySelector('#consensus-select'),
   codexModel: document.querySelector('#codex-model-select'),
-  mainBrain: document.querySelector('#main-brain-select'),
   reviewer1: document.querySelector('#reviewer-1-select'),
   reviewer2: document.querySelector('#reviewer-2-select'),
   commandList: document.querySelector('#command-list'),
@@ -162,7 +161,6 @@ function setBusy(value) {
   elements.model.disabled = value
   elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
   elements.codexModel.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
-  elements.mainBrain.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.reviewer1.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.reviewer2.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.attach.disabled = value
@@ -843,6 +841,23 @@ function renderModels() {
     }
     elements.model.append(optgroup)
   }
+
+  // The Codex belongs in the same list: it is a participant like any other, and
+  // the model picked here is the one that opens the debate. Kept last because
+  // it is a second runtime, not another Anthropic route.
+  if (codexModels.length) {
+    const optgroup = document.createElement('optgroup')
+    optgroup.label = 'Codex'
+    for (const model of codexModels) {
+      const element = document.createElement('option')
+      element.value = modelValue('codex', model.id)
+      element.textContent = `${model.displayName || model.id}${model.isDefault ? ' · padrão' : ''}`
+      element.title = `Codex · ${model.id}`
+      optgroup.append(element)
+    }
+    elements.model.append(optgroup)
+  }
+
   if ([...elements.model.querySelectorAll('option')].some(option => option.value === selected)) {
     elements.model.value = selected
   }
@@ -904,9 +919,12 @@ function selectedCodexModelLabel() {
 function syncCodexControls() {
   const available = elements.consensus.dataset.available === 'true'
   const enabled = !busy && available && elements.consensus.value === 'on'
-  elements.codexModel.disabled = !enabled
+  // Picking a Codex model above already names the Codex participant, so the
+  // counterpart selector would be a second control for the same choice.
+  const codexOpens = selectedIdentity().providerId === 'codex'
+  if (codexOpens) elements.codexModel.value = selectedIdentity().modelId
+  elements.codexModel.disabled = !enabled || codexOpens
   elements.codexEffort.disabled = !enabled || !elements.codexEffort.value
-  elements.mainBrain.disabled = !enabled
   elements.reviewer1.disabled = !enabled
   elements.reviewer2.disabled = !enabled
   if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
@@ -955,6 +973,10 @@ async function pollCodexState() {
 }
 
 function renderCodexModels() {
+  // The Codex models are part of the main list now, so the composer's model
+  // selector has to be redrawn once discovery settles — at boot it ran with an
+  // empty Codex catalogue.
+  renderModels()
   const saved = localStorage.getItem('claudebr:codex-model') || ''
   elements.codexModel.replaceChildren()
   const defaultOption = document.createElement('option')
@@ -1095,10 +1117,13 @@ function renderEffortOptions(select, modelId, supported) {
 
 function syncSelectedEffort() {
   const identity = selectedIdentity()
-  const option = providerCatalog.groups
-    ?.find(group => group.providerId === identity.providerId)
-    ?.options?.find(entry => entry.modelId === identity.modelId)
-  renderEffortOptions(elements.effort, identity.modelId, option?.supportedEfforts ?? [])
+  // A Codex pick declares its levels in the Codex catalogue, not the Claude one.
+  const supported = identity.providerId === 'codex'
+    ? codexModels.find(entry => entry.id === identity.modelId)?.supportedEfforts
+    : providerCatalog.groups
+        ?.find(group => group.providerId === identity.providerId)
+        ?.options?.find(entry => entry.modelId === identity.modelId)?.supportedEfforts
+  renderEffortOptions(elements.effort, identity.modelId, supported ?? [])
 }
 
 function syncCodexEffort() {
@@ -1603,7 +1628,6 @@ async function sendPrompt(text) {
         effort: elements.effort.value,
         codexEffort: elements.codexEffort.value,
         codexModel: elements.codexModel.value,
-        mainBrain: elements.mainBrain.value || 'claude',
         reviewers: [elements.reviewer1, elements.reviewer2]
           .map(select => (select.value ? reviewerIdentity(select.value) : null))
           .filter(Boolean),

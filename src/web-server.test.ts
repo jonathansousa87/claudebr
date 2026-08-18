@@ -3779,3 +3779,152 @@ describe('deleting a conversation from the interface', () => {
     }
   })
 })
+
+// "Quem inicia" carried a bit the model selector already implies: picking a
+// Codex model *is* choosing that Codex opens. Two controls for one decision
+// could disagree, and the composer had no way to say which one won.
+describe('the picked model is the one that opens the debate', () => {
+  function unifiedServer(captured: CapturedTurn[], codexOpening: string) {
+    return withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-1', 'Concordo.\nCONSENSO: SIM'), successResult('sess-1')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: false },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [
+          { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true, supportedEfforts: [] },
+          { id: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', isDefault: false, supportedEfforts: [] },
+        ],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn(codexOpening),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+  }
+
+  async function waitAndRun(running: RunningServer, body: Record<string, unknown>) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const state = await running.get('/api/codex').then(response => response.json())
+      if (state.status !== 'checking') break
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    // The debate reaching consensus opens the implementer gate. Leaving it
+    // unanswered would hold the turn open forever; declining ends it with the
+    // plan agreed and unimplemented, which is all these tests are about.
+    return turnAnsweringInteractions(running.origin, body, event =>
+      event.type === 'interaction' ? { choice: 'deny' } : undefined,
+    )
+  }
+
+  test('picking a Codex model makes the Codex open, with that model', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await unifiedServer(captured, comPlano('Posição de abertura do Codex.'))
+    try {
+      const events = await waitAndRun(running, {
+        prompt: 'Planeje.',
+        providerId: 'codex',
+        modelId: 'gpt-5.6-luna',
+        consensus: true,
+      })
+
+      // The Codex speaks in round 1: it is the one that opened.
+      const first = events.find(event => event.type === 'codex_message')
+      assert.ok(first, 'o Codex precisa ter falado')
+      assert.equal(first?.round, 1)
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  // `runClaudeRound` stripped the CONSENSO marker before composing its return
+  // value, so the debate — which reads the marker off exactly that value —
+  // could never see Claude accept. As the respondente, Claude therefore always
+  // drove the debate to impasse, which is every round of a Codex-opened one.
+  test('Claude can accept as the respondente, marker intact in the return value', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await unifiedServer(captured, comPlano('Posição de abertura do Codex.'))
+    try {
+      const events = await waitAndRun(running, {
+        prompt: 'Planeje.',
+        providerId: 'codex',
+        modelId: 'gpt-5.6-luna',
+        consensus: true,
+      })
+
+      assert.ok(
+        events.some(event => event.type === 'consensus' && event.phase === 'reached'),
+        'o consenso precisa fechar na primeira aceitação, não seguir até o impasse',
+      )
+      assert.equal(events.some(event => event.type === 'consensus_draft'), false)
+      // One Codex opening and one Claude reply: no further rounds were needed.
+      assert.equal(events.filter(event => event.type === 'codex_message').length, 1)
+
+      // What the reader sees never carries the marker, only the return value did.
+      const shown = events.filter(event => event.type === 'message')
+      assert.ok(shown.length > 0, 'a resposta do Claude precisa aparecer')
+      for (const message of shown) {
+        assert.equal(String(message.html).includes('CONSENSO:'), false)
+      }
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('picking a Claude model leaves the opening with Claude', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await unifiedServer(captured, 'Concordo.\nCONSENSO: SIM')
+    try {
+      await waitAndRun(running, {
+        prompt: 'Planeje.',
+        providerId: 'primary',
+        modelId: 'opus',
+        consensus: true,
+      })
+
+      // Claude produced the opening position before the Codex was asked.
+      assert.ok(captured.length >= 1, 'o Claude precisa ter preparado a posição')
+      assert.equal(captured[0]?.options.model, 'opus')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('an unknown Codex model is refused, not silently replaced', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await unifiedServer(captured, 'Concordo.\nCONSENSO: SIM')
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const refused = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Planeje.',
+          providerId: 'codex',
+          modelId: 'gpt-inexistente',
+          consensus: true,
+        }),
+      })
+      assert.equal(refused.status, 400)
+    } finally {
+      await running.close()
+    }
+  })
+})

@@ -328,14 +328,23 @@ describe('Codex activity cards', () => {
 })
 
 describe('composer wording and grouping', () => {
-  // "Cérebro" dressed a single bit — who opens the debate — as if it were a
-  // model selector. The two participants already are the model and the Codex.
-  test('the opener is named for what it decides, not for a metaphor', () => {
-    assert.equal(html.includes('Cérebro'), false, '"Cérebro" não descreve a escolha')
-    assert.match(html, /<span>Quem inicia<\/span>/)
-    const select = html.slice(html.indexOf('id="main-brain-select"'))
-    assert.match(select.slice(0, 250), /<option value="claude">Modelo<\/option>/)
-    assert.match(select.slice(0, 250), /<option value="codex">Codex<\/option>/)
+  // The model selector already names the participant that opens, so a separate
+  // "who starts" control carried the same bit and could contradict it.
+  test('there is no second control for a decision the model list already makes', () => {
+    assert.equal(html.includes('Cérebro'), false)
+    assert.equal(html.includes('Quem inicia'), false)
+    assert.equal(html.includes('main-brain-select'), false)
+    assert.equal(script.includes('mainBrain'), false)
+  })
+
+  // One list, three groups: the Codex is a participant like any other.
+  test('the model list carries the Codex beside Anthropic and OmniRoute', () => {
+    const start = script.indexOf('function renderModels')
+    assert.ok(start > 0, 'renderModels precisa existir')
+    const body = script.slice(start, start + 2_600)
+
+    assert.match(body, /optgroup\.label = 'Codex'/)
+    assert.match(body, /modelValue\('codex'/)
   })
 
   // Reviewers act after the debate closes; sitting among the controls that

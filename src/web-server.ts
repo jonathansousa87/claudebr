@@ -95,7 +95,6 @@ import {
   clearCodexThreadMapping,
   codexElicitationResult,
   composeTurnPrompt,
-  consensusLeader,
   consensusPreparationPrompt,
   editPreview,
   isSlashCommand,
@@ -1165,14 +1164,6 @@ export function createWebServer(config: WebConfig) {
         // Snapshot, never the discovery promise: awaiting it here would block
         // the turn for the whole request timeout, out of reach of "Stop".
         const codexModels = codexState.models
-        let selectedCodexModel: string | undefined
-        try {
-          selectedCodexModel = requestedCodexModel(body.codexModel, codexModels)
-        } catch (error) {
-          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
-          return
-        }
-        const effectiveCodexModel = selectedCodexModel ?? codexModels.find(model => model.isDefault)?.id
 
         // Composite identity: a modelId alone is ambiguous across providers, and
         // an empty one on the gateway is exactly the silent-fallback we refuse.
@@ -1186,6 +1177,20 @@ export function createWebServer(config: WebConfig) {
             : typeof body.model === 'string'
               ? body.model.trim()
               : ''
+        // The model selector names the participant that opens, whichever runtime
+        // it belongs to. A separate "who starts" control carried the same bit and
+        // could contradict it, with nothing to say which one won.
+        const codexOpens = rawProviderId === 'codex'
+        let selectedCodexModel: string | undefined
+        try {
+          selectedCodexModel = codexOpens
+            ? requestedCodexModel(rawModelId, codexModels)
+            : requestedCodexModel(body.codexModel, codexModels)
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+        const effectiveCodexModel = selectedCodexModel ?? codexModels.find(model => model.isDefault)?.id
         // Anything the interface did not offer is not a level: it is discarded
         // here, so `resolveEffort` only ever sees a value or nothing at all.
         // Two vocabularies, two fields. The Claude levels are a closed set this
@@ -1199,7 +1204,10 @@ export function createWebServer(config: WebConfig) {
             : undefined
         let selection: TurnSelection
         try {
-          if (rawProviderId === 'primary' && !rawModelId) {
+          if (codexOpens || (rawProviderId === 'primary' && !rawModelId)) {
+            // The Codex opening still needs a Claude leg: it is the side that
+            // answers, and it falls to the profile default rather than to a
+            // model the user never picked for that role.
             selection = {
               providerId: 'primary',
               ...(config.model ? { modelId: config.model } : {}),
@@ -1234,7 +1242,7 @@ export function createWebServer(config: WebConfig) {
         // Optional reviewers (0–2), chosen from the combined Claude/OmniRoute
         // catalog. They only run after consensus, and only when the user
         // actually picked a model: an empty list means no review at all.
-        const leader = consensusLeader(body.mainBrain)
+        const leader: 'claude' | 'codex' = codexOpens ? 'codex' : 'claude'
         let reviewers: Array<{
           providerId: ProviderId
           modelId: string
@@ -1642,7 +1650,12 @@ export function createWebServer(config: WebConfig) {
                 for (const block of message.message.content) {
                   if (block.type === 'text') {
                     const visible = extractConsensus(block.text).text
-                    roundText += `${roundText ? '\n' : ''}${visible}`
+                    // The debate reads the CONSENSO marker off this return
+                    // value, so what accumulates is the raw text; only what is
+                    // shown and stored drops the marker. Stripping it here left
+                    // Claude unable to ever accept a plan as the respondente,
+                    // which is every round of a debate the Codex opens.
+                    roundText += `${roundText ? '\n' : ''}${block.text}`
                     emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
                       model: message.message.model, requestedModel: requestedModelLabel })
                     await appendHistory(
@@ -1704,7 +1717,7 @@ export function createWebServer(config: WebConfig) {
                 const fallback = visibleResultFallback(message.result)
                 if (fallback) {
                   const visible = extractConsensus(fallback).text
-                  roundText = visible
+                  roundText = fallback
                   emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
                     model: activeModel, requestedModel: requestedModelLabel })
                   await appendHistory(

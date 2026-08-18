@@ -165,11 +165,6 @@ export function parseReviewers(value: unknown): ReviewerSelection[] {
   return reviewers
 }
 
-/** Who opens the consensus debate: Claude (today) or Codex, picked by the user. */
-export function consensusLeader(value: unknown): 'claude' | 'codex' {
-  return value === 'codex' ? 'codex' : 'claude'
-}
-
 export function requestedCodexModel(value: unknown, models: CodexModelInfo[]): string | undefined {
   if (value === undefined || value === '') return undefined
   if (typeof value !== 'string') throw new Error('Modelo do Codex inválido.')
