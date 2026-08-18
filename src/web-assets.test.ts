@@ -320,6 +320,25 @@ describe('Codex activity cards', () => {
   })
 })
 
+describe('effort selector', () => {
+  // The SDK default is `high`, the most expensive level, and it applied to the
+  // implementation and to plain turns because nobody ever stated one. The
+  // control has to exist, reach the turn, and offer "no pick" as its default.
+  test('the composer offers every level the SDK accepts, plus no pick', () => {
+    assert.match(html, /id="effort-select"/)
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
+      assert.match(html, new RegExp(`<option value="${level}"`), `falta o nível ${level}`)
+    }
+    const select = html.slice(html.indexOf('id="effort-select"'))
+    assert.match(select.slice(0, 400), /<option value=""/, 'o padrão precisa ser "sem escolha"')
+  })
+
+  test('the chosen level is sent with the turn and remembered', () => {
+    assert.match(script, /effort: elements\.effort\.value/)
+    assert.match(script, /claudebr:effort/)
+  })
+})
+
 describe('consumption card', () => {
   // A ceiling shown in the same field as a cost reads as a cost. The four facts
   // are separate in the event, and have to stay separate on screen.

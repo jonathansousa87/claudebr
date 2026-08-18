@@ -132,6 +132,8 @@ import {
   CONSENSUS_IMPLEMENTATION_LIMITS,
   CONSENSUS_PREPARATION_POLICY,
   CONSENSUS_REVIEWER_POLICY,
+  isEffortLevel,
+  resolveEffort,
   roundLimits,
   runConsensusDebate,
   type ClaudeConsensusPolicy,
@@ -1149,6 +1151,9 @@ export function createWebServer(config: WebConfig) {
             : typeof body.model === 'string'
               ? body.model.trim()
               : ''
+        // Anything the interface did not offer is not a level: it is discarded
+        // here, so `resolveEffort` only ever sees a value or nothing at all.
+        const requestedEffort = isEffortLevel(body.effort) ? body.effort : undefined
         let selection: TurnSelection
         try {
           if (rawProviderId === 'primary' && !rawModelId) {
@@ -1386,11 +1391,14 @@ export function createWebServer(config: WebConfig) {
                 ...(ephemeral ? { persistSession: false } : { resume: legSessionId }),
                 maxTurns: limits.maxTurns,
                 maxBudgetUsd: limits.maxBudgetUsd,
+                // Like the limits, never conditional on a policy: an omitted
+                // effort is the SDK's `high`, the most expensive setting, on
+                // exactly the rounds that carry write tools and run longest.
+                effort: resolveEffort(requestedEffort, roundPolicy?.effort),
                 ...(roundPolicy
                   ? {
                       tools: roundPolicy.tools,
                       disallowedTools: roundPolicy.disallowedTools,
-                      effort: roundPolicy.effort,
                     }
                   : {}),
                 // An isolated round replaces the preset and drops the

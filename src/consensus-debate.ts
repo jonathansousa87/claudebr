@@ -73,7 +73,7 @@ export type ClaudeConsensusPolicy = {
   disallowedTools?: string[]
   maxTurns: number
   maxBudgetUsd: number
-  effort: 'low' | 'medium'
+  effort: EffortLevel
 }
 
 /**
@@ -94,6 +94,39 @@ export const ROUND_LIMIT_CEILING = {
 export type RoundLimits = {
   maxTurns: number
   maxBudgetUsd: number
+}
+
+/**
+ * How much thinking a round is allowed to do, in the SDK's own vocabulary.
+ *
+ * The SDK default is `high` — deep reasoning — and it applies to every round
+ * that does not state a level. The stages with a policy always stated one; the
+ * implementation and a plain turn never did, so the two longest and most
+ * tool-heavy rounds of the whole flow have been reasoning at the deepest
+ * setting because nobody chose otherwise. Same shape of defect as the missing
+ * spending cap: an omission resolving to the most expensive option.
+ */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+export type EffortLevel = (typeof EFFORT_LEVELS)[number]
+
+/** What a round runs at when neither the user nor its stage said anything. */
+export const DEFAULT_EFFORT: EffortLevel = 'medium'
+
+export function isEffortLevel(value: unknown): value is EffortLevel {
+  return typeof value === 'string' && (EFFORT_LEVELS as readonly string[]).includes(value)
+}
+
+/**
+ * A level the user picked in the interface wins over every stage, by explicit
+ * decision: one control that means what it says beats four that interact.
+ * Without a pick, each stage keeps the level it chose deliberately — a rebuttal
+ * has no tools and no use for deep reasoning — and a round with no stage at all
+ * falls to `medium` rather than to the SDK's expensive default.
+ */
+export function resolveEffort(requested: unknown, stage?: EffortLevel): EffortLevel {
+  if (isEffortLevel(requested)) return requested
+  return stage ?? DEFAULT_EFFORT
 }
 
 /** The implementation is the one expensive stage, so its cap is explicit. */

@@ -32,6 +32,7 @@ const elements = {
   providerModels: document.querySelector('#provider-models-button'),
   providerModelsStatus: document.querySelector('#provider-models-status'),
   permissionMode: document.querySelector('#permission-mode-select'),
+  effort: document.querySelector('#effort-select'),
   consensus: document.querySelector('#consensus-select'),
   codexModel: document.querySelector('#codex-model-select'),
   mainBrain: document.querySelector('#main-brain-select'),
@@ -1467,6 +1468,10 @@ async function sendPrompt(text) {
         modelId: selectedIdentity().modelId,
         permissionMode: elements.permissionMode.value,
         consensus: elements.consensus.value === 'on',
+        // Empty means "no pick": each stage keeps the level its policy chose,
+        // and a round without a policy falls to medium instead of the SDK's
+        // `high`. A pick here overrides every stage of the turn.
+        effort: elements.effort.value,
         codexModel: elements.codexModel.value,
         mainBrain: elements.mainBrain.value || 'claude',
         reviewers: [elements.reviewer1, elements.reviewer2]
@@ -1556,6 +1561,17 @@ elements.consensus.addEventListener('change', () => {
 elements.codexModel.addEventListener('change', () => {
   localStorage.setItem('claudebr:codex-model', elements.codexModel.value)
   syncCodexControls()
+})
+// Restored before the first turn: an effort the user chose once should not
+// quietly revert to the per-stage default on the next page load. An unknown
+// stored value falls back to "no pick", never to a level nobody selected.
+{
+  const savedEffort = localStorage.getItem('claudebr:effort') || ''
+  const offered = [...elements.effort.options].some(option => option.value === savedEffort)
+  elements.effort.value = offered ? savedEffort : ''
+}
+elements.effort.addEventListener('change', () => {
+  localStorage.setItem('claudebr:effort', elements.effort.value)
 })
 elements.permissionMode.addEventListener('change', async () => {
   const previousMode = elements.activeMode.dataset.mode || 'default'

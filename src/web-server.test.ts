@@ -15,6 +15,10 @@ import {
   CONSENSUS_PREPARATION_POLICY,
   CONSENSUS_REBUTTAL_POLICY,
   CONSENSUS_REVIEWER_POLICY,
+  DEFAULT_EFFORT,
+  EFFORT_LEVELS,
+  isEffortLevel,
+  resolveEffort,
   ROUND_LIMIT_CEILING,
   roundLimits,
   validatePlanBlock,
@@ -2428,6 +2432,7 @@ describe('OmniRoute model registry over HTTP', () => {
 async function withConsensusServer(
   captured: CapturedTurn[],
   codexVerdict: string,
+  body: Record<string, unknown> = {},
   store = new MemoryWorkflowSessionStore(),
 ) {
   const running = await withServer({
@@ -2471,6 +2476,7 @@ async function withConsensusServer(
         modelId: 'opus',
         consensus: true,
         codexModel: 'codex-reviewer',
+        ...body,
       }),
     }).then(readStream)
   return { ...running, run, store }
@@ -3043,6 +3049,34 @@ describe('spending limits on every round', () => {
     }
   })
 
+  test('the reasoning effort is chosen, never inherited from the SDK default', () => {
+    // `high` is the SDK default, so a round that says nothing reasons deeply.
+    assert.equal(resolveEffort(undefined, undefined), 'medium')
+    assert.equal(DEFAULT_EFFORT, 'medium')
+
+    // A stage that chose a level keeps it while the user has not picked one.
+    assert.equal(resolveEffort(undefined, 'low'), 'low')
+    assert.equal(resolveEffort(undefined, CONSENSUS_PREPARATION_POLICY.effort), 'medium')
+
+    // A pick in the interface overrides every stage. The user asked for one
+    // control that means what it says.
+    assert.equal(resolveEffort('max', 'low'), 'max')
+    assert.equal(resolveEffort('low', 'high'), 'low')
+  })
+
+  test('a level the interface never offered can never reach the SDK', () => {
+    const invalid: unknown[] = [undefined, null, '', 'HIGH', 'altíssimo', 0, 3, true, {}, ['high']]
+    for (const value of invalid) {
+      assert.equal(
+        resolveEffort(value, 'low'),
+        'low',
+        `nível inválido atravessou para o SDK: ${String(value)}`,
+      )
+      assert.equal(isEffortLevel(value), false)
+    }
+    for (const level of EFFORT_LEVELS) assert.equal(isEffortLevel(level), true)
+  })
+
   test('a plain turn reaches the SDK with the ceiling applied', async () => {
     const captured: CapturedTurn[] = []
     const running = await withServer({
@@ -3065,6 +3099,43 @@ describe('spending limits on every round', () => {
       assert.equal(captured.length, 1)
       assert.equal(captured[0]?.options.maxTurns, ROUND_LIMIT_CEILING.maxTurns)
       assert.equal(captured[0]?.options.maxBudgetUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
+      // Never absent: an omitted effort is the SDK's `high`, which is the most
+      // expensive setting and was never anyone's choice.
+      assert.equal(captured[0]?.options.effort, 'medium')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a level picked in the interface overrides every stage of the turn', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO', {
+      effort: 'max',
+    })
+    try {
+      await running.run()
+
+      assert.ok(captured.length >= 2, 'o debate precisa ter rodado várias rodadas')
+      for (const turn of captured) {
+        assert.equal(
+          turn.options.effort,
+          'max',
+          'o seletor global precisa valer para preparação, réplica e revisor',
+        )
+      }
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('without a pick each stage keeps the effort its policy chose', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO')
+    try {
+      await running.run()
+
+      assert.equal(captured[0]?.options.effort, CONSENSUS_PREPARATION_POLICY.effort)
+      assert.equal(captured[1]?.options.effort, CONSENSUS_REBUTTAL_POLICY.effort)
     } finally {
       await running.close()
     }
