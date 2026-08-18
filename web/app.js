@@ -565,6 +565,25 @@ function addPlanArtifact(event) {
 
 let usageCard
 
+function formatUsd(value) {
+  const amount = typeof value === 'number' && Number.isFinite(value) ? value : 0
+  if (amount > 0 && amount < 0.005) return 'US$ <0,01'
+  return `US$ ${amount.toFixed(2).replace('.', ',')}`
+}
+
+function usageTotal(rows) {
+  const total = document.createElement('dl')
+  total.className = 'usage-total'
+  for (const [term, value] of rows) {
+    const label = document.createElement('dt')
+    label.textContent = term
+    const detail = document.createElement('dd')
+    detail.textContent = value
+    total.append(label, detail)
+  }
+  return total
+}
+
 /** The running consumption meter for the current user message. */
 function addUsage(event) {
   removeWelcome()
@@ -585,7 +604,25 @@ function addUsage(event) {
     usageCard.querySelector('.usage-rounds').append(line)
     usageCard.querySelector('summary').textContent = `Consumo parcial · ${event.label}`
   } else {
-    usageCard.querySelector('summary').textContent = event.text
+    usageCard.querySelector('summary').textContent =
+      `Custo estimado ${formatUsd(event.estimatedCostUsd)} de um teto de ${formatUsd(event.limitUsd)}`
+    // Four facts, four lines. Collapsed into one figure, a ceiling reads as
+    // money spent and rounds nobody could price read as rounds that cost
+    // nothing — which is exactly how this card used to under-report.
+    usageCard.append(
+      usageTotal([
+        ['Custo estimado', formatUsd(event.estimatedCostUsd)],
+        ['Teto configurado', formatUsd(event.limitUsd)],
+        ...(event.unpricedRounds
+          ? [['Rodadas sem custo estimável', String(event.unpricedRounds)]]
+          : []),
+        ...(event.stoppedByBudget
+          ? [['Rodadas paradas pelo orçamento', String(event.stoppedByBudget)]]
+          : []),
+        ['Contexto', `${event.contextTokens} tokens`],
+        ['Saída', `${event.outputTokens} tokens`],
+      ]),
+    )
     usageCard.classList.add('total')
     // The next user message opens its own meter.
     usageCard = undefined

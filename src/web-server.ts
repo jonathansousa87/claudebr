@@ -1331,7 +1331,14 @@ export function createWebServer(config: WebConfig) {
           const event = {
             type: 'usage',
             scope: 'turn',
-            costUsd: turn.costUsd,
+            // Four separate facts, never one number standing in for all of
+            // them: what could be estimated, what could not, the ceiling the
+            // turn ran under, and how many rounds a limit cut short.
+            estimatedCostUsd: turn.estimatedCostUsd,
+            unpricedRounds: turn.unpricedRounds,
+            limitUsd: turn.limitUsd,
+            stoppedByBudget: turn.stoppedByBudget,
+            stoppedByLimit: turn.stoppedByLimit,
             contextTokens: turn.contextTokens,
             outputTokens: turn.outputTokens,
             rounds: turn.rounds.length,
@@ -1658,7 +1665,7 @@ export function createWebServer(config: WebConfig) {
               if (message.type === 'result') {
                 // Recorded before the failure branch below: a round stopped by
                 // `maxBudgetUsd` is exactly the one worth reporting.
-                const round = roundUsageFrom(roundLabel, message)
+                const round = roundUsageFrom(roundLabel, message, limits.maxBudgetUsd)
                 if (round) {
                   turnRounds.push(round)
                   emit({ type: 'usage', scope: 'round', ...round, text: formatRoundUsage(round) })

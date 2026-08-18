@@ -6,11 +6,24 @@
  * Ephemeral sessions are never written to `~/.claude/projects`, so the SDK
  * `result` message is the only place the cost of those rounds survives. This
  * module keeps it.
+ *
+ * Nothing here is a bill. `total_cost_usd` is derived by the SDK from a price
+ * table keyed by a canonical model id, so every figure is an estimate — and
+ * behind a gateway, where no canonical id applies and the route sets its own
+ * price, it is not even that. The accounting keeps the three things apart: what
+ * can be estimated, what cannot, and the ceiling the round ran under.
  */
 
 export type RoundUsage = {
   label: string
-  costUsd: number
+  /** The SDK's price-table estimate. Absent when nothing reported one. */
+  costUsd?: number
+  /** False when no cost was reported, or when a gateway served the round. */
+  priced: boolean
+  /** The cap the round ran under. Never money spent, so never summed as such. */
+  limitUsd: number
+  /** Which of this server's limits ended the round, when one did. */
+  stoppedBy?: 'turns' | 'budget'
   inputTokens: number
   cacheWriteTokens: number
   cacheReadTokens: number
@@ -21,13 +34,24 @@ export type RoundUsage = {
 
 export type TurnUsage = {
   rounds: RoundUsage[]
-  costUsd: number
+  /** Only the rounds whose price the SDK could actually look up. */
+  estimatedCostUsd: number
+  /** Rounds left out of that sum, and therefore missing from it. */
+  unpricedRounds: number
+  /** What the turn was allowed to spend: the sum of every round's cap. */
+  limitUsd: number
+  stoppedByBudget: number
+  stoppedByLimit: number
   contextTokens: number
   outputTokens: number
 }
 
+type ModelUsageLike = { provider?: unknown }
+
 type ResultLike = {
+  subtype?: unknown
   total_cost_usd?: unknown
+  modelUsage?: Record<string, ModelUsageLike>
   usage?: {
     input_tokens?: unknown
     cache_creation_input_tokens?: unknown
@@ -40,15 +64,44 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
-export function roundUsageFrom(label: string, message: unknown): RoundUsage | undefined {
-  const usage = (message as ResultLike | undefined)?.usage
+/**
+ * A gateway route prices itself. The SDK still fills `costUSD` from whatever
+ * canonical model the id resolved to, which is a number about a different
+ * model — worse than no number, because it looks like one.
+ */
+function servedByGateway(message: ResultLike): boolean {
+  const models = message.modelUsage
+  if (!models || typeof models !== 'object') return false
+  return Object.values(models).some(model => model?.provider === 'gateway')
+}
+
+function stoppedBy(subtype: unknown): RoundUsage['stoppedBy'] {
+  if (subtype === 'error_max_budget_usd') return 'budget'
+  if (subtype === 'error_max_turns') return 'turns'
+  return undefined
+}
+
+export function roundUsageFrom(
+  label: string,
+  message: unknown,
+  limitUsd: number,
+): RoundUsage | undefined {
+  const result = message as ResultLike | undefined
+  const usage = result?.usage
   if (!usage || typeof usage !== 'object') return undefined
   const inputTokens = count(usage.input_tokens)
   const cacheWriteTokens = count(usage.cache_creation_input_tokens)
   const cacheReadTokens = count(usage.cache_read_input_tokens)
+  const raw = result?.total_cost_usd
+  const reported = typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined
+  const priced = reported !== undefined && !servedByGateway(result ?? {})
+  const ending = stoppedBy(result?.subtype)
   return {
     label,
-    costUsd: count((message as ResultLike).total_cost_usd),
+    ...(reported === undefined ? {} : { costUsd: reported }),
+    priced,
+    limitUsd,
+    ...(ending ? { stoppedBy: ending } : {}),
     inputTokens,
     cacheWriteTokens,
     cacheReadTokens,
@@ -58,11 +111,17 @@ export function roundUsageFrom(label: string, message: unknown): RoundUsage | un
 }
 
 export function summarizeTurn(rounds: RoundUsage[]): TurnUsage {
+  const add = (pick: (round: RoundUsage) => number): number =>
+    rounds.reduce((total, round) => total + pick(round), 0)
   return {
     rounds,
-    costUsd: rounds.reduce((total, round) => total + round.costUsd, 0),
-    contextTokens: rounds.reduce((total, round) => total + round.contextTokens, 0),
-    outputTokens: rounds.reduce((total, round) => total + round.outputTokens, 0),
+    estimatedCostUsd: add(round => (round.priced ? (round.costUsd ?? 0) : 0)),
+    unpricedRounds: rounds.filter(round => !round.priced).length,
+    limitUsd: add(round => round.limitUsd),
+    stoppedByBudget: rounds.filter(round => round.stoppedBy === 'budget').length,
+    stoppedByLimit: rounds.filter(round => round.stoppedBy !== undefined).length,
+    contextTokens: add(round => round.contextTokens),
+    outputTokens: add(round => round.outputTokens),
   }
 }
 
@@ -77,19 +136,44 @@ export function formatUsd(value: number): string {
   return `US$ ${value.toFixed(2).replace('.', ',')}`
 }
 
+function plural(count: number, singular: string, many: string): string {
+  return `${count} ${count === 1 ? singular : many}`
+}
+
 export function formatRoundUsage(round: RoundUsage): string {
+  const cost = round.priced
+    ? `${formatUsd(round.costUsd ?? 0)} de ${formatUsd(round.limitUsd)}`
+    : round.costUsd === undefined
+      ? 'custo não informado'
+      : 'custo não estimável (rota própria)'
+  const ending =
+    round.stoppedBy === 'budget'
+      ? ' · parada pelo orçamento'
+      : round.stoppedBy === 'turns'
+        ? ' · parada pelo limite de rodadas'
+        : ''
   return (
-    `${round.label}: ${formatUsd(round.costUsd)} · ` +
+    `${round.label}: ${cost} · ` +
     `${formatTokens(round.contextTokens)} de contexto · ` +
-    `${formatTokens(round.outputTokens)} de saída`
+    `${formatTokens(round.outputTokens)} de saída${ending}`
   )
 }
 
 export function formatTurnUsage(turn: TurnUsage): string {
-  const rounds = `${turn.rounds.length} ${turn.rounds.length === 1 ? 'rodada' : 'rodadas'}`
-  return (
-    `Custo do turno: ${formatUsd(turn.costUsd)} · ${rounds} · ` +
-    `${formatTokens(turn.contextTokens)} tokens de contexto · ` +
-    `${formatTokens(turn.outputTokens)} de saída`
-  )
+  const parts = [
+    `Custo estimado: ${formatUsd(turn.estimatedCostUsd)}`,
+    `teto ${formatUsd(turn.limitUsd)}`,
+    plural(turn.rounds.length, 'rodada', 'rodadas'),
+    `${formatTokens(turn.contextTokens)} tokens de contexto`,
+    `${formatTokens(turn.outputTokens)} de saída`,
+  ]
+  // Said out loud, because a total that silently covers fewer rounds than it
+  // appears to is exactly the way this card misled before.
+  if (turn.unpricedRounds) {
+    parts.push(`${plural(turn.unpricedRounds, 'rodada', 'rodadas')} sem custo estimável`)
+  }
+  if (turn.stoppedByLimit) {
+    parts.push(`${plural(turn.stoppedByLimit, 'rodada', 'rodadas')} parada pelo limite`)
+  }
+  return parts.join(' · ')
 }

@@ -240,6 +240,32 @@ describe('handoff', () => {
     assert.equal(handoff.includes('Segui com o plano acordado.'), false)
   })
 
+  // A chain of thought is the most verbose thing the log holds and the least
+  // useful thing to hand to a new session: what the next model needs is the
+  // conclusion the debate reached, not how each side got there. Left in, it won
+  // the budget by being both bulky and recent, and pushed the conclusion out.
+  test('never transfers the reasoning a model produced along the way', () => {
+    const handoff = buildHandoff({
+      ...base,
+      events: [
+        event(1, { type: 'user', text: 'Implemente o seletor.' }, 'Implemente o seletor.'),
+        event(2, {
+          type: 'codex_reasoning',
+          text: 'Primeiro considerei um datalist, depois descartei porque não agrupa.',
+          rawText: 'rascunho interno do raciocínio',
+          round: 1,
+        }),
+        event(3, { type: 'codex_message', html: '<p>x</p>' }, 'Use optgroup nativo.'),
+      ],
+      sinceSeq: 0,
+      throughSeq: 3,
+    })
+
+    assert.equal(handoff.includes('datalist'), false)
+    assert.equal(handoff.includes('rascunho interno'), false)
+    assert.match(handoff, /Use optgroup nativo\./)
+  })
+
   test('respects the budget and announces what was omitted', () => {
     const long = Array.from({ length: 60 }, (_value, index) =>
       event(index + 10, { type: 'assistant', html: '' }, `mensagem ${index} ${'x'.repeat(400)}`),

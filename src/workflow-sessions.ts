@@ -246,6 +246,22 @@ function itemIdentity(payload: Record<string, unknown>): string | undefined {
   return typeof itemId === 'string' && itemId ? itemId : undefined
 }
 
+/**
+ * Kept in the durable log, never handed to another session.
+ *
+ * A chain of thought is how a model reached a position, not the position. It is
+ * also the bulkiest thing the log holds, and — being written last in every
+ * round — it won the newest-first budget and pushed the conclusions it was
+ * reasoning towards out of the transfer. The reader of a handoff needs what was
+ * decided; the reasoning stays where it belongs, in the history the user reads.
+ */
+const NEVER_TRANSFERRED = new Set(['codex_reasoning'])
+
+function transferable(event: WorkflowEvent): boolean {
+  const type = event.payload.type
+  return typeof type !== 'string' || !NEVER_TRANSFERRED.has(type)
+}
+
 function changedFiles(events: WorkflowEvent[]): string[] {
   const paths = new Set<string>()
   for (const event of events) {
@@ -279,7 +295,7 @@ export function buildHandoff(input: HandoffInput): string {
   const budget = input.budget ?? DEFAULT_HANDOFF_BUDGET
   const upToNow = input.events.filter(event => event.seq <= input.throughSeq)
   const originalTask = upToNow.find(event => event.payload.type === 'user')
-  const delta = upToNow.filter(event => event.seq > input.sinceSeq)
+  const delta = upToNow.filter(event => event.seq > input.sinceSeq && transferable(event))
 
   const head = [
     '=== CONTEXTO TRANSFERIDO DA CONVERSA ===',

@@ -319,3 +319,20 @@ describe('Codex activity cards', () => {
     assert.match(body, /replaceWith/, 'a segunda fase substitui a primeira, não acumula')
   })
 })
+
+describe('consumption card', () => {
+  // A ceiling shown in the same field as a cost reads as a cost. The four facts
+  // are separate in the event, and have to stay separate on screen.
+  test('the total keeps cost, ceiling and unpriced rounds apart', () => {
+    const start = script.indexOf('function addUsage')
+    assert.ok(start > 0, 'addUsage precisa existir')
+    const body = script.slice(start, start + 1_600)
+
+    assert.match(body, /estimatedCostUsd/)
+    assert.match(body, /limitUsd/)
+    assert.match(body, /unpricedRounds/)
+    assert.match(body, /stoppedByBudget/)
+    // The old single field must be gone: reading it now would render undefined.
+    assert.equal(body.includes('event.costUsd'), false)
+  })
+})

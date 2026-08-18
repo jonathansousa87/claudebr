@@ -487,6 +487,11 @@ async function withServer(overrides: Partial<Parameters<typeof createWebServer>[
   const server = createWebServer({
     cwd: process.cwd(),
     translate: false,
+    // Without this the server falls back to `SqliteWorkflowSessionStore`, which
+    // opens the real `~/.claudebr/workflow-sessions.sqlite`. Every run of the
+    // suite then wrote hundreds of fixture conversations into the user's own
+    // history. An override may still replace it.
+    workflowStore: new MemoryWorkflowSessionStore(),
     resolvePermissionMode: async () => 'default',
     fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
     validateProviderProfiles: async () => ({
@@ -2920,9 +2925,9 @@ describe('turn consumption is measurable', () => {
 
       const turn = events.find(event => event.type === 'usage' && event.scope === 'turn')
       assert.ok(turn, 'the turn total must reach the client')
-      assert.equal(Number((turn?.costUsd as number).toFixed(2)), 2.4)
+      assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 2.4)
       assert.equal(turn?.contextTokens, 6 * 3_005)
-      assert.match(String(turn?.text), /Custo do turno: US\$ 2,40 · 6 rodadas/)
+      assert.match(String(turn?.text), /Custo estimado: US\$ 2,40/)
 
       // The total outlives the stream: an ephemeral round leaves no transcript,
       // so the conversation history is the only surviving record.
@@ -2932,6 +2937,32 @@ describe('turn consumption is measurable', () => {
         state?.events.some(event => (event.payload as { type?: string }).type === 'usage'),
         'the turn cost must be persisted',
       )
+    } finally {
+      await running.close()
+    }
+  })
+
+  // The card used to publish one number and let the reader assume it was money
+  // known to have been spent. The ceiling the turn ran under is a different
+  // fact, and putting it in the same field is how a limit becomes a cost.
+  test('the ceiling reaches the client as a limit, never as spending', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO')
+    try {
+      const events = await running.run()
+      const turn = events.find(event => event.type === 'usage' && event.scope === 'turn')
+
+      // preparação (US$ 1,50) plus five rebuttals (US$ 0,35 each).
+      assert.equal(Number((turn?.limitUsd as number).toFixed(2)), 3.25)
+      assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 2.4)
+      assert.notEqual(turn?.estimatedCostUsd, turn?.limitUsd)
+      assert.match(String(turn?.text), /teto US\$ 3,25/)
+
+      const rounds = events.filter(event => event.type === 'usage' && event.scope === 'round')
+      assert.equal(rounds[0]?.limitUsd, 1.5)
+      assert.equal(rounds[1]?.limitUsd, 0.35)
+      assert.equal(rounds[0]?.priced, true)
+      assert.equal(turn?.unpricedRounds, 0)
     } finally {
       await running.close()
     }

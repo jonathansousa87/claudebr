@@ -353,6 +353,9 @@ button { cursor: pointer; }
 .usage-card.total summary { color: #fde68a; }
 .usage-rounds { margin-top: 8px; display: grid; gap: 4px; }
 .usage-round { color: var(--muted); font: 11px/1.5 "SFMono-Regular", Consolas, monospace; }
+.usage-total { margin: 8px 0 0; display: grid; grid-template-columns: auto auto; gap: 2px 14px; }
+.usage-total dt { color: var(--muted); font-size: 11px; }
+.usage-total dd { margin: 0; color: var(--text); font: 11px/1.5 "SFMono-Regular", Consolas, monospace; text-align: right; }
 .diff-activity { padding: 0; overflow: hidden; }
 .diff-activity > summary { padding: 11px 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .diff-preview { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #0b1120; }
