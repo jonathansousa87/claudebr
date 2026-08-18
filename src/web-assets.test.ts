@@ -70,6 +70,8 @@ describe('assets web', () => {
       'effort-select',
       'reviewer-1-select',
       'reviewer-2-select',
+      'participant-1-effort',
+      'participant-2-effort',
     ]) {
       const field = html.slice(html.lastIndexOf('<label', html.indexOf(`id="${id}"`)))
       assert.match(
@@ -85,6 +87,14 @@ describe('assets web', () => {
       /\.composer-field\s*>\s*span\s*\{[^}]*display:\s*none/,
       'o rótulo dos seletores não pode ser removido com display: none',
     )
+  })
+
+  // Effort belongs to the model, and each seat holds a different one. With a
+  // single control the participants ran at whatever the opening model was set
+  // to — there was no way to say "debate at low, implement at high".
+  test('cada participante do debate escolhe o próprio esforço', () => {
+    assert.match(html, /id="participant-1-effort"/)
+    assert.match(html, /id="participant-2-effort"/)
   })
 
   test('a permissão destaca a concessão de menor alcance', () => {
@@ -368,7 +378,9 @@ describe('composer wording and grouping', () => {
     const start = script.indexOf('function renderReviewerOptions')
     assert.ok(start > 0, 'renderReviewerOptions precisa existir')
     assert.match(script.slice(start, start + 2_000), /modelValue\('codex'/)
-    assert.match(script, /participants: \[elements\.reviewer1, elements\.reviewer2\]/)
+    // Each slot sends the model it holds together with the level picked for it.
+    assert.match(script, /participants: participantSlots\(\)/)
+    assert.match(script, /slot\.effort\.value \? \{ effort: slot\.effort\.value \}/)
   })
 })
 

@@ -36,6 +36,8 @@ const elements = {
   consensus: document.querySelector('#consensus-select'),
   reviewer1: document.querySelector('#reviewer-1-select'),
   reviewer2: document.querySelector('#reviewer-2-select'),
+  participant1Effort: document.querySelector('#participant-1-effort'),
+  participant2Effort: document.querySelector('#participant-2-effort'),
   commandList: document.querySelector('#command-list'),
   commandSearch: document.querySelector('#command-search'),
   commandCount: document.querySelector('#command-count'),
@@ -160,6 +162,7 @@ function setBusy(value) {
   elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
   elements.reviewer1.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.reviewer2.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
+  syncParticipantEffortState()
   elements.attach.disabled = value
   elements.sessions.disabled = value
   syncImpeccableControl()
@@ -914,6 +917,7 @@ function syncCodexControls() {
   const enabled = !busy && available && elements.consensus.value === 'on'
   elements.reviewer1.disabled = !enabled
   elements.reviewer2.disabled = !enabled
+  syncParticipantEffortState()
   if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
 }
 
@@ -1013,6 +1017,8 @@ function renderReviewerOptions() {
       select.value = saved
     }
   }
+  // The levels belong to the models just drawn, so they are redrawn with them.
+  syncParticipantEfforts()
 }
 
 function reviewerIdentity(raw) {
@@ -1099,15 +1105,55 @@ function renderEffortOptions(select, modelId, supported) {
   select.value = preferred
 }
 
+// A Codex pick declares its levels in the Codex catalogue, not the Claude one.
+function supportedEfforts(identity) {
+  if (identity.providerId === 'codex') {
+    return codexModels.find(entry => entry.id === identity.modelId)?.supportedEfforts ?? []
+  }
+  return (
+    providerCatalog.groups
+      ?.find(group => group.providerId === identity.providerId)
+      ?.options?.find(entry => entry.modelId === identity.modelId)?.supportedEfforts ?? []
+  )
+}
+
 function syncSelectedEffort() {
   const identity = selectedIdentity()
-  // A Codex pick declares its levels in the Codex catalogue, not the Claude one.
-  const supported = identity.providerId === 'codex'
-    ? codexModels.find(entry => entry.id === identity.modelId)?.supportedEfforts
-    : providerCatalog.groups
-        ?.find(group => group.providerId === identity.providerId)
-        ?.options?.find(entry => entry.modelId === identity.modelId)?.supportedEfforts
-  renderEffortOptions(elements.effort, identity.modelId, supported ?? [])
+  renderEffortOptions(elements.effort, identity.modelId, supportedEfforts(identity))
+}
+
+/**
+ * The participants hold their own models, so they hold their own levels. An
+ * empty slot has nothing to configure; a filled one offers only what the model
+ * it holds declared, exactly like the control for the model that opens.
+ */
+function participantSlots() {
+  return [
+    { model: elements.reviewer1, effort: elements.participant1Effort },
+    { model: elements.reviewer2, effort: elements.participant2Effort },
+  ]
+}
+
+function syncParticipantEfforts() {
+  for (const slot of participantSlots()) {
+    if (!slot.model.value) {
+      renderEffortOptions(slot.effort, '', [])
+      continue
+    }
+    const identity = reviewerIdentity(slot.model.value)
+    renderEffortOptions(slot.effort, identity.modelId, supportedEfforts(identity))
+  }
+  syncParticipantEffortState()
+}
+
+/**
+ * A level is only pickable when its own slot is: the effort control follows the
+ * model control it belongs to, and stays disabled while a turn is running.
+ */
+function syncParticipantEffortState() {
+  for (const slot of participantSlots()) {
+    if (slot.model.disabled) slot.effort.disabled = true
+  }
 }
 
 
@@ -1608,8 +1654,15 @@ async function sendPrompt(text) {
         // has no name for, so a single field would silently drop them.
         effort: elements.effort.value,
 
-        participants: [elements.reviewer1, elements.reviewer2]
-          .map(select => (select.value ? reviewerIdentity(select.value) : null))
+        participants: participantSlots()
+          .map(slot =>
+            slot.model.value
+              ? {
+                  ...reviewerIdentity(slot.model.value),
+                  ...(slot.effort.value ? { effort: slot.effort.value } : {}),
+                }
+              : null,
+          )
           .filter(Boolean),
         attachments: payloadAttachments,
       }),
@@ -1694,6 +1747,12 @@ elements.consensus.addEventListener('change', () => {
 })
 
 elements.effort.addEventListener('change', () => rememberEffort(elements.effort, selectedIdentity().modelId))
+for (const slot of participantSlots()) {
+  slot.model.addEventListener('change', syncParticipantEfforts)
+  slot.effort.addEventListener('change', () => {
+    if (slot.model.value) rememberEffort(slot.effort, reviewerIdentity(slot.model.value).modelId)
+  })
+}
 
 elements.permissionMode.addEventListener('change', async () => {
   const previousMode = elements.activeMode.dataset.mode || 'default'

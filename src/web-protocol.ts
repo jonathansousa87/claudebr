@@ -126,6 +126,13 @@ export function parseInstructions(value: unknown): InstructionCard[] {
 export type ReviewerSelection = {
   providerId: string
   modelId: string
+  /**
+   * The level picked for this seat alone. Left out when the composer offered
+   * none, which is what a model that declares no levels gets. Validated
+   * against a vocabulary by the server, which is the side that knows which
+   * vocabulary the runtime speaks.
+   */
+  effort?: string
 }
 
 const MAX_REVIEWERS = 2
@@ -156,7 +163,15 @@ export function parseReviewers(value: unknown): ReviewerSelection[] {
     if (typeof candidate.modelId !== 'string' || !candidate.modelId.trim()) {
       throw new Error('Revisor sem modelo.')
     }
-    const reviewer = { providerId: candidate.providerId, modelId: candidate.modelId.trim() }
+    const effort = (item as { effort?: unknown }).effort
+    if (effort !== undefined && typeof effort !== 'string') {
+      throw new Error('Esforço do revisor inválido.')
+    }
+    const reviewer = {
+      providerId: candidate.providerId,
+      modelId: candidate.modelId.trim(),
+      ...(effort ? { effort } : {}),
+    }
     const key = `${reviewer.providerId}${reviewer.modelId}`
     if (seen.has(key)) throw new Error('Revisor duplicado.')
     seen.add(key)

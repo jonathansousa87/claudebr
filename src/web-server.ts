@@ -139,6 +139,7 @@ import {
   runConsensusDebate,
   type ClaudeConsensusPolicy,
   type ConsensusDebate,
+  type EffortLevel,
   type RoundLimits,
 } from './consensus-debate.js'
 
@@ -1199,10 +1200,18 @@ export function createWebServer(config: WebConfig) {
         // including `ultra`, which has no Claude equivalent — so validating the
         // Codex level against the Claude set would silently drop it.
         const requestedEffort = isEffortLevel(body.effort) ? body.effort : undefined
-        const requestedCodexEffort =
-          typeof body.codexEffort === 'string' && CODEX_EFFORTS.has(body.codexEffort)
+        // When a Codex model is the one that opens, the composer's single
+        // "Esforço" control names it — so its value has to reach the Codex
+        // vocabulary. Validating it only against the Claude set discarded the
+        // pick and let the model fall to its own default.
+        const rawCodexEffort =
+          typeof body.codexEffort === 'string'
             ? body.codexEffort
-            : undefined
+            : rawProviderId === 'codex' && typeof body.effort === 'string'
+              ? body.effort
+              : undefined
+        const requestedCodexEffort =
+          rawCodexEffort && CODEX_EFFORTS.has(rawCodexEffort) ? rawCodexEffort : undefined
         let selection: TurnSelection
         try {
           if (codexOpens || (rawProviderId === 'primary' && !rawModelId)) {
@@ -1249,11 +1258,17 @@ export function createWebServer(config: WebConfig) {
         const respondents: DebateParticipant[] = []
         try {
           for (const parsed of parseReviewers(body.participants)) {
+            // Each seat's level, in the vocabulary of its own runtime. A level
+            // the runtime has no name for is dropped here, so the seat falls to
+            // the turn's level rather than carrying a word its API would reject.
             if (parsed.providerId === 'codex') {
               const model = requestedCodexModel(parsed.modelId, codexModels)
               respondents.push({
                 runtime: 'codex',
                 ...(model ? { modelId: model } : {}),
+                ...(parsed.effort && CODEX_EFFORTS.has(parsed.effort)
+                  ? { effort: parsed.effort }
+                  : {}),
                 label: codexModels.find(entry => entry.id === model)?.displayName ?? 'Codex',
               })
               continue
@@ -1263,6 +1278,7 @@ export function createWebServer(config: WebConfig) {
               runtime: 'claude',
               providerId: option.providerId,
               modelId: option.modelId,
+              ...(isEffortLevel(parsed.effort) ? { effort: parsed.effort } : {}),
               label: option.label,
             })
           }
@@ -1454,6 +1470,7 @@ export function createWebServer(config: WebConfig) {
               profile?: ClaudeProviderProfile
               modelId?: string
               limits?: RoundLimits
+              effort?: EffortLevel
             },
           ): Promise<string> => {
             // A reviewer is an ephemeral round against an arbitrary
@@ -1487,7 +1504,7 @@ export function createWebServer(config: WebConfig) {
                 // Like the limits, never conditional on a policy: an omitted
                 // effort is the SDK's `high`, the most expensive setting, on
                 // exactly the rounds that carry write tools and run longest.
-                effort: resolveEffort(requestedEffort, roundPolicy?.effort),
+                effort: resolveEffort(roundOverrides?.effort ?? requestedEffort, roundPolicy?.effort),
                 ...(roundPolicy
                   ? {
                       tools: roundPolicy.tools,
@@ -1771,7 +1788,12 @@ export function createWebServer(config: WebConfig) {
               if (message.type === 'result') {
                 // Recorded before the failure branch below: a round stopped by
                 // `maxBudgetUsd` is exactly the one worth reporting.
-                const round = roundUsageFrom(roundLabel, message, limits.maxBudgetUsd)
+                const round = roundUsageFrom(
+                  roundLabel,
+                  message,
+                  limits.maxBudgetUsd,
+                  roundProfile.role,
+                )
                 if (round) {
                   turnRounds.push(round)
                   emit({ type: 'usage', scope: 'round', ...round, text: formatRoundUsage(round) })
@@ -1880,14 +1902,13 @@ export function createWebServer(config: WebConfig) {
                   runClaudeRound(
                     text,
                     policy,
-                    overrides?.providerId
-                      ? {
-                          profile: providerProfiles[overrides.providerId as ProviderId],
-                          ...(overrides.modelId ? { modelId: overrides.modelId } : {}),
-                        }
-                      : overrides?.modelId
-                        ? { modelId: overrides.modelId }
-                        : undefined,
+                    {
+                      ...(overrides?.providerId
+                        ? { profile: providerProfiles[overrides.providerId as ProviderId] }
+                        : {}),
+                      ...(overrides?.modelId ? { modelId: overrides.modelId } : {}),
+                      ...(isEffortLevel(overrides?.effort) ? { effort: overrides.effort } : {}),
+                    },
                   ),
                 emit,
                 appendHistory: async event => {

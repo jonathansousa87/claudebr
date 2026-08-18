@@ -3787,6 +3787,136 @@ describe('deleting a conversation from the interface', () => {
 
 // "Quem inicia" carried a bit the model selector already implies: picking a
 // Codex model *is* choosing that Codex opens. Two controls for one decision
+// Effort is a property of the model, and each seat in the debate holds a
+// different model. A single turn-wide level meant a participant ran at whatever
+// the brain was set to — and for a Codex participant, at its own default,
+// because the Claude field never reached the Codex vocabulary at all.
+describe('each debate participant carries its own effort', () => {
+  function participantServer(captured: CapturedTurn[], codexEfforts: Array<string | undefined>) {
+    return withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-1', comPlano('Posição.')), successResult('sess-1')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [
+          { value: 'opus', displayName: 'Opus', description: '' },
+          { value: 'haiku', displayName: 'Haiku', description: '' },
+        ],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: false },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [
+          { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true, supportedEfforts: [] },
+          { id: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', isDefault: false, supportedEfforts: [] },
+        ],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async (
+          _threadId: string,
+          _prompt: string,
+          _onEvent: unknown,
+          _signal: unknown,
+          _model: unknown,
+          _onRequest: unknown,
+          effort?: string,
+        ) => {
+          codexEfforts.push(effort)
+          return codexTurn('Concordo.\nCONSENSO: SIM')
+        },
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+  }
+
+  async function run(running: RunningServer, body: Record<string, unknown>) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const state = await running.get('/api/codex').then(response => response.json())
+      if (state.status !== 'checking') break
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    return turnAnsweringInteractions(running.origin, body, event =>
+      event.type === 'interaction' ? { choice: 'deny' } : undefined,
+    )
+  }
+
+  // `ultra` has no Claude equivalent, so a level that only the Codex declares
+  // proves the participant's own pick reached the Codex vocabulary.
+  test('a Codex participant runs at the level chosen for it, not the turn default', async () => {
+    const captured: CapturedTurn[] = []
+    const codexEfforts: Array<string | undefined> = []
+    const running = await participantServer(captured, codexEfforts)
+    try {
+      await run(running, {
+        prompt: 'Planeje.',
+        providerId: 'primary',
+        modelId: 'opus',
+        effort: 'low',
+        consensus: true,
+        participants: [{ providerId: 'codex', modelId: 'gpt-5.6-luna', effort: 'ultra' }],
+      })
+
+      assert.deepEqual(codexEfforts, ['ultra'])
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a Claude participant runs at its own level, the brain at the turn level', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await participantServer(captured, [])
+    try {
+      await run(running, {
+        prompt: 'Planeje.',
+        providerId: 'primary',
+        modelId: 'opus',
+        effort: 'max',
+        consensus: true,
+        participants: [{ providerId: 'primary', modelId: 'haiku', effort: 'low' }],
+      })
+
+      const rounds = captured.filter(turn => turn.options.model === 'haiku')
+      assert.ok(rounds.length, 'o participante Claude precisa ter falado')
+      for (const round of rounds) assert.equal(round.options.effort, 'low')
+      const brain = captured.filter(turn => turn.options.model === 'opus')
+      assert.ok(brain.length, 'o cérebro precisa ter falado')
+      for (const round of brain) assert.equal(round.options.effort, 'max')
+    } finally {
+      await running.close()
+    }
+  })
+
+  // The single "Esforço" control names the model that opens. When that model is
+  // a Codex one, the level has to cross into the Codex vocabulary or the pick
+  // is silently discarded and the model runs at its own default.
+  test('a Codex brain gets the level from the same control the composer shows', async () => {
+    const captured: CapturedTurn[] = []
+    const codexEfforts: Array<string | undefined> = []
+    const running = await participantServer(captured, codexEfforts)
+    try {
+      await run(running, {
+        prompt: 'Planeje.',
+        providerId: 'codex',
+        modelId: 'gpt-5.6-luna',
+        effort: 'xhigh',
+        consensus: true,
+      })
+
+      assert.equal(codexEfforts[0], 'xhigh')
+    } finally {
+      await running.close()
+    }
+  })
+})
+
 // could disagree, and the composer had no way to say which one won.
 describe('the picked model is the one that opens the debate', () => {
   function unifiedServer(captured: CapturedTurn[], codexOpening: string) {

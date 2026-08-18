@@ -235,6 +235,12 @@ export type DebateParticipant = {
   /** Only meaningful for the Claude runtime; the Codex has no provider profile. */
   providerId?: string
   modelId?: string
+  /**
+   * The level this seat runs at, already in the vocabulary of its runtime.
+   * Absent falls back to the turn's level, which is what the model that opens
+   * the debate was set to.
+   */
+  effort?: string
   label: string
 }
 
@@ -264,7 +270,7 @@ export type ConsensusDebate = {
   runClaudeRound: (
     prompt: string,
     policy?: ClaudeConsensusPolicy,
-    overrides?: { providerId?: string; modelId?: string },
+    overrides?: { providerId?: string; modelId?: string; effort?: string },
   ) => Promise<string>
   emit: (event: StreamEvent) => void
   appendHistory: (event: Record<string, unknown>, text?: string) => Promise<void>
@@ -367,6 +373,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       return debate.runClaudeRound(text, CONSENSUS_REBUTTAL_POLICY, {
         ...(voice.providerId ? { providerId: voice.providerId } : {}),
         ...(voice.modelId ? { modelId: voice.modelId } : {}),
+        ...(voice.effort ? { effort: voice.effort } : {}),
       })
     }
     let reasoning = ''
@@ -423,7 +430,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       debate.signal,
       voice.modelId ?? debate.model,
       onCodexRequest,
-      debate.effort,
+      voice.effort ?? debate.effort,
     )
     for (const activity of activities) await appendHistory(activity)
     const finalReasoning = reasoning || result.reasoning

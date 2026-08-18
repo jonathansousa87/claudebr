@@ -46,6 +46,9 @@ export type TurnUsage = {
   outputTokens: number
 }
 
+/** How the round reached its model, as this server's own profile records it. */
+export type ProfileRole = 'subscription' | 'gateway'
+
 type ModelUsageLike = { provider?: unknown }
 
 type ResultLike = {
@@ -68,8 +71,14 @@ function count(value: unknown): number {
  * A gateway route prices itself. The SDK still fills `costUSD` from whatever
  * canonical model the id resolved to, which is a number about a different
  * model — worse than no number, because it looks like one.
+ *
+ * The `provider` field alone cannot decide this: a route reached through
+ * `ANTHROPIC_BASE_URL` reports itself as `firstParty`, so deepseek came back
+ * priced at Anthropic rates. The role of the profile the round ran on is
+ * settled before the request leaves, and it is the fact that does not lie.
  */
-function servedByGateway(message: ResultLike): boolean {
+function servedByGateway(message: ResultLike, role?: ProfileRole): boolean {
+  if (role === 'gateway') return true
   const models = message.modelUsage
   if (!models || typeof models !== 'object') return false
   return Object.values(models).some(model => model?.provider === 'gateway')
@@ -85,6 +94,7 @@ export function roundUsageFrom(
   label: string,
   message: unknown,
   limitUsd: number,
+  role?: ProfileRole,
 ): RoundUsage | undefined {
   const result = message as ResultLike | undefined
   const usage = result?.usage
@@ -94,7 +104,7 @@ export function roundUsageFrom(
   const cacheReadTokens = count(usage.cache_read_input_tokens)
   const raw = result?.total_cost_usd
   const reported = typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined
-  const priced = reported !== undefined && !servedByGateway(result ?? {})
+  const priced = reported !== undefined && !servedByGateway(result ?? {}, role)
   const ending = stoppedBy(result?.subtype)
   return {
     label,

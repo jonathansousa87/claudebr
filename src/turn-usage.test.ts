@@ -82,6 +82,24 @@ describe('turn usage', () => {
     assert.equal(round?.costUsd, 0.5821)
   })
 
+  // Observed live: a route behind ANTHROPIC_BASE_URL comes back labelled
+  // `firstParty`, so the gateway never announced itself and deepseek was
+  // billed at Opus rates — US$ 0,73 on a round that wrote one line. The role
+  // of the profile the round actually ran on is the fact that does not lie.
+  test('a gateway profile is unpriced even when the route claims first party', () => {
+    const round = roundUsageFrom(
+      'implementação',
+      result({
+        total_cost_usd: 0.734964,
+        modelUsage: { deepseek: { costUSD: 0.734964, provider: 'firstParty' } },
+      }),
+      3,
+      'gateway',
+    )
+    assert.equal(round?.priced, false)
+    assert.equal(round?.costUsd, 0.734964)
+  })
+
   test('records the cap the round ran under and which limit ended it', () => {
     const capped = roundUsageFrom('réplica 1', result({ subtype: 'error_max_budget_usd' }), 0.35)
     assert.equal(capped?.limitUsd, 0.35)
