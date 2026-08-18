@@ -31,7 +31,20 @@ export {
   type PlanBlockValidation,
 } from './web-protocol.js'
 
-const MAX_CONSENSUS_ROUNDS = 6
+/**
+ * How many full exchanges a debate gets before it is called an impasse.
+ *
+ * It was 6. Measured on this project with a participant that actually argues:
+ * the objections descended from architecture (round 2) to a shared parser
+ * contract (3) to module registration (4) to a tsconfig include (5) to a
+ * missing .d.ts (6) — converging, and cut off mid-descent. With a participant
+ * that agrees quickly the debate closed on round 2 and never came near this.
+ *
+ * Which is what makes a higher ceiling cheap: only a debate still producing
+ * new objections pays for it. The brain's revisions on that run cost US$ 0,05
+ * to US$ 0,06 each against a preparation of US$ 1,34 in the same turn.
+ */
+const MAX_CONSENSUS_ROUNDS = 10
 const ORIGINAL_TASK_CHARS = 2_000
 const INSTRUCTION_CHARS = 1_500
 const CLAUDE_POSITION_CHARS = 2_500
@@ -188,7 +201,11 @@ export const CONSENSUS_PREPARATION_POLICY: ClaudeConsensusPolicy = {
   harness: 'project',
   tools: ['Read', 'Grep', 'Glob', ...CONSENSUS_GRAPH_TOOLS],
   maxTurns: 35,
-  maxBudgetUsd: 1.5,
+  // The dollar backstop, and now the one that actually binds: with 35 turns a
+  // real investigation on this project spent US$ 1,34 of the US$ 1,50 that
+  // used to be here. A stage whose ceiling it nearly touches is a stage about
+  // to be cut off by the ceiling rather than by being finished.
+  maxBudgetUsd: 2,
   effort: 'medium',
 }
 

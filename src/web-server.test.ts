@@ -639,19 +639,15 @@ describe('Claude and Codex consensus loop', () => {
 
     assert.deepEqual(recorded.phases, [
       'started',
-      'codex', 'claude',
-      'codex', 'claude',
-      'codex', 'claude',
-      'codex', 'claude',
-      'codex', 'claude',
+      ...Array.from({ length: 9 }, () => ['codex', 'claude']).flat(),
       'codex', 'impasse',
     ])
-    assert.equal(recorded.codexPrompts.length, 6)
-    // Five revision rounds, and no round that concludes the user's task.
-    assert.equal(recorded.claudePrompts.length, 5)
+    assert.equal(recorded.codexPrompts.length, 10)
+    // Nine revision rounds, and no round that concludes the user's task.
+    assert.equal(recorded.claudePrompts.length, 9)
     assert.equal(recorded.claudePrompts.some(prompt => /chegaram a consenso/.test(prompt)), false)
-    assert.equal(recorded.claudePolicies.length, 5)
-    assert.deepEqual(result, { outcome: 'impasse', rounds: 6 })
+    assert.equal(recorded.claudePolicies.length, 9)
+    assert.deepEqual(result, { outcome: 'impasse', rounds: 10 })
     for (const policy of recorded.claudePolicies) {
       assert.deepEqual(policy?.tools, [])
       assert.deepEqual(policy?.disallowedTools, ['mcp__*'])
@@ -810,7 +806,7 @@ describe('Claude and Codex consensus loop', () => {
       assert.equal(captured[0]?.options.persistSession, false)
       assert.equal(captured[0]?.options.resume, undefined)
       assert.equal(captured[0]?.options.maxTurns, 35)
-      assert.equal(captured[0]?.options.maxBudgetUsd, 1.5)
+      assert.equal(captured[0]?.options.maxBudgetUsd, 2)
       assert.equal(captured[0]?.options.effort, 'medium')
       assert.equal((captured[0]?.options.tools as string[]).includes('Bash'), false)
       assert.equal((captured[0]?.options.tools as string[]).includes('Edit'), false)
@@ -1105,7 +1101,7 @@ describe('the agreed-plan closing protocol', () => {
 
     const result = await runConsensusDebate(recorded.debate)
 
-    assert.deepEqual(result, { outcome: 'impasse', rounds: 6 })
+    assert.deepEqual(result, { outcome: 'impasse', rounds: 10 })
     assert.equal(drafts.length, 1)
     assert.equal(drafts[0]?.state, 'not_agreed')
     assert.equal(drafts[0]?.roundOfOrigin, 1)
@@ -1130,7 +1126,7 @@ describe('the agreed-plan closing protocol', () => {
 
     const result = await runConsensusDebate(recorded.debate)
 
-    assert.deepEqual(result, { outcome: 'impasse', rounds: 6 })
+    assert.deepEqual(result, { outcome: 'impasse', rounds: 10 })
     assert.deepEqual(artifacts, [])
   })
 
@@ -1340,7 +1336,9 @@ describe('the non-consensus draft reaches an implementer only by explicit choice
         if (call === 0) {
           return [assistantText('sess-p', comPlano('Plano inicial.')), successResult('sess-p')]
         }
-        if (call === 6) {
+        // One preparation plus nine rebuttals; the tenth call is the
+        // implementation the explicit choice asked for.
+        if (call === 10) {
           return [assistantText('sess-i', 'Implementação do rascunho.'), successResult('sess-i')]
         }
         return [assistantText('sess-r', 'Réplica técnica.'), successResult('sess-r')]
@@ -1393,9 +1391,9 @@ describe('the non-consensus draft reaches an implementer only by explicit choice
       assert.equal(draft?.state, 'not_agreed')
       assert.ok(events.some(event =>
         event.type === 'interaction' && event.kind === 'draft_choice'))
-      // preparation + 5 rebuttals + the implementation round.
-      assert.equal(captured.length, 7)
-      const implementationPrompt = await capturedPromptText(captured[6])
+      // preparation + 9 rebuttals + the implementation round.
+      assert.equal(captured.length, 11)
+      const implementationPrompt = await capturedPromptText(captured[10])
       assert.match(implementationPrompt, /RASCUNHO SEM CONSENSO/)
       assert.match(implementationPrompt, /IMPORTANTE/)
     } finally {
@@ -3104,8 +3102,8 @@ describe('consensus rebuttals run outside the project harness', () => {
     try {
       await running.run()
 
-      // One preparation plus five rebuttals.
-      assert.equal(captured.length, 6)
+      // One preparation plus nine rebuttals.
+      assert.equal(captured.length, 10)
       const preparation = captured[0]?.options
       assert.equal(typeof preparation?.systemPrompt, 'object')
       assert.deepEqual(preparation?.settingSources, ['user', 'project', 'local'])
@@ -3131,18 +3129,18 @@ describe('turn consumption is measurable', () => {
       const events = await running.run()
 
       const rounds = events.filter(event => event.type === 'usage' && event.scope === 'round')
-      assert.equal(rounds.length, 6)
+      assert.equal(rounds.length, 10)
       assert.equal(rounds[0]?.label, 'preparação')
       assert.equal(rounds[1]?.label, 'réplica 1')
-      assert.equal(rounds[5]?.label, 'réplica 5')
+      assert.equal(rounds[9]?.label, 'réplica 9')
       assert.equal(rounds[0]?.costUsd, 0.4)
       assert.equal(rounds[0]?.contextTokens, 3_005)
 
       const turn = events.find(event => event.type === 'usage' && event.scope === 'turn')
       assert.ok(turn, 'the turn total must reach the client')
-      assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 2.4)
-      assert.equal(turn?.contextTokens, 6 * 3_005)
-      assert.match(String(turn?.text), /Custo estimado: US\$ 2,40/)
+      assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 4)
+      assert.equal(turn?.contextTokens, 10 * 3_005)
+      assert.match(String(turn?.text), /Custo estimado: US\$ 4,00/)
 
       // The total outlives the stream: an ephemeral round leaves no transcript,
       // so the conversation history is the only surviving record.
@@ -3167,14 +3165,14 @@ describe('turn consumption is measurable', () => {
       const events = await running.run()
       const turn = events.find(event => event.type === 'usage' && event.scope === 'turn')
 
-      // preparação (US$ 1,50) plus five rebuttals (US$ 0,35 each).
-      assert.equal(Number((turn?.limitUsd as number).toFixed(2)), 3.25)
-      assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 2.4)
+      // preparação (US$ 2,00) plus nine rebuttals (US$ 0,35 each).
+      assert.equal(Number((turn?.limitUsd as number).toFixed(2)), 5.15)
+      assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 4)
       assert.notEqual(turn?.estimatedCostUsd, turn?.limitUsd)
-      assert.match(String(turn?.text), /teto US\$ 3,25/)
+      assert.match(String(turn?.text), /teto US\$ 5,15/)
 
       const rounds = events.filter(event => event.type === 'usage' && event.scope === 'round')
-      assert.equal(rounds[0]?.limitUsd, 1.5)
+      assert.equal(rounds[0]?.limitUsd, 2)
       assert.equal(rounds[1]?.limitUsd, 0.35)
       assert.equal(rounds[0]?.priced, true)
       assert.equal(turn?.unpricedRounds, 0)
