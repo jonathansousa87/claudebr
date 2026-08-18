@@ -594,6 +594,8 @@ function recordedDebate(
       sessionId: 'sessao-claude',
       prompt: 'Revise as alterações atuais.',
       claudePosition: comPlano('Posição inicial do Claude.'),
+      brain: { runtime: 'claude', providerId: 'primary', modelId: 'opus', label: 'Opus' },
+      respondents: [{ runtime: 'codex', label: 'Codex' }],
       runClaudeRound: async (prompt, policy) => {
         claudePrompts.push(prompt)
         claudePolicies.push(policy)
@@ -662,9 +664,9 @@ describe('Claude and Codex consensus loop', () => {
 
     await runConsensusDebate(recorded.debate)
 
-    assert.match(recorded.codexPrompts[0] ?? '', /Tarefa original do usuário/)
+    assert.match(recorded.codexPrompts[0] ?? '', /TAREFA ORIGINAL/)
     assert.match(recorded.codexPrompts[0] ?? '', /verifique o projeto/i)
-    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /Tarefa original do usuário/)
+    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /TAREFA ORIGINAL/)
     assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /verifique o projeto/i)
     assert.match(recorded.codexPrompts[1] ?? '', /não use ferramentas/i)
     assert.ok((recorded.claudePrompts[0]?.length ?? Infinity) < 10_000)
@@ -681,7 +683,7 @@ describe('Claude and Codex consensus loop', () => {
     // Codex only receives the task (and therefore the instructions bound to
     // it) on round 1: later rounds already hold both in the thread.
     const instructionsAt = (recorded.codexPrompts[0] ?? '').indexOf('INSTRUÇÕES SELECIONADAS:')
-    const codexTaskAt = (recorded.codexPrompts[0] ?? '').indexOf('Tarefa original do usuário:')
+    const codexTaskAt = (recorded.codexPrompts[0] ?? '').indexOf('TAREFA ORIGINAL:')
     assert.ok(instructionsAt > -1 && instructionsAt < codexTaskAt, recorded.codexPrompts[0])
     assert.match(recorded.codexPrompts[0] ?? '', /INSTRUÇÕES SELECIONADAS:\nDo not implement yet\./)
     assert.equal((recorded.codexPrompts[1] ?? '').includes('INSTRUÇÕES SELECIONADAS:'), false)
@@ -700,7 +702,7 @@ describe('Claude and Codex consensus loop', () => {
     await runConsensusDebate(recorded.debate)
 
     const prompt = recorded.codexPrompts[0] ?? ''
-    assert.match(prompt, /Tarefa original do usuário:\nRevise as alterações atuais\./)
+    assert.match(prompt, /TAREFA ORIGINAL:\nRevise as alterações atuais\./)
     assert.ok(prompt.length < 10_000)
   })
 
@@ -1074,11 +1076,12 @@ describe('the agreed-plan closing protocol', () => {
     assert.deepEqual(artifacts, [])
   })
 
-  test('leader codex: the Codex opens the debate and Claude is the respondente', async () => {
+  test('a Codex brain opens the debate and the Claude participant responds', async () => {
     const recorded = recordedDebate([
       'Posição do Codex.\n\n<plano-acordado>\nPlano do Codex.\n</plano-acordado>\nCONSENSO: NÃO',
     ], {
-      leader: 'codex',
+      brain: { runtime: 'codex', label: 'Codex' },
+      respondents: [{ runtime: 'claude', providerId: 'primary', modelId: 'opus', label: 'Opus' }],
       // A fixed reply, but still recorded like the default mock: the
       // override replaces the whole function, so it must keep tracking the
       // call itself or `recorded.claudePrompts` never sees it.
@@ -1091,10 +1094,12 @@ describe('the agreed-plan closing protocol', () => {
 
     const result = await runConsensusDebate(recorded.debate)
 
-    assert.deepEqual(result, { outcome: 'reached', round: 2 })
+    // One round is now one full exchange — the brain speaks, every respondent
+    // answers — so an agreement on the first exchange is round 1, not round 2.
+    assert.deepEqual(result, { outcome: 'reached', round: 1 })
     assert.deepEqual(recorded.phases, ['started', 'codex', 'claude', 'reached', 'ready'])
-    // The Codex opening must not reference a Claude position that does not exist.
-    assert.doesNotMatch(recorded.codexPrompts[0] ?? '', /Posição mais recente do Claude/)
+    // The opening must not reference a position that does not exist yet.
+    assert.doesNotMatch(recorded.codexPrompts[0] ?? '', /POSIÇÃO MAIS RECENTE/)
     assert.match(recorded.codexPrompts[0] ?? '', /Abra o debate/i)
     assert.equal(recorded.claudePrompts.length, 1)
   })

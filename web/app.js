@@ -33,9 +33,7 @@ const elements = {
   providerModelsStatus: document.querySelector('#provider-models-status'),
   permissionMode: document.querySelector('#permission-mode-select'),
   effort: document.querySelector('#effort-select'),
-  codexEffort: document.querySelector('#codex-effort-select'),
   consensus: document.querySelector('#consensus-select'),
-  codexModel: document.querySelector('#codex-model-select'),
   reviewer1: document.querySelector('#reviewer-1-select'),
   reviewer2: document.querySelector('#reviewer-2-select'),
   commandList: document.querySelector('#command-list'),
@@ -160,7 +158,6 @@ function setBusy(value) {
     : '<span>Enviar</span><span aria-hidden="true">↑</span>'
   elements.model.disabled = value
   elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
-  elements.codexModel.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.reviewer1.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.reviewer2.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.attach.disabled = value
@@ -908,23 +905,13 @@ function providerLabelOf(providerId) {
 }
 
 function selectedCodexModelLabel() {
-  if (!elements.codexModel.value) {
-    const defaultModel = codexModels.find(model => model.isDefault)
-    return defaultModel?.displayName ? `${defaultModel.displayName} · padrão` : 'padrão'
-  }
-  const selected = codexModels.find(model => model.id === elements.codexModel.value)
-  return selected?.displayName || elements.codexModel.value
+  const defaultModel = codexModels.find(model => model.isDefault)
+  return defaultModel?.displayName ? `${defaultModel.displayName} · padrão` : 'padrão'
 }
 
 function syncCodexControls() {
   const available = elements.consensus.dataset.available === 'true'
   const enabled = !busy && available && elements.consensus.value === 'on'
-  // Picking a Codex model above already names the Codex participant, so the
-  // counterpart selector would be a second control for the same choice.
-  const codexOpens = selectedIdentity().providerId === 'codex'
-  if (codexOpens) elements.codexModel.value = selectedIdentity().modelId
-  elements.codexModel.disabled = !enabled || codexOpens
-  elements.codexEffort.disabled = !enabled || !elements.codexEffort.value
   elements.reviewer1.disabled = !enabled
   elements.reviewer2.disabled = !enabled
   if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
@@ -973,27 +960,11 @@ async function pollCodexState() {
 }
 
 function renderCodexModels() {
-  // The Codex models are part of the main list now, so the composer's model
-  // selector has to be redrawn once discovery settles — at boot it ran with an
-  // empty Codex catalogue.
+  // The Codex models are options in the main list and in the participant
+  // slots, so both are redrawn once discovery settles: at boot they ran with
+  // an empty Codex catalogue.
   renderModels()
-  const saved = localStorage.getItem('claudebr:codex-model') || ''
-  elements.codexModel.replaceChildren()
-  const defaultOption = document.createElement('option')
-  defaultOption.value = ''
-  defaultOption.textContent = 'Padrão do Codex'
-  elements.codexModel.append(defaultOption)
-  for (const model of codexModels) {
-    const option = document.createElement('option')
-    option.value = model.id
-    option.textContent = model.displayName || model.id
-    if (model.isDefault) option.textContent += ' · padrão'
-    elements.codexModel.append(option)
-  }
-  if ([...elements.codexModel.options].some(option => option.value === saved)) {
-    elements.codexModel.value = saved
-  }
-  syncCodexEffort()
+  renderReviewerOptions()
   syncCodexControls()
 }
 
@@ -1021,6 +992,19 @@ function renderReviewerOptions() {
         const element = document.createElement('option')
         element.value = modelValue(option.providerId, option.modelId)
         element.textContent = option.label || option.modelId
+        optgroup.append(element)
+      }
+      select.append(optgroup)
+    }
+    // The Codex is a participant like any other, so it belongs in the same
+    // list here as in the main selector — it no longer has a slot of its own.
+    if (codexModels.length) {
+      const optgroup = document.createElement('optgroup')
+      optgroup.label = 'Codex'
+      for (const model of codexModels) {
+        const element = document.createElement('option')
+        element.value = modelValue('codex', model.id)
+        element.textContent = `${model.displayName || model.id}${model.isDefault ? ' · padrão' : ''}`
         optgroup.append(element)
       }
       select.append(optgroup)
@@ -1126,10 +1110,7 @@ function syncSelectedEffort() {
   renderEffortOptions(elements.effort, identity.modelId, supported ?? [])
 }
 
-function syncCodexEffort() {
-  const model = codexModels.find(entry => entry.id === elements.codexModel.value)
-  renderEffortOptions(elements.codexEffort, elements.codexModel.value, model?.supportedEfforts ?? [])
-}
+
 
 function syncSelectedModel() {
   const identity = selectedIdentity()
@@ -1626,9 +1607,8 @@ async function sendPrompt(text) {
         // One field per vocabulary: the Codex declares levels the Claude SDK
         // has no name for, so a single field would silently drop them.
         effort: elements.effort.value,
-        codexEffort: elements.codexEffort.value,
-        codexModel: elements.codexModel.value,
-        reviewers: [elements.reviewer1, elements.reviewer2]
+
+        participants: [elements.reviewer1, elements.reviewer2]
           .map(select => (select.value ? reviewerIdentity(select.value) : null))
           .filter(Boolean),
         attachments: payloadAttachments,
@@ -1712,15 +1692,9 @@ elements.consensus.addEventListener('change', () => {
   localStorage.setItem('claudebr:consensus', elements.consensus.value)
   syncCodexControls()
 })
-elements.codexModel.addEventListener('change', () => {
-  localStorage.setItem('claudebr:codex-model', elements.codexModel.value)
-  syncCodexEffort()
-  syncCodexControls()
-})
+
 elements.effort.addEventListener('change', () => rememberEffort(elements.effort, selectedIdentity().modelId))
-elements.codexEffort.addEventListener('change', () =>
-  rememberEffort(elements.codexEffort, elements.codexModel.value),
-)
+
 elements.permissionMode.addEventListener('change', async () => {
   const previousMode = elements.activeMode.dataset.mode || 'default'
   const requestedMode = elements.permissionMode.value

@@ -221,6 +221,23 @@ export const CONSENSUS_REVIEWER_POLICY: ClaudeConsensusPolicy = {
 
 type StreamEvent = Record<string, unknown> & { type: string }
 
+/**
+ * A voice in the debate, named by the runtime that carries it.
+ *
+ * The debate used to be two fixed channels — the Agent SDK and the Codex
+ * app-server — with a boolean deciding which spoke first. That made "who
+ * debates" a property of the code rather than of the user's choice, and it is
+ * why the Codex needed a selector of its own. A participant is now just a model
+ * plus the runtime that runs it, so the same list can offer all of them.
+ */
+export type DebateParticipant = {
+  runtime: 'claude' | 'codex'
+  /** Only meaningful for the Claude runtime; the Codex has no provider profile. */
+  providerId?: string
+  modelId?: string
+  label: string
+}
+
 export type ConsensusCodexClient = {
   startOrResumeThread(threadId?: string, signal?: AbortSignal): Promise<string>
   runTurn(
@@ -244,7 +261,11 @@ export type ConsensusDebate = {
   instructions?: string[]
   /** Claude's opening position, produced before Codex joins. Only used when Claude leads. */
   claudePosition: string
-  runClaudeRound: (prompt: string, policy?: ClaudeConsensusPolicy) => Promise<string>
+  runClaudeRound: (
+    prompt: string,
+    policy?: ClaudeConsensusPolicy,
+    overrides?: { providerId?: string; modelId?: string },
+  ) => Promise<string>
   emit: (event: StreamEvent) => void
   appendHistory: (event: Record<string, unknown>, text?: string) => Promise<void>
   requestElicitation: (event: StreamEvent) => Promise<InteractionResponse>
@@ -258,8 +279,10 @@ export type ConsensusDebate = {
    */
   effort?: string
   maxRounds?: number
-  /** Who opens the debate. `claude` (today) prepares first; `codex` opens with its own position. */
-  leader?: 'claude' | 'codex'
+  /** The voice that carries the `<plano-acordado>` block and revises it. */
+  brain: DebateParticipant
+  /** Who debates with the brain. One or two, in the order the user picked them. */
+  respondents: DebateParticipant[]
   /** Reviewer pareceres from a previous cycle, loaded as context for a new debate. */
   reviewContext?: string
   /**
@@ -277,31 +300,34 @@ export type ConsensusDebateResult =
 export async function runConsensusDebate(debate: ConsensusDebate): Promise<ConsensusDebateResult> {
   const { codex, cache, sessionId, prompt, emit, appendHistory } = debate
   const maxRounds = debate.maxRounds ?? MAX_CONSENSUS_ROUNDS
-  const mainBrainIsClaude = (debate.leader ?? 'claude') === 'claude'
+  const brain = debate.brain
+  const respondents = debate.respondents.length ? debate.respondents : []
   const instructions = instructionsBlock(debate.instructions ?? [])
   const reviewContext = debate.reviewContext
     ? `PARECERES DOS REVISORES:\n${clampText(debate.reviewContext, REVIEW_CONTEXT_CHARS)}\n\n`
     : ''
-  let claudePosition = mainBrainIsClaude ? debate.claudePosition : ''
-  let codexPosition = ''
-  // The last syntactically valid block the main brain produced, plus every
-  // position in round order. On an impasse the block becomes a non-consensus
-  // draft, never an agreed plan.
+
+  // The brain's opening. A Claude brain prepared it before the debate started;
+  // a Codex brain has to speak first to produce one.
+  let brainPosition = brain.runtime === 'claude' ? debate.claudePosition : ''
   let lastValidBlock: { plan: string; roundOfOrigin: number } | undefined
   const positionLog: Array<{ round: number; text: string }> = []
-  const recordMainPosition = (text: string, round: number): void => {
+  const recordBrainPosition = (text: string, round: number): void => {
     const validated = validatePlanBlock(text)
     if (validated.ok) lastValidBlock = { plan: validated.plan, roundOfOrigin: round }
     const body = extractConsensus(text).text
     if (body) positionLog.push({ round, text: body })
   }
-  if (mainBrainIsClaude) recordMainPosition(claudePosition, 1)
+  if (brainPosition) recordBrainPosition(brainPosition, 1)
 
+  const usesCodex = [brain, ...respondents].some(voice => voice.runtime === 'codex')
   let codexThreadId = await readCodexThreadMapping(cache, sessionId)
-  const resolvedThreadId = await codex.startOrResumeThread(codexThreadId, debate.signal)
-  if (resolvedThreadId !== codexThreadId) {
-    codexThreadId = resolvedThreadId
-    await writeCodexThreadMapping(cache, sessionId, codexThreadId)
+  if (usesCodex) {
+    const resolvedThreadId = await codex.startOrResumeThread(codexThreadId, debate.signal)
+    if (resolvedThreadId !== codexThreadId) {
+      codexThreadId = resolvedThreadId
+      await writeCodexThreadMapping(cache, sessionId, codexThreadId)
+    }
   }
   emit({ type: 'consensus', phase: 'started', rounds: maxRounds, threadId: codexThreadId })
 
@@ -318,31 +344,30 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     debate.onArtifact?.({ kind: 'agreed-plan', plan })
   }
 
-  for (let round = 1; round <= maxRounds; round += 1) {
-    emit({ type: 'consensus', phase: 'codex', round, model: debate.displayModel })
+  /** One voice, one turn. The runtime decides how it speaks, not what it says. */
+  const speak = async (
+    voice: DebateParticipant,
+    text: string,
+    round: number,
+  ): Promise<string> => {
+    emit({
+      type: 'consensus',
+      phase: voice.runtime === 'codex' ? 'codex' : 'claude',
+      round,
+      participant: voice.label,
+      ...(voice.runtime === 'codex' ? { model: debate.displayModel } : {}),
+    })
+    if (voice.runtime === 'claude') {
+      // The same override the reviewers already use: an arbitrary provider and
+      // model on an ephemeral, tool-less round.
+      return debate.runClaudeRound(text, CONSENSUS_REBUTTAL_POLICY, {
+        ...(voice.providerId ? { providerId: voice.providerId } : {}),
+        ...(voice.modelId ? { modelId: voice.modelId } : {}),
+      })
+    }
     let reasoning = ''
     let rawReasoning = ''
     const activities: Array<Record<string, unknown>> = []
-    const codexInstruction =
-      round === 1
-        ? mainBrainIsClaude
-          ? 'Converse tecnicamente com o Claude: verifique o projeto em modo somente leitura, confronte a ' +
-            'posição, aponte divergências com evidências e proponha uma solução comum. Não concorde apenas ' +
-            `para encerrar.\n\n${RESPONDENTE_INSTRUCTION}`
-          : 'Abra o debate apresentando sua posição técnica inicial sobre a tarefa: verifique o projeto em ' +
-            'modo somente leitura, proponha uma solução e aponte os pontos que o Claude deverá ' +
-            `confrontar.\n\n${PLAN_BLOCK_REQUIREMENT}`
-        : 'Continue o debate usando somente o contexto desta thread e a nova posição abaixo. Não use ' +
-          'ferramentas nem reinspecione o projeto. Aponte apenas mudanças, divergências restantes e a ' +
-          `próxima versão do plano.\n\n${mainBrainIsClaude ? RESPONDENTE_INSTRUCTION : PLAN_BLOCK_REQUIREMENT}`
-    const codexPrompt =
-      (round === 1
-        ? `${reviewContext}${instructions}Tarefa original do usuário:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
-        : '') +
-      (mainBrainIsClaude || round > 1
-        ? `Posição mais recente do Claude Code:\n${clampText(claudePosition, CLAUDE_POSITION_CHARS)}\n\n`
-        : '') +
-      codexInstruction
     const onCodexEvent = (event: CodexStreamEvent) => {
       if (event.type === 'reasoning') {
         if (event.raw) rawReasoning += event.delta
@@ -387,19 +412,18 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       })
       return codexElicitationResult(response)
     }
-    const codexResult = await codex.runTurn(
-      codexThreadId,
-      codexPrompt,
+    const result = await codex.runTurn(
+      codexThreadId ?? '',
+      text,
       onCodexEvent,
       debate.signal,
-      debate.model,
+      voice.modelId ?? debate.model,
       onCodexRequest,
       debate.effort,
     )
-    const parsed = extractConsensus(codexResult.text)
     for (const activity of activities) await appendHistory(activity)
-    const finalReasoning = reasoning || codexResult.reasoning
-    const finalRawReasoning = rawReasoning || codexResult.rawReasoning
+    const finalReasoning = reasoning || result.reasoning
+    const finalRawReasoning = rawReasoning || result.rawReasoning
     if (finalReasoning || finalRawReasoning) {
       const thought = {
         type: 'codex_reasoning', text: finalReasoning, rawText: finalRawReasoning,
@@ -408,108 +432,106 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       emit({ ...thought, type: 'codex_reasoning_complete' })
       await appendHistory(thought)
     }
-    if (parsed.text) {
-      codexPosition = parsed.text
+    const shown = extractConsensus(result.text).text
+    if (shown) {
       const codexMessage = {
-        type: 'codex_message', html: markdown.render(parsed.text), round,
+        type: 'codex_message', html: markdown.render(shown), round,
         model: debate.displayModel,
       }
       emit(codexMessage)
       await appendHistory(codexMessage)
     }
+    return result.text
+  }
 
-    if (mainBrainIsClaude) {
-      // Codex is the respondente: its CONSENSO closes the debate against the
-      // Claude position that carries the block.
-      if (parsed.agreed === true) {
-        const validated = validatePlanBlock(claudePosition)
-        if (validated.ok) {
-          await closeAgreement(validated.plan, round)
-          break
-        }
-        emit({
-          type: 'consensus', phase: 'plan_invalid', reason: validated.reason, round,
-          message:
-            'O Codex aceitou a posição, mas ela não contém um bloco <plano-acordado> válido. ' +
-            'O consenso não fecha; o Claude revisa a posição.',
-        })
+  const taskBlock = `${reviewContext}${instructions}TAREFA ORIGINAL:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
+
+  for (let round = 1; round <= maxRounds; round += 1) {
+    if (!brainPosition) {
+      const opening =
+        'Abra o debate apresentando sua posição técnica inicial sobre a tarefa: verifique o projeto ' +
+        'em modo somente leitura, proponha uma solução e aponte os pontos que os demais participantes ' +
+        `deverão confrontar.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
+      brainPosition = extractConsensus(await speak(brain, opening, round)).text
+      recordBrainPosition(brainPosition, round)
+    }
+
+    // Every respondent answers the same position, in the order the user picked
+    // them. Consensus is unanimity: one objection and the plan goes back.
+    const verdicts: Array<{ label: string; agreed?: boolean; text: string }> = []
+    for (const respondent of respondents) {
+      const instruction =
+        round === 1
+          ? 'Converse tecnicamente com o autor do plano: verifique o projeto em modo somente leitura, ' +
+            'confronte a posição, aponte divergências com evidências e proponha uma solução comum. ' +
+            `Não concorde apenas para encerrar.\n\n${RESPONDENTE_INSTRUCTION}`
+          : 'Continue o debate a partir da nova posição abaixo. Não use ferramentas nem reinspecione ' +
+            `o projeto. Aponte apenas mudanças e divergências restantes.\n\n${RESPONDENTE_INSTRUCTION}`
+      const text = await speak(
+        respondent,
+        `${round === 1 ? taskBlock : ''}POSIÇÃO MAIS RECENTE DE ${brain.label}:\n` +
+          `${clampText(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
+        round,
+      )
+      const parsed = extractConsensus(text)
+      verdicts.push({ label: respondent.label, agreed: parsed.agreed, text: parsed.text })
+    }
+
+    if (verdicts.length && verdicts.every(verdict => verdict.agreed === true)) {
+      const validated = validatePlanBlock(brainPosition)
+      if (validated.ok) {
+        await closeAgreement(validated.plan, round)
+        break
       }
-    } else {
-      // Codex is the main brain: its position carries the block.
-      recordMainPosition(codexPosition, round)
+      emit({
+        type: 'consensus', phase: 'plan_invalid', reason: validated.reason, round,
+        message:
+          `Os participantes aceitaram a posição de ${brain.label}, mas ela não contém um bloco ` +
+          '<plano-acordado> válido. O consenso não fecha; o plano é revisado.',
+      })
     }
 
     if (round < maxRounds) {
-      emit({ type: 'consensus', phase: 'claude', round: round + 1 })
-      const claudePrompt = mainBrainIsClaude
-        ? 'Revise a posição de forma concisa, sem usar ferramentas. Responda somente com decisões, ' +
-          'divergências restantes, evidências já disponíveis e o plano atualizado.\n\n' +
-          `${PLAN_BLOCK_REQUIREMENT}\n\n` +
-          `${reviewContext}${instructions}TAREFA ORIGINAL:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n` +
-          `SUA POSIÇÃO ANTERIOR:\n${clampText(claudePosition, CLAUDE_POSITION_CHARS)}\n\n` +
-          `ANÁLISE DO CODEX:\n${clampText(parsed.text, CODEX_POSITION_CHARS)}`
-        : 'Você é o participante que decide se a posição do Codex abaixo fecha o consenso.\n\n' +
-          `${RESPONDENTE_INSTRUCTION}\n\n` +
-          `${reviewContext}${instructions}TAREFA ORIGINAL:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n` +
-          `POSIÇÃO DO CODEX:\n${clampText(codexPosition, CODEX_POSITION_CHARS)}`
-      const claudeResponse = await debate.runClaudeRound(claudePrompt, CONSENSUS_REBUTTAL_POLICY)
-      if (mainBrainIsClaude) {
-        recordMainPosition(claudeResponse, round + 1)
-        claudePosition = extractConsensus(claudeResponse).text
-      } else {
-        // Claude is the respondente: its CONSENSO closes the debate against the
-        // Codex position that carries the block.
-        const claudeParsed = extractConsensus(claudeResponse)
-        if (claudeParsed.agreed === true) {
-          const validated = validatePlanBlock(codexPosition)
-          if (validated.ok) {
-            await closeAgreement(validated.plan, round + 1)
-            break
-          }
-          emit({
-            type: 'consensus', phase: 'plan_invalid', reason: validated.reason, round: round + 1,
-            message:
-              'O Claude aceitou a posição, mas ela não contém um bloco <plano-acordado> válido. ' +
-              'O consenso não fecha; o Codex revisa o plano.',
-          })
-        }
-        claudePosition = claudeParsed.text
-        if (claudePosition) positionLog.push({ round: round + 1, text: claudePosition })
-      }
+      const analyses = verdicts
+        .map(verdict => `ANÁLISE DE ${verdict.label}:\n${clampText(verdict.text, CODEX_POSITION_CHARS)}`)
+        .join('\n\n')
+      const revision =
+        'Revise a posição de forma concisa, sem usar ferramentas. Responda somente com decisões, ' +
+        'divergências restantes, evidências já disponíveis e o plano atualizado.\n\n' +
+        `${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}` +
+        `SUA POSIÇÃO ANTERIOR:\n${clampText(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}`
+      const revised = await speak(brain, revision, round + 1)
+      recordBrainPosition(revised, round + 1)
+      brainPosition = extractConsensus(revised).text
     }
   }
+
   if (reachedConsensus) {
     emit({ type: 'consensus', phase: 'ready' })
     await appendHistory({ type: 'consensus', phase: 'ready' })
     return { outcome: 'reached', round: reachedRound }
-  } else {
-    // An impasse never closes the debate on its own, but discarding the last
-    // syntactically valid block because a later round was malformed is wasted
-    // work. It survives as a clearly non-agreed draft, never a plan.
-    if (lastValidBlock) {
-      const { plan, roundOfOrigin } = lastValidBlock
-      const subsequentPositions = positionLog
-        .filter(entry => entry.round > roundOfOrigin)
-        .slice(-MAX_SUBSEQUENT_POSITIONS)
-        .map(entry => clampText(entry.text, SUBSEQUENT_POSITION_CHARS))
-      const draftEvent = {
-        type: 'consensus_draft',
-        plan,
-        roundOfOrigin,
-        state: 'not_agreed',
-        rounds: maxRounds,
-      }
-      emit(draftEvent)
-      await appendHistory(draftEvent, plan)
-      debate.onArtifact?.({
-        kind: 'unagreed-draft',
-        plan,
-        roundOfOrigin,
-        subsequentPositions,
-      })
-    }
-    emit({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
-    await appendHistory({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
-    return { outcome: 'impasse', rounds: maxRounds }
   }
+  // An impasse never closes the debate on its own, but discarding the last
+  // syntactically valid block because a later round was malformed is wasted
+  // work. It survives as a clearly non-agreed draft, never a plan.
+  if (lastValidBlock) {
+    const { plan, roundOfOrigin } = lastValidBlock
+    const subsequentPositions = positionLog
+      .filter(entry => entry.round > roundOfOrigin)
+      .slice(-MAX_SUBSEQUENT_POSITIONS)
+      .map(entry => clampText(entry.text, SUBSEQUENT_POSITION_CHARS))
+    const draftEvent = {
+      type: 'consensus_draft',
+      plan,
+      roundOfOrigin,
+      state: 'not_agreed',
+      rounds: maxRounds,
+    }
+    emit(draftEvent)
+    await appendHistory(draftEvent, plan)
+    debate.onArtifact?.({ kind: 'unagreed-draft', plan, roundOfOrigin, subsequentPositions })
+  }
+  emit({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
+  await appendHistory({ type: 'consensus', phase: 'impasse', rounds: maxRounds })
+  return { outcome: 'impasse', rounds: maxRounds }
 }

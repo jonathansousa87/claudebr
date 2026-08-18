@@ -134,6 +134,7 @@ import {
   CONSENSUS_REVIEWER_POLICY,
   isEffortLevel,
   resolveEffort,
+  type DebateParticipant,
   roundLimits,
   runConsensusDebate,
   type ClaudeConsensusPolicy,
@@ -1243,7 +1244,37 @@ export function createWebServer(config: WebConfig) {
         // catalog. They only run after consensus, and only when the user
         // actually picked a model: an empty list means no review at all.
         const leader: 'claude' | 'codex' = codexOpens ? 'codex' : 'claude'
-        let reviewers: Array<{
+        // Who debates with the brain, from the same unified list the brain came
+        // from. The Codex is one option among them, not a channel of its own.
+        const respondents: DebateParticipant[] = []
+        try {
+          for (const parsed of parseReviewers(body.participants)) {
+            if (parsed.providerId === 'codex') {
+              const model = requestedCodexModel(parsed.modelId, codexModels)
+              respondents.push({
+                runtime: 'codex',
+                ...(model ? { modelId: model } : {}),
+                label: codexModels.find(entry => entry.id === model)?.displayName ?? 'Codex',
+              })
+              continue
+            }
+            const option = resolveProviderModelSelection(catalog, parsed)
+            respondents.push({
+              runtime: 'claude',
+              providerId: option.providerId,
+              modelId: option.modelId,
+              label: option.label,
+            })
+          }
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+        // Distinct from the debate participants above, and read from its own
+        // field. The composer no longer offers these — those two slots became
+        // participants — but the stage stays reachable, so nothing that already
+        // works is deleted on the way to changing what the composer shows.
+        const reviewers: Array<{
           providerId: ProviderId
           modelId: string
           label: string
@@ -1267,6 +1298,17 @@ export function createWebServer(config: WebConfig) {
           const statuses = await loadProviderStatuses()
           for (const reviewer of reviewers) {
             assertProviderProfileReady(statuses[reviewer.providerId])
+          }
+        } catch (error) {
+          sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+        try {
+          const statuses = await loadProviderStatuses()
+          for (const respondent of respondents) {
+            if (respondent.runtime === 'claude') {
+              assertProviderProfileReady(statuses[respondent.providerId as ProviderId])
+            }
           }
         } catch (error) {
           sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
@@ -1815,9 +1857,38 @@ export function createWebServer(config: WebConfig) {
                 prompt,
                 instructions: instructionTexts,
                 claudePosition,
-                leader,
+                brain: codexLeads
+                  ? { runtime: 'codex', ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
+                      label: effectiveCodexModel ?? 'Codex' }
+                  : { runtime: 'claude', providerId: selection.providerId,
+                      ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                      label: selection.label },
+                respondents: respondents.length
+                  ? respondents
+                  // Nothing picked: the counterpart is the other runtime, kept so
+                  // an untouched composer still debates. Defaulting to the Codex
+                  // regardless would have had a Codex brain debating itself.
+                  : codexLeads
+                    ? [{ runtime: 'claude' as const, providerId: selection.providerId,
+                         ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                         label: selection.label }]
+                    : [{ runtime: 'codex' as const,
+                         ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
+                         label: effectiveCodexModel ?? 'Codex' }],
                 reviewContext,
-                runClaudeRound,
+                runClaudeRound: (text, policy, overrides) =>
+                  runClaudeRound(
+                    text,
+                    policy,
+                    overrides?.providerId
+                      ? {
+                          profile: providerProfiles[overrides.providerId as ProviderId],
+                          ...(overrides.modelId ? { modelId: overrides.modelId } : {}),
+                        }
+                      : overrides?.modelId
+                        ? { modelId: overrides.modelId }
+                        : undefined,
+                  ),
                 emit,
                 appendHistory: async event => {
                   await appendHistory(event)

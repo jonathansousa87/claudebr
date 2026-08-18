@@ -67,9 +67,9 @@ describe('assets web', () => {
       'model-select',
       'permission-mode-select',
       'consensus-select',
-      'codex-model-select',
       'effort-select',
-      'codex-effort-select',
+      'reviewer-1-select',
+      'reviewer-2-select',
     ]) {
       const field = html.slice(html.lastIndexOf('<label', html.indexOf(`id="${id}"`)))
       assert.match(
@@ -347,17 +347,28 @@ describe('composer wording and grouping', () => {
     assert.match(body, /modelValue\('codex'/)
   })
 
-  // Reviewers act after the debate closes; sitting among the controls that
-  // decide how the debate runs made them look like participants in it.
-  test('reviewers live in their own post-consensus section', () => {
-    assert.match(html, /<legend>Revisão pós-consenso<\/legend>/)
-    const section = html.slice(html.indexOf('Revisão pós-consenso'))
+  // The Codex stopped being a channel of its own: it is one option in the same
+  // list as every other model, both for the brain and for the participants.
+  test('the Codex has no selector of its own any more', () => {
+    assert.equal(html.includes('codex-model-select'), false)
+    assert.equal(html.includes('codex-effort-select'), false)
+    assert.equal(script.includes('elements.codexModel'), false)
+    assert.equal(script.includes('elements.codexEffort'), false)
+  })
+
+  test('the participants are picked in their own section, from the same list', () => {
+    assert.match(html, /<legend>Quem debate o plano<\/legend>/)
+    const section = html.slice(html.indexOf('Quem debate o plano'))
     const end = section.indexOf('</fieldset>')
-    assert.ok(end > 0, 'a seção de revisão precisa ser um fieldset fechado')
+    assert.ok(end > 0, 'a seção precisa ser um fieldset fechado')
     const body = section.slice(0, end)
     assert.match(body, /id="reviewer-1-select"/)
     assert.match(body, /id="reviewer-2-select"/)
-    assert.equal(body.includes('main-brain-select'), false, 'quem inicia não é revisão')
+
+    const start = script.indexOf('function renderReviewerOptions')
+    assert.ok(start > 0, 'renderReviewerOptions precisa existir')
+    assert.match(script.slice(start, start + 2_000), /modelValue\('codex'/)
+    assert.match(script, /participants: \[elements\.reviewer1, elements\.reviewer2\]/)
   })
 })
 
@@ -395,13 +406,10 @@ describe('effort selector', () => {
   // Effort belongs to the model: the levels differ per model, and the two
   // runtimes do not even share a vocabulary. The options are therefore built
   // from what the selected model declared, never written into the markup.
-  test('both selectors are populated from the catalogue, not hardcoded', () => {
+  test('the selector is populated from the catalogue, not hardcoded', () => {
     assert.match(html, /id="effort-select"/)
-    assert.match(html, /id="codex-effort-select"/)
-    for (const id of ['effort-select', 'codex-effort-select']) {
-      const select = html.slice(html.indexOf(`id="${id}"`), html.indexOf(`id="${id}"`) + 120)
-      assert.equal(select.includes('<option'), false, `${id} não pode ter nível fixo no HTML`)
-    }
+    const select = html.slice(html.indexOf('id="effort-select"'), html.indexOf('id="effort-select"') + 120)
+    assert.equal(select.includes('<option'), false, 'o nível não pode ser fixo no HTML')
     assert.match(script, /supportedEfforts/)
   })
 
@@ -420,9 +428,8 @@ describe('effort selector', () => {
     assert.match(script, /claudebr:effort:/)
   })
 
-  test('each runtime gets its own field, so no level is dropped in translation', () => {
+  test('the chosen level is sent with the turn', () => {
     assert.match(script, /effort: elements\.effort\.value/)
-    assert.match(script, /codexEffort: elements\.codexEffort\.value/)
   })
 })
 
