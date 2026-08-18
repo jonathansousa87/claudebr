@@ -112,6 +112,8 @@ import {
   codexChangedPaths,
   toolSummary,
   visibleResultFallback,
+  planProofOf,
+  PLAN_PROOF_MARKER,
   webPermissionMode,
   writeCodexThreadMapping,
   writePersistedSessionHistory,
@@ -1964,11 +1966,24 @@ export function createWebServer(config: WebConfig) {
                       ? `\n\nDIVERGÊNCIAS PENDENTES:\n${artifact.subsequentPositions.join('\n\n')}`
                       : '') +
                     '\n\nIMPORTANTE: este plano NÃO foi acordado. Valide as premissas e reinspecione o estado antes de escrever qualquer código.'
+              // The plan names a check that fails today. Running it is what
+              // separates a plan that was verified from one that merely read
+              // well: a shared false premise survives review, but it does not
+              // survive being executed.
+              const proof =
+                artifact.kind === 'agreed-plan' ? planProofOf(artifact.plan) : undefined
               return (
                 `${planBlock}\n\n` +
                 'Continue a implementação conforme o plano acima, sem repetir a análise já feita. ' +
                 'Inspecione apenas o necessário, preserve comportamento não relacionado e rode os testes e o ' +
-                'npm run check antes de concluir.'
+                'npm run check antes de concluir.' +
+                (proof
+                  ? `\n\nO plano nomeia esta ${PLAN_PROOF_MARKER.replace(':', '')}: ${proof}\n` +
+                    'Execute-a antes de qualquer alteração e confirme que ela falha; execute-a de novo ao ' +
+                    'terminar e confirme que passa. Relate as duas saídas. Se ela já passar de saída, ou se ' +
+                    'não for executável como descrita, pare e diga isso: o plano partiu de uma premissa falsa ' +
+                    'e implementá-lo assim mesmo é implementar a coisa errada.'
+                  : '')
               )
             }
             // Reviewers are optional (0–2), run sequentially after consensus,

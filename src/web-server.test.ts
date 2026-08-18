@@ -533,8 +533,16 @@ function codexTurn(text: string): CodexTurnResult {
  * must carry the delimited <plano-acordado> block for a CONSENSO: SIM to close.
  * Fixtures that reach agreement wrap their Claude positions with it.
  */
+const PROVA_FIXA = 'PROVA: npm run check falha hoje e passa depois.'
+
+/** Every fixture plan carries a proof, because a plan without one never closes. */
 function comPlano(text: string): string {
-  return `${text}\n\n<plano-acordado>\n${text}\n</plano-acordado>`
+  return `${text}\n\n<plano-acordado>\n${text}\n${PROVA_FIXA}\n</plano-acordado>`
+}
+
+/** The plan body as the debate extracts it back out of the block. */
+function planoDe(text: string): string {
+  return `${text}\n${PROVA_FIXA}`
 }
 
 describe('browser module allowlist', () => {
@@ -1000,14 +1008,63 @@ describe('the agreed-plan closing protocol', () => {
     assert.deepEqual(result, { outcome: 'reached', round: 2 })
   })
 
+  // Agreement on an unproven plan is the failure this whole protocol exists to
+  // prevent, so it is refused with its own reason: the participants are told
+  // what is missing instead of being told the block is malformed, which it is
+  // not.
+  test('a proofless plan is refused with its own reason and the debate goes on', async () => {
+    const invalidReasons: unknown[] = []
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      claudePosition: 'Posição.\n\n<plano-acordado>\nPlano sem prova.\n</plano-acordado>',
+      emit: event => {
+        if (event.type === 'consensus') recorded.phases.push(String(event.phase))
+        if (event.type === 'consensus' && event.phase === 'plan_invalid') invalidReasons.push(event.reason)
+      },
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(invalidReasons, ['unproven'])
+    assert.deepEqual(result, { outcome: 'reached', round: 2 })
+  })
+
+  // A proof nobody reads is a formality. The respondent is the only voice that
+  // can say "that check already passes" or "that command does not exist" — the
+  // exact objection neither side raised in the two debates that agreed on a
+  // false premise.
+  test('the respondent is asked to challenge the proof, not just the plan', async () => {
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'])
+
+    await runConsensusDebate(recorded.debate)
+
+    // Asserted on the instruction, not on the plan's own echo of the marker.
+    assert.match(recorded.codexPrompts[0] ?? '', /Recuse o consenso se a prova/)
+  })
+
   test('validatePlanBlock only accepts a delimited, closed, non-empty block', () => {
     assert.deepEqual(validatePlanBlock(''), { ok: false, reason: 'missing' })
     assert.deepEqual(validatePlanBlock('sem bloco'), { ok: false, reason: 'missing' })
     assert.deepEqual(validatePlanBlock('<plano-acordado>aberto'), { ok: false, reason: 'malformed' })
     assert.deepEqual(validatePlanBlock('<plano-acordado>\n</plano-acordado>'), { ok: false, reason: 'malformed' })
-    assert.deepEqual(validatePlanBlock('<plano-acordado>\nPlano.\n</plano-acordado>'), {
-      ok: true,
-      plan: 'Plano.',
+    assert.deepEqual(
+      validatePlanBlock('<plano-acordado>\nPlano.\nPROVA: npm test -- --grep revisor.\n</plano-acordado>'),
+      { ok: true, plan: 'Plano.\nPROVA: npm test -- --grep revisor.', proof: 'npm test -- --grep revisor.' },
+    )
+  })
+
+  // Two debates on this project agreed on a plan that was precise and false:
+  // both sides shared a premise about the server nobody ever executed, and the
+  // tests written from that plan encoded the defect as a requirement. A plan
+  // that cannot name a check that fails today is not a plan that was verified,
+  // so the block is incomplete without one.
+  test('a plan that names no proof is not an agreed plan', () => {
+    assert.deepEqual(validatePlanBlock('<plano-acordado>\nPlano sem prova.\n</plano-acordado>'), {
+      ok: false,
+      reason: 'unproven',
+    })
+    assert.deepEqual(validatePlanBlock('<plano-acordado>\nPlano.\nPROVA:\n</plano-acordado>'), {
+      ok: false,
+      reason: 'unproven',
     })
   })
 
@@ -1025,9 +1082,9 @@ describe('the agreed-plan closing protocol', () => {
     const result = await runConsensusDebate(recorded.debate)
 
     assert.deepEqual(result, { outcome: 'reached', round: 1 })
-    assert.deepEqual(artifacts, [{ kind: 'agreed-plan', plan: 'Posição inicial do Claude.' }])
+    assert.deepEqual(artifacts, [{ kind: 'agreed-plan', plan: planoDe('Posição inicial do Claude.') }])
     assert.equal(plans[0]?.round, 1)
-    assert.equal(plans[0]?.plan, 'Posição inicial do Claude.')
+    assert.equal(plans[0]?.plan, planoDe('Posição inicial do Claude.'))
   })
 
   test('an impasse preserves the last valid block as a non-consensus draft', async () => {
@@ -1052,10 +1109,10 @@ describe('the agreed-plan closing protocol', () => {
     assert.equal(drafts.length, 1)
     assert.equal(drafts[0]?.state, 'not_agreed')
     assert.equal(drafts[0]?.roundOfOrigin, 1)
-    assert.equal(drafts[0]?.plan, 'Posição inicial do Claude.')
+    assert.equal(drafts[0]?.plan, planoDe('Posição inicial do Claude.'))
     assert.deepEqual(artifacts, [{
       kind: 'unagreed-draft',
-      plan: 'Posição inicial do Claude.',
+      plan: planoDe('Posição inicial do Claude.'),
       roundOfOrigin: 1,
       // Rounds 2-6 each answer without a block; only the last
       // MAX_SUBSEQUENT_POSITIONS survive alongside the round-1 draft.
@@ -1079,7 +1136,7 @@ describe('the agreed-plan closing protocol', () => {
 
   test('a Codex brain opens the debate and the Claude participant responds', async () => {
     const recorded = recordedDebate([
-      'Posição do Codex.\n\n<plano-acordado>\nPlano do Codex.\n</plano-acordado>\nCONSENSO: NÃO',
+      `Posição do Codex.\n\n<plano-acordado>\nPlano do Codex.\n${PROVA_FIXA}\n</plano-acordado>\nCONSENSO: NÃO`,
     ], {
       brain: { runtime: 'codex', label: 'Codex' },
       respondents: [{ runtime: 'claude', providerId: 'primary', modelId: 'opus', label: 'Opus' }],
@@ -1409,6 +1466,8 @@ describe('the Codex implements on its own runtime', () => {
       assert.equal(implementationPrompts.length, 1)
       assert.match(implementationPrompts[0] ?? '', /PLANO ACORDADO:/)
       assert.match(implementationPrompts[0] ?? '', /Plano inicial\./)
+      // The plan named a check; concluding without running it is not concluding.
+      assert.match(implementationPrompts[0] ?? '', /PROVA/)
       const implementing = events.find(event =>
         event.type === 'consensus' && event.phase === 'implementing')
       assert.equal(implementing?.runtime, 'codex')
@@ -4032,6 +4091,17 @@ describe('the plan block survives every clamp on the way to a vote', () => {
 
   test('a plan alone bigger than the budget is never cut', () => {
     const body = 'Passo detalhado do plano. '.repeat(200)
+    const position = plano(body)
+    assert.ok(position.length > 2_500)
+
+    assert.ok(clampPosition(position, 2_500).includes(body))
+  })
+
+  // The clamp protects the block because it is a block, not because the debate
+  // approved of it. A plan still missing its proof is exactly the plan that has
+  // to reach the other side whole, so it can be told what is missing.
+  test('a plan still missing its proof is protected just the same', () => {
+    const body = 'Passo detalhado sem prova. '.repeat(200)
     const position = plano(body)
     assert.ok(position.length > 2_500)
 

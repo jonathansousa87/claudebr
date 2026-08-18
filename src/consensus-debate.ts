@@ -9,8 +9,10 @@ import {
 import type { TranslationCache } from './translation-cache.js'
 import {
   codexElicitationResult,
+  extractPlanBlock,
   PLAN_BLOCK_OPEN,
   PLAN_BLOCK_REQUIREMENT,
+  PLAN_PROOF_MARKER,
   readCodexThreadMapping,
   toolSummary,
   validatePlanBlock,
@@ -22,6 +24,8 @@ import { clampText } from './workflow-sessions.js'
 
 export {
   PLAN_BLOCK_REQUIREMENT,
+  PLAN_PROOF_MARKER,
+  planProofOf,
   validatePlanBlock,
   type ImplementationArtifact,
   type PlanBlockValidation,
@@ -48,10 +52,14 @@ function instructionsBlock(instructions: string[]): string {
   return `INSTRUÇÕES SELECIONADAS:\n${clampText(clean.join('\n\n'), INSTRUCTION_CHARS)}\n\n`
 }
 
-/** The respondente's whole role: accept only the exact block. */
+/** The respondente's whole role: accept only the exact block, and only if proven. */
 const RESPONDENTE_INSTRUCTION =
   'Responda com uma linha isolada CONSENSO: SIM apenas se concordar integralmente com o plano do bloco ' +
-  '<plano-acordado> acima; caso contrário, use CONSENSO: NÃO seguido de suas objeções e emendas.'
+  '<plano-acordado> acima; caso contrário, use CONSENSO: NÃO seguido de suas objeções e emendas. ' +
+  `Recuse o consenso se a prova da linha ${PLAN_PROOF_MARKER} não for executável como descrita, se já ` +
+  'passar antes do plano ser aplicado, ou se passar sem que o plano tenha resolvido o problema: uma ' +
+  'premissa que os dois lados repetem sem nunca executar é o modo mais comum de um plano correto no ' +
+  'papel implementar a coisa errada.'
 
 /**
  * How a consensus round is allowed to spend the subscription.
@@ -230,8 +238,11 @@ export const CONSENSUS_REVIEWER_POLICY: ClaudeConsensusPolicy = {
  * that part is context, not the decision.
  */
 export function clampPosition(position: string, max: number): string {
-  const validated = validatePlanBlock(position)
-  if (!validated.ok) return clampText(position, max)
+  // Structural, not approving: a plan still missing its proof is protected
+  // exactly like an agreed one, so the criticism it needs can be written
+  // against the whole of it.
+  const extracted = extractPlanBlock(position)
+  if (!extracted.ok) return clampText(position, max)
   const start = position.indexOf(PLAN_BLOCK_OPEN)
   const block = position.slice(start)
   const prose = position.slice(0, start)
@@ -518,8 +529,11 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       emit({
         type: 'consensus', phase: 'plan_invalid', reason: validated.reason, round,
         message:
-          `Os participantes aceitaram a posição de ${brain.label}, mas ela não contém um bloco ` +
-          '<plano-acordado> válido. O consenso não fecha; o plano é revisado.',
+          `Os participantes aceitaram a posição de ${brain.label}, mas ` +
+          (validated.reason === 'unproven'
+            ? `o plano não nomeia a verificação que o prova: falta a linha ${PLAN_PROOF_MARKER}`
+            : 'ela não contém um bloco <plano-acordado> válido') +
+          '. O consenso não fecha; o plano é revisado.',
       })
     }
 

@@ -40,24 +40,39 @@ function instructionsBlock(instructions: string[]): string {
  * `CONSENSO: SIM` without one never closes — the agreement is structural, not
  * inferred from prose.
  */
+/**
+ * The line inside the plan that names how the plan will be proven. Kept short
+ * and uppercase so it survives a model's own formatting, and read back with
+ * `planProofOf`.
+ */
+export const PLAN_PROOF_MARKER = 'PROVA:'
+
 export const PLAN_BLOCK_REQUIREMENT =
   `Termine sua posição com o bloco exato <plano-acordado>…</plano-acordado> contendo o plano completo ` +
-  `proposto, sem truncá-lo. Sem esse bloco, o outro participante não pode fechar o consenso.`
+  `proposto, sem truncá-lo. Dentro do bloco, a última linha deve ser ${PLAN_PROOF_MARKER} seguida de uma ` +
+  `verificação concreta e executável — um comando, uma requisição, uma interação — que falha hoje e passa ` +
+  `depois do plano aplicado. Não vale "adicionar testes": nomeie o que será executado e o que ele deve ` +
+  `responder. Sem esse bloco e sem essa linha, o outro participante não pode fechar o consenso.`
 
 export const PLAN_BLOCK_OPEN = '<plano-acordado>'
 const PLAN_BLOCK_CLOSE = '</plano-acordado>'
 const MAX_PLAN_CHARS = 8_000
 
-export type PlanBlockValidation =
+export type PlanBlockExtraction =
   | { ok: true; plan: string }
   | { ok: false; reason: 'missing' | 'malformed' | 'oversized' }
 
+export type PlanBlockValidation =
+  | { ok: true; plan: string; proof: string }
+  | { ok: false; reason: 'missing' | 'malformed' | 'oversized' | 'unproven' }
+
 /**
- * Extracts the delimited plan block from a position. A block that is absent,
- * unclosed, empty or oversized is rejected — it is never truncated silently,
- * because closing on a partial plan would implement the wrong thing.
+ * Finds the delimited block and nothing more. This is the structural half:
+ * whether a plan is there and intact, not whether it is good enough to close
+ * on. The clamps use this one, because a plan that still has to be criticized
+ * is exactly the plan that has to reach the other side whole.
  */
-export function validatePlanBlock(text: string): PlanBlockValidation {
+export function extractPlanBlock(text: string): PlanBlockExtraction {
   if (!text) return { ok: false, reason: 'missing' }
   const start = text.indexOf(PLAN_BLOCK_OPEN)
   if (start < 0) return { ok: false, reason: 'missing' }
@@ -67,6 +82,37 @@ export function validatePlanBlock(text: string): PlanBlockValidation {
   if (!plan) return { ok: false, reason: 'malformed' }
   if (plan.length > MAX_PLAN_CHARS) return { ok: false, reason: 'oversized' }
   return { ok: true, plan }
+}
+
+/**
+ * Reads the proof a plan names: the check that fails before it and passes
+ * after. Markdown decoration around the marker is tolerated — models bold and
+ * bullet it — but an empty one is not a proof.
+ */
+export function planProofOf(plan: string): string | undefined {
+  for (const line of plan.split('\n')) {
+    const cleaned = line.replace(/^[\s>*\-+#\d.)\]]*/, '').replace(/\*\*/g, '')
+    if (!cleaned.startsWith(PLAN_PROOF_MARKER)) continue
+    const proof = cleaned.slice(PLAN_PROOF_MARKER.length).trim()
+    if (proof) return proof
+  }
+  return undefined
+}
+
+/**
+ * Extracts the plan block and refuses one the debate never made falsifiable.
+ * A block that is absent, unclosed, empty or oversized is rejected — it is
+ * never truncated silently, because closing on a partial plan would implement
+ * the wrong thing. A block that names no check is rejected too: two debates on
+ * this project agreed on plans that were precise and false, because the
+ * premise both sides shared was never executed by either of them.
+ */
+export function validatePlanBlock(text: string): PlanBlockValidation {
+  const extracted = extractPlanBlock(text)
+  if (!extracted.ok) return extracted
+  const proof = planProofOf(extracted.plan)
+  if (!proof) return { ok: false, reason: 'unproven' }
+  return { ok: true, plan: extracted.plan, proof }
 }
 
 /**
