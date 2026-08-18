@@ -25,6 +25,7 @@ import {
   validatePlanBlock,
   type ImplementationArtifact,
 } from './consensus-debate.js'
+import { parseReviewers } from './web-protocol.js'
 import { MemoryTranslationCache } from './translation-cache.js'
 import { clampText, MemoryWorkflowSessionStore } from './workflow-sessions.js'
 import {
@@ -1081,6 +1082,112 @@ describe('the agreed-plan closing protocol', () => {
     assert.deepEqual(artifacts, [{ kind: 'agreed-plan', plan: planoDe('Posição inicial do Claude.') }])
     assert.equal(plans[0]?.round, 1)
     assert.equal(plans[0]?.plan, planoDe('Posição inicial do Claude.'))
+  })
+
+  // The gate both seats have to pass to reach the debate at all, and it had no
+  // test of its own. It guards two different fields — the debate participants
+  // and the post-consensus reviewers — so a change made for one silently
+  // changes the other.
+  describe('the two-seat gate', () => {
+    test('accepts none, one or two, and refuses a third', () => {
+      assert.deepEqual(parseReviewers(undefined), [])
+      assert.deepEqual(parseReviewers(null), [])
+      assert.deepEqual(parseReviewers([]), [])
+      assert.deepEqual(
+        parseReviewers([
+          { providerId: 'codex', modelId: 'gpt-5.6-luna' },
+          { providerId: 'primary', modelId: 'opus', effort: 'medium' },
+        ]),
+        [
+          { providerId: 'codex', modelId: 'gpt-5.6-luna' },
+          { providerId: 'primary', modelId: 'opus', effort: 'medium' },
+        ],
+      )
+      assert.throws(
+        () => parseReviewers([
+          { providerId: 'primary', modelId: 'opus' },
+          { providerId: 'primary', modelId: 'sonnet' },
+          { providerId: 'primary', modelId: 'haiku' },
+        ]),
+        /no máximo 2/,
+      )
+    })
+
+    test('refuses the same seat twice, which would debate a model with itself', () => {
+      assert.throws(
+        () => parseReviewers([
+          { providerId: 'primary', modelId: 'opus' },
+          { providerId: 'primary', modelId: ' opus ' },
+        ]),
+        /duplicado/i,
+      )
+    })
+
+    test('refuses a seat that names no provider or no model', () => {
+      assert.throws(() => parseReviewers([{ modelId: 'opus' }]), /provedor/i)
+      assert.throws(() => parseReviewers([{ providerId: 'primary' }]), /modelo/i)
+      assert.throws(() => parseReviewers([{ providerId: 'primary', modelId: '   ' }]), /modelo/i)
+      assert.throws(() => parseReviewers('nenhum'), /inválidos/i)
+      assert.throws(() => parseReviewers([null]), /objeto/i)
+    })
+  })
+
+  // The composer offers two seats and every test until now filled one. What
+  // two seats change is the closing rule: consensus is unanimity, so a single
+  // objection keeps the plan open however emphatically the other agreed.
+  describe('a debate with both seats filled', () => {
+    const doisParticipantes = (opusAgrees: boolean, codexReply: string) => {
+      const recorded = recordedDebate([codexReply], {
+        respondents: [
+          { runtime: 'codex', label: 'Codex' },
+          { runtime: 'claude', providerId: 'primary', modelId: 'opus', label: 'Opus' },
+        ],
+      })
+      // One mock serves the brain and the Claude seat alike, so they are told
+      // apart by the only thing that differs: the respondent reads a position.
+      recorded.debate.runClaudeRound = async (prompt, policy) => {
+        recorded.claudePrompts.push(prompt)
+        recorded.claudePolicies.push(policy)
+        if (!/POSIÇÃO MAIS RECENTE DE/.test(prompt)) {
+          return comPlano(`Posição revisada ${recorded.claudePrompts.length}`)
+        }
+        return opusAgrees ? 'De acordo.\nCONSENSO: SIM' : 'Discordo do passo 2.\nCONSENSO: NÃO'
+      }
+      return recorded
+    }
+
+    test('closes only when both seats agree', async () => {
+      const recorded = doisParticipantes(true, 'Concordo.\nCONSENSO: SIM')
+
+      const result = await runConsensusDebate(recorded.debate)
+
+      assert.deepEqual(result, { outcome: 'reached', round: 1 })
+      assert.deepEqual(recorded.phases, ['started', 'codex', 'claude', 'reached', 'ready'])
+    })
+
+    test('one seat objecting keeps the plan open even when the other agreed', async () => {
+      const recorded = doisParticipantes(false, 'Concordo.\nCONSENSO: SIM')
+
+      const result = await runConsensusDebate(recorded.debate)
+
+      assert.equal(result.outcome, 'impasse')
+      // Ten rounds, each with both seats answering the same position.
+      assert.equal(recorded.codexPrompts.length, 10)
+      const respostas = recorded.claudePrompts.filter(prompt => /POSIÇÃO MAIS RECENTE DE/.test(prompt))
+      assert.equal(respostas.length, 10)
+    })
+
+    test('the revision carries what both seats said, not only the last one', async () => {
+      const recorded = doisParticipantes(false, 'Objeção do Codex sobre o passo 1.\nCONSENSO: NÃO')
+
+      await runConsensusDebate(recorded.debate)
+
+      const revisao = recorded.claudePrompts.find(prompt => /Revise a posição/.test(prompt)) ?? ''
+      assert.match(revisao, /ANÁLISE DE Codex/)
+      assert.match(revisao, /ANÁLISE DE Opus/)
+      assert.match(revisao, /Objeção do Codex sobre o passo 1/)
+      assert.match(revisao, /Discordo do passo 2/)
+    })
   })
 
   test('an impasse preserves the last valid block as a non-consensus draft', async () => {
