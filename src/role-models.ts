@@ -32,6 +32,12 @@ export type ProviderModelOption = {
   label: string
   resolvedModel?: string
   source: ModelOriginSource
+  /**
+   * The levels this model declares. Empty when it declares none — a locally
+   * registered OmniRoute model has no catalog to declare anything, so its
+   * selector offers nothing rather than levels the route may ignore.
+   */
+  supportedEfforts?: string[]
 }
 
 export type ProviderModelGroupIssue = ProviderProfileIssue | 'invalid-models-file'
@@ -231,6 +237,7 @@ function sdkOptions(
         label: model.displayName || model.value,
         ...(model.resolvedModel ? { resolvedModel: model.resolvedModel } : {}),
         source: 'sdk' as const,
+        supportedEfforts: model.supportsEffort ? [...(model.supportedEffortLevels ?? [])] : [],
       },
     ]
   })
@@ -250,6 +257,9 @@ export function buildProviderModelCatalog(input: {
     modelId: entry.id,
     label: entry.label,
     source: 'local',
+    // A gateway route declares nothing about effort, and guessing on its behalf
+    // would offer levels it may silently drop.
+    supportedEfforts: [],
   }))
   return {
     groups: [

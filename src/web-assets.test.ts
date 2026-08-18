@@ -63,7 +63,14 @@ describe('assets web', () => {
 
   test('os seletores do composer mantêm nome acessível em qualquer largura', async () => {
     const css = await readFile(`${WEB_ROOT}app.css`, 'utf8')
-    for (const id of ['model-select', 'permission-mode-select', 'consensus-select', 'codex-model-select']) {
+    for (const id of [
+      'model-select',
+      'permission-mode-select',
+      'consensus-select',
+      'codex-model-select',
+      'effort-select',
+      'codex-effort-select',
+    ]) {
       const field = html.slice(html.lastIndexOf('<label', html.indexOf(`id="${id}"`)))
       assert.match(
         field,
@@ -321,21 +328,37 @@ describe('Codex activity cards', () => {
 })
 
 describe('effort selector', () => {
-  // The SDK default is `high`, the most expensive level, and it applied to the
-  // implementation and to plain turns because nobody ever stated one. The
-  // control has to exist, reach the turn, and offer "no pick" as its default.
-  test('the composer offers every level the SDK accepts, plus no pick', () => {
+  // Effort belongs to the model: the levels differ per model, and the two
+  // runtimes do not even share a vocabulary. The options are therefore built
+  // from what the selected model declared, never written into the markup.
+  test('both selectors are populated from the catalogue, not hardcoded', () => {
     assert.match(html, /id="effort-select"/)
-    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
-      assert.match(html, new RegExp(`<option value="${level}"`), `falta o nível ${level}`)
+    assert.match(html, /id="codex-effort-select"/)
+    for (const id of ['effort-select', 'codex-effort-select']) {
+      const select = html.slice(html.indexOf(`id="${id}"`), html.indexOf(`id="${id}"`) + 120)
+      assert.equal(select.includes('<option'), false, `${id} não pode ter nível fixo no HTML`)
     }
-    const select = html.slice(html.indexOf('id="effort-select"'))
-    assert.match(select.slice(0, 400), /<option value=""/, 'o padrão precisa ser "sem escolha"')
+    assert.match(script, /supportedEfforts/)
   })
 
-  test('the chosen level is sent with the turn and remembered', () => {
+  test('a model that declares no level offers none', () => {
+    const start = script.indexOf('function renderEffortOptions')
+    assert.ok(start > 0, 'renderEffortOptions precisa existir')
+    const body = script.slice(start, start + 900)
+
+    assert.match(body, /Não configurável/)
+    assert.match(body, /disabled = true/)
+  })
+
+  test('medium is the default, and each model remembers its own level', () => {
+    const start = script.indexOf('function renderEffortOptions')
+    assert.match(script.slice(start, start + 900), /'medium'/)
+    assert.match(script, /claudebr:effort:/)
+  })
+
+  test('each runtime gets its own field, so no level is dropped in translation', () => {
     assert.match(script, /effort: elements\.effort\.value/)
-    assert.match(script, /claudebr:effort/)
+    assert.match(script, /codexEffort: elements\.codexEffort\.value/)
   })
 })
 

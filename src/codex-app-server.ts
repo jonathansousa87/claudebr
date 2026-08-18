@@ -39,6 +39,14 @@ export type CodexModelInfo = {
   id: string
   displayName: string
   isDefault: boolean
+  /**
+   * The levels this model declares, in its own vocabulary — which includes
+   * `ultra`, absent from the Claude SDK. Empty when the model declares none,
+   * and a selector must then offer nothing rather than guess.
+   */
+  supportedEfforts?: string[]
+  /** What the model runs at when no effort is sent. `low` on gpt-5.6-sol. */
+  defaultEffort?: string
 }
 
 /**
@@ -166,10 +174,19 @@ export class CodexAppServer {
       const model = value as Record<string, unknown>
       const id = typeof model.id === 'string' ? model.id : typeof model.model === 'string' ? model.model : ''
       if (!id) return []
+      const efforts = Array.isArray(model.supportedReasoningEfforts)
+        ? model.supportedReasoningEfforts.flatMap(entry => {
+            const level = (entry as { reasoningEffort?: unknown } | null)?.reasoningEffort
+            return typeof level === 'string' && level ? [level] : []
+          })
+        : []
+      const fallback = model.defaultReasoningEffort
       return [{
         id,
         displayName: typeof model.displayName === 'string' ? model.displayName : id,
         isDefault: model.isDefault === true,
+        supportedEfforts: efforts,
+        ...(typeof fallback === 'string' && fallback ? { defaultEffort: fallback } : {}),
       }]
     })
   }

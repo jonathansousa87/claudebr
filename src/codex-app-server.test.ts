@@ -205,7 +205,20 @@ function fakeCodexProcess(
             id: request.id,
             result: {
               data: [
-                { id: 'gpt-5.6-sol', model: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true },
+                {
+                  id: 'gpt-5.6-sol',
+                  model: 'gpt-5.6-sol',
+                  displayName: 'GPT-5.6-Sol',
+                  isDefault: true,
+                  // The shape codex-cli 0.147.0 really returns: a list of
+                  // objects, and a default that is `low`, not `medium`.
+                  supportedReasoningEfforts: [
+                    { reasoningEffort: 'low', description: 'Fast responses' },
+                    { reasoningEffort: 'high', description: 'Greater depth' },
+                    { reasoningEffort: 'ultra', description: 'Maximum reasoning' },
+                  ],
+                  defaultReasoningEffort: 'low',
+                },
                 { id: 'gpt-5.6-luna', model: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', isDefault: false },
               ],
               nextCursor: null,
@@ -322,8 +335,16 @@ describe('Codex app-server stream', () => {
     const client = new CodexAppServer('/project', () => fakeCodexProcess())
     try {
       assert.deepEqual(await client.listModels(), [
-        { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true },
-        { id: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', isDefault: false },
+        {
+          id: 'gpt-5.6-sol',
+          displayName: 'GPT-5.6-Sol',
+          isDefault: true,
+          supportedEfforts: ['low', 'high', 'ultra'],
+          defaultEffort: 'low',
+        },
+        // A model that declares nothing offers nothing: the selector must not
+        // invent levels the route may silently drop.
+        { id: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', isDefault: false, supportedEfforts: [] },
       ])
     } finally {
       client.close()
@@ -477,7 +498,7 @@ describe('Codex app-server transport failures', () => {
       abandoned.reply({ id: 1, result: {} })
 
       assert.deepEqual(await listing, [
-        { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true },
+        { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true, supportedEfforts: [] },
       ])
     } finally {
       client.close()

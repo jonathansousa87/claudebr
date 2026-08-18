@@ -3145,15 +3145,36 @@ describe('spending limits on every round', () => {
   // The Codex takes the same level through its own protocol: `effort` on
   // `turn/start`. One control has to reach both sides of the debate, or it
   // would silently govern only half of what the turn spends.
-  test('the chosen level reaches the Codex side of the debate too', async () => {
+  test('each side of the debate gets the level picked for its own model', async () => {
     const captured: CapturedTurn[] = []
     const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO', {
-      effort: 'xhigh',
+      effort: 'low',
+      codexEffort: 'ultra',
     })
     try {
       await running.run()
+
+      // The Claude rounds take the Claude field...
+      for (const turn of captured) assert.equal(turn.options.effort, 'low')
+      // ...and the Codex turns take theirs, including a level the Claude SDK
+      // has no name for. One field for both would have dropped `ultra`.
       assert.ok(running.codexEfforts.length > 0, 'o Codex precisa ter recebido ao menos um turno')
-      for (const effort of running.codexEfforts) assert.equal(effort, 'xhigh')
+      for (const effort of running.codexEfforts) assert.equal(effort, 'ultra')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a level the Codex never declared is dropped before the request', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO', {
+      codexEffort: 'altíssimo',
+    })
+    try {
+      await running.run()
+      // `turn/start` ignores an unknown value in silence, so the drop has to
+      // happen here, where it is visible, and not at the executor.
+      for (const effort of running.codexEfforts) assert.equal(effort, undefined)
     } finally {
       await running.close()
     }

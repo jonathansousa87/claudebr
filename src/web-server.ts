@@ -220,6 +220,15 @@ export type CodexClient = {
 }
 
 /**
+ * The reasoning levels the Codex app-server accepts, probed against codex-cli
+ * 0.147.0. Kept as its own set because `ultra` has no Claude equivalent, and
+ * because `turn/start` ignores an unknown value without a word — a level this
+ * server fails to recognise must be dropped here, where it is visible, rather
+ * than travel to an executor that will quietly disregard it.
+ */
+const CODEX_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+
+/**
  * Explicit, exhaustive mapping of the user's existing permission mode to the
  * Codex app-server policy. A mode without a safe equivalent fails before any
  * thread is created — it never silently widens or narrows permissions.
@@ -1155,7 +1164,15 @@ export function createWebServer(config: WebConfig) {
               : ''
         // Anything the interface did not offer is not a level: it is discarded
         // here, so `resolveEffort` only ever sees a value or nothing at all.
+        // Two vocabularies, two fields. The Claude levels are a closed set this
+        // server knows; the Codex ones are whatever the picked model declared,
+        // including `ultra`, which has no Claude equivalent — so validating the
+        // Codex level against the Claude set would silently drop it.
         const requestedEffort = isEffortLevel(body.effort) ? body.effort : undefined
+        const requestedCodexEffort =
+          typeof body.codexEffort === 'string' && CODEX_EFFORTS.has(body.codexEffort)
+            ? body.codexEffort
+            : undefined
         let selection: TurnSelection
         try {
           if (rawProviderId === 'primary' && !rawModelId) {
@@ -1757,7 +1774,7 @@ export function createWebServer(config: WebConfig) {
                 displayModel: effectiveCodexModel,
                 // Only when the user picked one: the Codex models declare their
                 // own default, and unlike the Claude SDK's `high` it is cheap.
-                ...(requestedEffort ? { effort: requestedEffort } : {}),
+                ...(requestedCodexEffort ? { effort: requestedCodexEffort } : {}),
                 onArtifact: artifact => {
                   settledArtifact = artifact
                 },
@@ -1986,7 +2003,7 @@ export function createWebServer(config: WebConfig) {
                 policy,
                 modelId,
                 onRequest,
-                requestedEffort,
+                requestedCodexEffort,
               )
               // The turn is only over once everything it produced is written.
               await durableWrites

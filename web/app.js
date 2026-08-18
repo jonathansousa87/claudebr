@@ -33,6 +33,7 @@ const elements = {
   providerModelsStatus: document.querySelector('#provider-models-status'),
   permissionMode: document.querySelector('#permission-mode-select'),
   effort: document.querySelector('#effort-select'),
+  codexEffort: document.querySelector('#codex-effort-select'),
   consensus: document.querySelector('#consensus-select'),
   codexModel: document.querySelector('#codex-model-select'),
   mainBrain: document.querySelector('#main-brain-select'),
@@ -904,6 +905,7 @@ function syncCodexControls() {
   const available = elements.consensus.dataset.available === 'true'
   const enabled = !busy && available && elements.consensus.value === 'on'
   elements.codexModel.disabled = !enabled
+  elements.codexEffort.disabled = !enabled || !elements.codexEffort.value
   elements.mainBrain.disabled = !enabled
   elements.reviewer1.disabled = !enabled
   elements.reviewer2.disabled = !enabled
@@ -969,6 +971,7 @@ function renderCodexModels() {
   if ([...elements.codexModel.options].some(option => option.value === saved)) {
     elements.codexModel.value = saved
   }
+  syncCodexEffort()
   syncCodexControls()
 }
 
@@ -1039,6 +1042,70 @@ function setWorkingDirectory(cwd) {
 
 // Deliberately does not touch "Execução ativa": until a turn actually runs, a
 // selection is only a plan, and with two providers that difference is billing.
+const EFFORT_LABELS = {
+  low: 'Baixo',
+  medium: 'Médio',
+  high: 'Alto',
+  xhigh: 'Muito alto',
+  max: 'Máximo',
+  ultra: 'Ultra',
+}
+
+/**
+ * Effort belongs to the model, not to the turn: the levels differ per model
+ * and a level one model never declared means nothing to another. Each pick is
+ * remembered under its own model id so switching back restores what was chosen
+ * there, instead of carrying over a level from a different model.
+ */
+const effortKey = modelId => `claudebr:effort:${modelId || '(padrão)'}`
+
+function rememberEffort(select, modelId) {
+  localStorage.setItem(effortKey(modelId), select.value)
+}
+
+/**
+ * Only the levels the model itself declared. A model that declares none — a
+ * locally registered OmniRoute route, which has no catalog to declare anything
+ * — gets an empty, disabled control saying so, rather than a list of levels its
+ * route may silently ignore.
+ */
+function renderEffortOptions(select, modelId, supported) {
+  select.replaceChildren()
+  if (!supported.length) {
+    const none = document.createElement('option')
+    none.value = ''
+    none.textContent = 'Não configurável'
+    select.append(none)
+    select.disabled = true
+    return
+  }
+  select.disabled = false
+  for (const level of supported) {
+    const option = document.createElement('option')
+    option.value = level
+    option.textContent = EFFORT_LABELS[level] || level
+    select.append(option)
+  }
+  // Medium is the deliberate default: the most reliable level, and never the
+  // SDK's `high`, which is what an omission used to resolve to.
+  const saved = localStorage.getItem(effortKey(modelId)) || ''
+  const preferred = [saved, 'medium', supported[0]].find(level => supported.includes(level))
+  select.value = preferred
+}
+
+function syncSelectedEffort() {
+  const identity = selectedIdentity()
+  const option = providerCatalog.groups
+    ?.find(group => group.providerId === identity.providerId)
+    ?.options?.find(entry => entry.modelId === identity.modelId)
+  renderEffortOptions(elements.effort, identity.modelId, option?.supportedEfforts ?? [])
+}
+
+function syncCodexEffort() {
+  const model = codexModels.find(entry => entry.id === elements.codexModel.value)
+  renderEffortOptions(elements.codexEffort, elements.codexModel.value, model?.supportedEfforts ?? [])
+}
+
 function syncSelectedModel() {
   const identity = selectedIdentity()
   const label = identity.modelId
@@ -1051,6 +1118,7 @@ function syncSelectedModel() {
   elements.nextTurn.title = elements.nextTurn.textContent
   elements.billingHint.textContent = `Cobrança: ${providerLabel}`
   elements.billingHint.classList.toggle('billing-gateway', identity.providerId === 'implementer')
+  syncSelectedEffort()
 }
 
 const permissionModeLabels = {
@@ -1471,7 +1539,10 @@ async function sendPrompt(text) {
         // Empty means "no pick": each stage keeps the level its policy chose,
         // and a round without a policy falls to medium instead of the SDK's
         // `high`. A pick here overrides every stage of the turn.
+        // One field per vocabulary: the Codex declares levels the Claude SDK
+        // has no name for, so a single field would silently drop them.
         effort: elements.effort.value,
+        codexEffort: elements.codexEffort.value,
         codexModel: elements.codexModel.value,
         mainBrain: elements.mainBrain.value || 'claude',
         reviewers: [elements.reviewer1, elements.reviewer2]
@@ -1560,19 +1631,13 @@ elements.consensus.addEventListener('change', () => {
 })
 elements.codexModel.addEventListener('change', () => {
   localStorage.setItem('claudebr:codex-model', elements.codexModel.value)
+  syncCodexEffort()
   syncCodexControls()
 })
-// Restored before the first turn: an effort the user chose once should not
-// quietly revert to the per-stage default on the next page load. An unknown
-// stored value falls back to "no pick", never to a level nobody selected.
-{
-  const savedEffort = localStorage.getItem('claudebr:effort') || ''
-  const offered = [...elements.effort.options].some(option => option.value === savedEffort)
-  elements.effort.value = offered ? savedEffort : ''
-}
-elements.effort.addEventListener('change', () => {
-  localStorage.setItem('claudebr:effort', elements.effort.value)
-})
+elements.effort.addEventListener('change', () => rememberEffort(elements.effort, selectedIdentity().modelId))
+elements.codexEffort.addEventListener('change', () =>
+  rememberEffort(elements.codexEffort, elements.codexModel.value),
+)
 elements.permissionMode.addEventListener('change', async () => {
   const previousMode = elements.activeMode.dataset.mode || 'default'
   const requestedMode = elements.permissionMode.value
