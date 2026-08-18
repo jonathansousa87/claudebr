@@ -12,8 +12,18 @@ export type CodexServerRequestHandler = (request: CodexServerRequest) => Promise
 
 export type CodexStreamEvent =
   | { type: 'reasoning'; delta: string; raw: boolean }
-  | { type: 'message'; text: string; phase?: string }
-  | { type: 'activity'; name: string; details: JsonObject }
+  // `itemId` is the app-server's own `item.id`, stable across the started and
+  // completed phases of the same item — the identity a durable log dedupes on.
+  // `phase` is the app-server's own field on an agent message and has nothing
+  // to do with the lifecycle, so the lifecycle gets its own name.
+  | { type: 'message'; text: string; itemId: string; phase?: string }
+  | {
+      type: 'activity'
+      name: string
+      itemId: string
+      lifecycle: 'started' | 'completed'
+      details: JsonObject
+    }
   | { type: 'diff'; diff: string }
   | { type: 'plan'; plan: unknown }
   | { type: 'warning'; message: string }
@@ -550,11 +560,24 @@ export class CodexAppServer {
       active.onEvent({ type: 'warning', message: params.message })
     } else if ((method === 'item/started' || method === 'item/completed') && params.item && typeof params.item === 'object') {
       const item = params.item as JsonObject
-      if (item.type === 'agentMessage' && method === 'item/completed' && typeof item.text === 'string') {
+      const itemId = typeof item.id === 'string' ? item.id : ''
+      const lifecycle = method === 'item/completed' ? 'completed' : 'started'
+      if (item.type === 'agentMessage' && lifecycle === 'completed' && typeof item.text === 'string') {
         active.text += `${active.text ? '\n' : ''}${item.text}`
-        active.onEvent({ type: 'message', text: item.text, phase: typeof item.phase === 'string' ? item.phase : undefined })
+        active.onEvent({
+          type: 'message',
+          text: item.text,
+          itemId,
+          phase: typeof item.phase === 'string' ? item.phase : undefined,
+        })
       } else if (item.type !== 'reasoning' && item.type !== 'userMessage') {
-        active.onEvent({ type: 'activity', name: String(item.type ?? 'atividade'), details: item })
+        active.onEvent({
+          type: 'activity',
+          name: String(item.type ?? 'atividade'),
+          itemId,
+          lifecycle,
+          details: item,
+        })
       }
     } else if (method === 'turn/completed') {
       const turn = params.turn && typeof params.turn === 'object' ? (params.turn as JsonObject) : {}

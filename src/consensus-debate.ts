@@ -76,6 +76,52 @@ export type ClaudeConsensusPolicy = {
   effort: 'low' | 'medium'
 }
 
+/**
+ * The spending limits every round gets, whatever the caller passes.
+ *
+ * A round used to reach the SDK uncapped whenever no policy was given, and the
+ * implementation — write tools, full harness, long agentic loop — is exactly
+ * the call site that passes none. One measured turn cost US$ 78,62 over
+ * 66.229.313 context tokens that way. This ceiling is deliberately generous:
+ * it is a backstop against an unbounded loop, not the budget of a stage. A
+ * stage that wants less says so in its own policy; nothing can ask for more.
+ */
+export const ROUND_LIMIT_CEILING = {
+  maxTurns: 50,
+  maxBudgetUsd: 5,
+} as const
+
+export type RoundLimits = {
+  maxTurns: number
+  maxBudgetUsd: number
+}
+
+/** The implementation is the one expensive stage, so its cap is explicit. */
+export const CONSENSUS_IMPLEMENTATION_LIMITS: RoundLimits = {
+  maxTurns: 30,
+  maxBudgetUsd: 3,
+}
+
+/**
+ * A limit is only honoured when it is a finite positive number inside the
+ * ceiling. Anything else — absent, null, NaN, zero, negative, infinite, or the
+ * string an unvalidated JSON body carries — is treated as "not stated" and
+ * falls back to the ceiling, never to "unlimited".
+ */
+function boundedLimit(value: unknown, ceiling: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return ceiling
+  return Math.min(value, ceiling)
+}
+
+export function roundLimits(
+  stage?: { maxTurns?: unknown; maxBudgetUsd?: unknown },
+): RoundLimits {
+  return {
+    maxTurns: boundedLimit(stage?.maxTurns, ROUND_LIMIT_CEILING.maxTurns),
+    maxBudgetUsd: boundedLimit(stage?.maxBudgetUsd, ROUND_LIMIT_CEILING.maxBudgetUsd),
+  }
+}
+
 const CONSENSUS_GRAPH_TOOLS = [
   'mcp__code-review-graph__detect_changes_tool',
   'mcp__code-review-graph__get_impact_radius_tool',
@@ -263,8 +309,14 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         else reasoning += event.delta
         emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw, round })
       } else if (event.type === 'activity') {
-        const activity = { type: 'codex_activity', name: event.name, details: toolSummary(event.details), round }
-        activities.push(activity)
+        const activity = {
+          type: 'codex_activity', name: event.name, details: toolSummary(event.details), round,
+          itemId: event.itemId, lifecycle: event.lifecycle,
+        }
+        // Both phases carry the same item, so persisting both wrote every
+        // activity to the history twice. Only the completed phase is durable;
+        // `started` stays a live signal for the interface.
+        if (event.lifecycle === 'completed') activities.push(activity)
         emit(activity)
       } else if (event.type === 'diff') {
         const activity = { type: 'codex_activity', name: 'diff', details: event.diff, round }

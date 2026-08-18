@@ -5,8 +5,21 @@ import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import type { AddressInfo } from 'node:net'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
-import { CodexAppServer, type CodexTurnResult } from './codex-app-server.js'
-import { validatePlanBlock, type ImplementationArtifact } from './consensus-debate.js'
+import {
+  CodexAppServer,
+  type CodexStreamEvent,
+  type CodexTurnResult,
+} from './codex-app-server.js'
+import {
+  CONSENSUS_IMPLEMENTATION_LIMITS,
+  CONSENSUS_PREPARATION_POLICY,
+  CONSENSUS_REBUTTAL_POLICY,
+  CONSENSUS_REVIEWER_POLICY,
+  ROUND_LIMIT_CEILING,
+  roundLimits,
+  validatePlanBlock,
+  type ImplementationArtifact,
+} from './consensus-debate.js'
 import { MemoryTranslationCache } from './translation-cache.js'
 import { MemoryWorkflowSessionStore } from './workflow-sessions.js'
 import {
@@ -954,14 +967,25 @@ describe('the agreed-plan closing protocol', () => {
 
   test('an oversized block is rejected, never truncated silently', async () => {
     const oversized = `<plano-acordado>\n${'plano '.repeat(9_000)}\n</plano-acordado>`
+    const invalidReasons: unknown[] = []
     const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
       claudePosition: `Posição.\n\n${oversized}`,
+      emit: event => {
+        if (event.type === 'consensus') recorded.phases.push(String(event.phase))
+        if (event.type === 'consensus' && event.phase === 'plan_invalid') invalidReasons.push(event.reason)
+      },
     })
 
-    await runConsensusDebate(recorded.debate)
+    const result = await runConsensusDebate(recorded.debate)
 
+    // Round 1 rejects the oversized block specifically (not "missing" or
+    // "malformed"): the debate never closes on it. Recovery in round 2 with a
+    // freshly produced, properly sized block is the same documented behavior
+    // as the sibling "missing block" test above — it is a different position,
+    // not the oversized one silently accepted or truncated.
     assert.ok(recorded.phases.includes('plan_invalid'))
-    assert.equal(recorded.phases.includes('reached'), false)
+    assert.deepEqual(invalidReasons, ['oversized'])
+    assert.deepEqual(result, { outcome: 'reached', round: 2 })
   })
 
   test('validatePlanBlock only accepts a delimited, closed, non-empty block', () => {
@@ -998,6 +1022,11 @@ describe('the agreed-plan closing protocol', () => {
     const artifacts: ImplementationArtifact[] = []
     const drafts: Array<Record<string, unknown>> = []
     const recorded = recordedDebate(['Ainda discordo.\nCONSENSO: NÃO'], {
+      // `lastValidBlock` tracks the last syntactically valid block by design
+      // (not the first): the default mock would keep producing a fresh valid
+      // block every round and overwrite it every time, defeating the point of
+      // this test. Only round 1 carries a block here, so it survives intact.
+      runClaudeRound: async () => 'Réplica sem bloco.',
       onArtifact: artifact => artifacts.push(artifact),
       emit: event => {
         if (event.type === 'consensus') recorded.phases.push(String(event.phase))
@@ -1016,7 +1045,9 @@ describe('the agreed-plan closing protocol', () => {
       kind: 'unagreed-draft',
       plan: 'Posição inicial do Claude.',
       roundOfOrigin: 1,
-      subsequentPositions: [],
+      // Rounds 2-6 each answer without a block; only the last
+      // MAX_SUBSEQUENT_POSITIONS survive alongside the round-1 draft.
+      subsequentPositions: ['Réplica sem bloco.', 'Réplica sem bloco.', 'Réplica sem bloco.'],
     }])
   })
 
@@ -1039,7 +1070,14 @@ describe('the agreed-plan closing protocol', () => {
       'Posição do Codex.\n\n<plano-acordado>\nPlano do Codex.\n</plano-acordado>\nCONSENSO: NÃO',
     ], {
       leader: 'codex',
-      runClaudeRound: async () => 'Aceito o plano.\nCONSENSO: SIM',
+      // A fixed reply, but still recorded like the default mock: the
+      // override replaces the whole function, so it must keep tracking the
+      // call itself or `recorded.claudePrompts` never sees it.
+      runClaudeRound: async (prompt, policy) => {
+        recorded.claudePrompts.push(prompt)
+        recorded.claudePolicies.push(policy)
+        return 'Aceito o plano.\nCONSENSO: SIM'
+      },
     })
 
     const result = await runConsensusDebate(recorded.debate)
@@ -2893,6 +2931,527 @@ describe('turn consumption is measurable', () => {
       assert.ok(
         state?.events.some(event => (event.payload as { type?: string }).type === 'usage'),
         'the turn cost must be persisted',
+      )
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+// The most expensive round of the whole flow — the implementation, with write
+// tools and a long agentic loop — was the only one reaching the SDK with no cap
+// at all: `runClaudeRound` spread the limits only when a policy was passed, and
+// the implementation call site passes none. One real turn cost US$ 78,62 over
+// 66.229.313 context tokens that way. Limits now come in two layers: an absolute
+// server ceiling no caller can opt out of, and a per-stage policy inside it.
+describe('spending limits on every round', () => {
+  test('a round with no policy is never unlimited', () => {
+    assert.deepEqual(roundLimits(undefined), {
+      maxTurns: ROUND_LIMIT_CEILING.maxTurns,
+      maxBudgetUsd: ROUND_LIMIT_CEILING.maxBudgetUsd,
+    })
+  })
+
+  test('absent, invalid or accidentally-zero limits fall back to the ceiling', () => {
+    // `undefined` and a missing key omit the SDK option entirely, which is the
+    // unlimited case. Zero, NaN and a negative are the shapes a future config
+    // field or UI input can produce by accident, and a string is what an
+    // unvalidated JSON body carries.
+    const invalid: unknown[] = [
+      undefined,
+      null,
+      Number.NaN,
+      0,
+      -1,
+      Number.POSITIVE_INFINITY,
+      '20',
+      {},
+    ]
+    for (const value of invalid) {
+      assert.deepEqual(
+        roundLimits({ maxTurns: value, maxBudgetUsd: value }),
+        {
+          maxTurns: ROUND_LIMIT_CEILING.maxTurns,
+          maxBudgetUsd: ROUND_LIMIT_CEILING.maxBudgetUsd,
+        },
+        `limite inválido virou execução sem teto: ${String(value)}`,
+      )
+    }
+  })
+
+  test('a stage policy is honoured inside the ceiling and clamped above it', () => {
+    assert.deepEqual(roundLimits({ maxTurns: 3, maxBudgetUsd: 0.35 }), {
+      maxTurns: 3,
+      maxBudgetUsd: 0.35,
+    })
+    assert.deepEqual(
+      roundLimits({
+        maxTurns: ROUND_LIMIT_CEILING.maxTurns + 10,
+        maxBudgetUsd: ROUND_LIMIT_CEILING.maxBudgetUsd + 100,
+      }),
+      {
+        maxTurns: ROUND_LIMIT_CEILING.maxTurns,
+        maxBudgetUsd: ROUND_LIMIT_CEILING.maxBudgetUsd,
+      },
+    )
+  })
+
+  test('every declared stage already fits under the ceiling', () => {
+    const stages = [
+      CONSENSUS_PREPARATION_POLICY,
+      CONSENSUS_REBUTTAL_POLICY,
+      CONSENSUS_REVIEWER_POLICY,
+      CONSENSUS_IMPLEMENTATION_LIMITS,
+    ]
+    for (const stage of stages) {
+      assert.deepEqual(
+        roundLimits(stage),
+        { maxTurns: stage.maxTurns, maxBudgetUsd: stage.maxBudgetUsd },
+        'um estágio declarado acima do teto seria silenciosamente reduzido',
+      )
+    }
+  })
+
+  test('a plain turn reaches the SDK with the ceiling applied', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sessao-simples', 'Pronto.'), successResult('sessao-simples')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Só responda.', providerId: 'primary', modelId: 'opus', consensus: false },
+        () => undefined,
+      )
+
+      assert.equal(captured.length, 1)
+      assert.equal(captured[0]?.options.maxTurns, ROUND_LIMIT_CEILING.maxTurns)
+      assert.equal(captured[0]?.options.maxBudgetUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('the Claude implementation round carries its own explicit limits', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => captured.length === 1
+          ? [assistantText('sessao-planejamento', comPlano('Plano inicial.')), successResult('sessao-planejamento')]
+          : [assistantText('sessao-deepseek', 'Implementação concluída.'), successResult('sessao-deepseek')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({
+        entries: [{ id: 'deepseek', label: 'DeepSeek Flash V4' }],
+      }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente a correção.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { option: 1 }
+            : undefined,
+      )
+
+      assert.equal(captured.length, 2)
+      // The preparation keeps its own policy; the implementation, which used to
+      // arrive uncapped, now carries the implementation stage explicitly.
+      assert.equal(captured[0]?.options.maxBudgetUsd, CONSENSUS_PREPARATION_POLICY.maxBudgetUsd)
+      assert.equal(captured[1]?.options.model, 'deepseek')
+      assert.equal(captured[1]?.options.maxTurns, CONSENSUS_IMPLEMENTATION_LIMITS.maxTurns)
+      assert.equal(captured[1]?.options.maxBudgetUsd, CONSENSUS_IMPLEMENTATION_LIMITS.maxBudgetUsd)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+// Applying limits to every round reopened an old wound from a new side: the
+// graceful-degradation guard keyed on "a policy object was passed", and the two
+// call sites that now have a cap but no policy — the plain turn and the
+// implementation — would have thrown instead of keeping the text already paid
+// for. Hitting a cap is a planned ending, whoever set it.
+describe('a round that hits its own cap degrades instead of failing', () => {
+  test('a plain turn keeps the text it already produced', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => [
+          assistantText('sessao-teto', 'Análise parcial antes do teto.'),
+          errorResult('sessao-teto', 'error_max_turns'),
+        ],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Investigue.', providerId: 'primary', modelId: 'opus', consensus: false },
+        () => undefined,
+      )
+
+      assert.equal(events.some(event => event.type === 'error'), false)
+      assert.ok(
+        events.some(event =>
+          event.type === 'status' && /limite da rodada atingido/.test(String(event.text))),
+        'o usuário precisa ver por que a rodada terminou',
+      )
+      assert.ok(events.some(event => event.type === 'done'))
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+// The Codex implementation streamed to the browser and was never written down:
+// `executeWithCodex` only ever called `emit`. The most substantial part of a
+// turn — the code Codex wrote — vanished on reload and never reached the
+// handoff, so the next round genuinely did not know it had happened.
+//
+// Probed against codex-cli 0.147.0: every `item/started` and `item/completed`
+// carries a stable `item.id`, and each item appears exactly once per phase.
+// That is enough to persist only the completed phase and dedupe by id, with no
+// content hashing.
+describe('the Codex implementation is part of the durable log', () => {
+  const durableRun: CodexStreamEvent[] = [
+    { type: 'activity', name: 'commandExecution', itemId: 'exec-1', lifecycle: 'started',
+      details: { command: 'npm run check' } },
+    { type: 'activity', name: 'commandExecution', itemId: 'exec-1', lifecycle: 'completed',
+      details: { command: 'npm run check', exitCode: 0 } },
+    { type: 'message', text: 'Apliquei a correção e os testes passam.', itemId: 'msg-1' },
+  ]
+
+  async function codexImplementationServer(
+    store: MemoryWorkflowSessionStore,
+    emitted: CodexStreamEvent[],
+  ) {
+    return withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => [
+          assistantText('sessao-planejamento', comPlano('Plano inicial.')),
+          successResult('sessao-planejamento'),
+        ],
+        [],
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-impl', displayName: 'Codex implementador', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async (
+          _threadId: string,
+          _prompt: string,
+          onEvent: (event: CodexStreamEvent) => void,
+        ) => {
+          for (const event of emitted) onEvent(event)
+          return codexTurn('Implementação concluída.')
+        },
+      }),
+    })
+  }
+
+  async function runImplementedByCodex(
+    running: { origin: string; get: (path: string) => Promise<Response> },
+  ) {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const state = await running.get('/api/codex').then(response => response.json())
+      if (state.status !== 'checking') break
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    const events = await turnAnsweringInteractions(
+      running.origin,
+      {
+        prompt: 'Planeje e implemente.',
+        providerId: 'primary',
+        modelId: 'opus',
+        consensus: true,
+        codexModel: 'codex-impl',
+      },
+      event =>
+        event.type === 'interaction' && event.kind === 'implementer_choice'
+          ? { option: 1 }
+          : undefined,
+    )
+    const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+    const reloaded = await fetch(`${running.origin}/api/sessions/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId }),
+    }).then(response => response.json())
+    return { events, history: reloaded.history as Array<Record<string, unknown>> }
+  }
+
+  test('durable implementation events survive a reload', async () => {
+    const store = new MemoryWorkflowSessionStore()
+    const running = await codexImplementationServer(store, durableRun)
+    try {
+      const { history } = await runImplementedByCodex(running)
+
+      // Persisted as `assistant`, which is the only assistant shape
+      // `renderHistory` knows how to redraw — the live stream keeps its own
+      // `message` shape.
+      const message = history.filter(
+        event => event.type === 'assistant' && /Apliquei a correção/.test(String(event.html)),
+      )
+      assert.equal(message.length, 1, 'a mensagem final do Codex precisa sobreviver ao reload')
+      const completed = history.filter(
+        event => event.type === 'codex_activity' && event.itemId === 'exec-1',
+      )
+      assert.equal(completed.length, 1)
+      // `started` is a transient UI signal: persisting it is what duplicated
+      // every activity, since both phases carry the same item.
+      assert.equal(completed[0]?.lifecycle, 'completed')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a repeated Codex item never duplicates the history', async () => {
+    const store = new MemoryWorkflowSessionStore()
+    // A reconnection or a retry redelivers items the turn already reported.
+    const running = await codexImplementationServer(store, [...durableRun, ...durableRun])
+    try {
+      const { history } = await runImplementedByCodex(running)
+
+      assert.equal(
+        history.filter(event => event.type === 'codex_activity' && event.itemId === 'exec-1').length,
+        1,
+      )
+      assert.equal(
+        history.filter(event => event.type === 'assistant' && event.itemId === 'msg-1').length,
+        1,
+      )
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+// The durable log, not the SDK session, is what the conversation knows. A leg's
+// cursor records how far its session has been shown; whenever the cursor is
+// behind, the gap is transferred, whoever is running. Before this, the summary
+// was built only when the provider changed, so a conversation whose rounds were
+// all ephemeral — every consensus turn — left no leg at all and the next plain
+// turn opened a blank session that knew nothing.
+/** The first round of a turn is handed to the SDK as a stream, not a string. */
+async function promptText(prompt: unknown): Promise<string> {
+  if (typeof prompt === 'string') return prompt
+  let text = ''
+  for await (const message of prompt as AsyncIterable<{ message: { content: unknown } }>) {
+    const content = message.message.content
+    if (typeof content === 'string') {
+      text += content
+      continue
+    }
+    for (const block of Array.isArray(content) ? content : []) {
+      const typed = block as { type?: unknown; text?: unknown }
+      if (typed.type === 'text') text += String(typed.text ?? '')
+    }
+  }
+  return text
+}
+
+describe('canonical synchronisation by sequence', () => {
+  function primaryOnly(script: () => Array<Record<string, unknown>>, captured: CapturedTurn[]) {
+    return {
+      createQuery: scriptedQuery(script, captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+      }),
+    }
+  }
+
+  async function send(origin: string, body: Record<string, unknown>) {
+    return turnAnsweringInteractions(
+      origin,
+      { providerId: 'primary', modelId: 'sonnet', ...body },
+      event =>
+        event.type === 'interaction' && event.kind === 'implementer_choice'
+          ? { choice: 'deny' }
+          : undefined,
+    )
+  }
+
+  test('a second turn without consensus receives the facts of the first', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      ...primaryOnly(
+        () => [
+          assistantText('sessao-efemera', comPlano('Trocar o parser por um lexer.')),
+          successResult('sessao-efemera'),
+        ],
+        captured,
+      ),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-1', displayName: 'Codex 1', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('De acordo.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Feito.'),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      // Turn one debates and stops at the gate: every round was ephemeral, so
+      // no technical leg survives it.
+      await send(running.origin, { prompt: 'Como reescrever o parser?', consensus: true })
+      const roundsAfterFirst = captured.length
+      // Turn two is a plain question — the exact shape that used to open a
+      // blank session and answer "this conversation starts here".
+      await send(running.origin, { prompt: 'Qual foi o plano?', consensus: false })
+
+      const plain = await promptText(captured[roundsAfterFirst]?.prompt)
+      assert.match(plain, /CONTEXTO TRANSFERIDO/)
+      assert.match(plain, /lexer/)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('returning to a leg transfers only the span it has not seen', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => [
+          assistantText(`sessao-${captured.length}`, `Resposta da rodada ${captured.length}.`),
+          successResult(`sessao-${captured.length}`),
+        ],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek' }] }),
+    })
+    try {
+      await send(running.origin, { prompt: 'Primeira pergunta.', consensus: false })
+      await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Segunda pergunta.', providerId: 'implementer', modelId: 'deepseek', consensus: false },
+        () => undefined,
+      )
+      await send(running.origin, { prompt: 'Terceira pergunta.', consensus: false })
+
+      const back = await promptText(captured[2]?.prompt)
+      assert.match(back, /CONTEXTO TRANSFERIDO/)
+      // The gateway leg produced this while the subscription was away, so it is
+      // the span that has to travel back.
+      assert.match(back, /Resposta da rodada 2/)
+      // The subscription's own session already holds its first answer:
+      // resending it would pay again for context the model is still carrying.
+      assert.equal(/Resposta da rodada 1/.test(back), false)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a round that fails never settles the cursor', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => captured.length === 0
+          ? [assistantText('sessao-0', 'Primeira resposta.'), successResult('sessao-0')]
+          : [
+              assistantText('sessao-1', 'Texto perdido no meio.'),
+              errorResult('sessao-1', 'error_during_execution'),
+            ],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek' }] }),
+    })
+    try {
+      const first = await send(running.origin, { prompt: 'Primeira pergunta.', consensus: false })
+      const conversationId = String(first.find(event => event.type === 'done')?.conversationId)
+      // The switch carries a handoff, and the round dies mid-execution.
+      await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Segunda.', providerId: 'implementer', modelId: 'deepseek', consensus: false },
+        () => undefined,
+      )
+
+      const state = await store.loadConversation(conversationId)
+      const gateway = state?.legs.find(leg => leg.providerId === 'implementer')
+      assert.equal(
+        gateway?.syncedThroughSeq ?? 0,
+        0,
+        'uma rodada que morreu no meio não provou ter absorvido o contexto',
       )
     } finally {
       await running.close()

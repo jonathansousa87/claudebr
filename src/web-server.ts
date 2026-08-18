@@ -110,6 +110,7 @@ import {
   requestedCodexModel,
   sessionHistoryBlocks,
   sessionMessageText,
+  codexChangedPaths,
   toolSummary,
   visibleResultFallback,
   webPermissionMode,
@@ -128,11 +129,14 @@ import {
   type RoundUsage,
 } from './turn-usage.js'
 import {
+  CONSENSUS_IMPLEMENTATION_LIMITS,
   CONSENSUS_PREPARATION_POLICY,
   CONSENSUS_REVIEWER_POLICY,
+  roundLimits,
   runConsensusDebate,
   type ClaudeConsensusPolicy,
   type ConsensusDebate,
+  type RoundLimits,
 } from './consensus-debate.js'
 
 export { runConsensusDebate } from './consensus-debate.js'
@@ -1270,28 +1274,45 @@ export function createWebServer(config: WebConfig) {
         const currentUserSeq = userEvent?.seq ?? 0
         let transferSyncedThroughSeq = Math.max(currentUserSeq - 1, 0)
 
-        let handoffPrefix = ''
-        if (switchingProvider) {
-          const from = previousProviderId
+        // What the conversation knows lives in the log; a technical session is
+        // only a projection of it. A leg's cursor says how far its session was
+        // shown, and it means nothing without a session to resume — a leg that
+        // only ever ran ephemeral rounds has seen nothing at all.
+        const legCursor = targetLeg?.sessionId ? targetLeg.syncedThroughSeq : 0
+        // Consensus opens on an ephemeral round: nothing it is told outlives the
+        // round, so the whole span has to travel again every turn.
+        const ephemeralFirstRound =
+          body.consensus !== false && !isSlashCommand(rawPrompt) && codexState.available
+        const handoffSinceSeq = ephemeralFirstRound ? 0 : legCursor
+        const needsHandoff = transferSyncedThroughSeq > handoffSinceSeq
+        const transferTo = { providerLabel: selection.providerLabel, modelLabel: selection.label }
+        const transferFrom = !switchingProvider
+          ? transferTo
+          : previousProviderId
             ? {
                 providerLabel: providerProfiles[previousProviderId].label,
                 modelLabel: active.record.activeModelId ?? activeModel,
               }
             : { providerLabel: providerProfiles.primary.label, modelLabel: activeModel }
+
+        let handoffPrefix = ''
+        if (needsHandoff) {
           handoffPrefix = `${buildHandoff({
             events: active.events,
-            sinceSeq: targetLeg?.syncedThroughSeq ?? 0,
+            sinceSeq: handoffSinceSeq,
             throughSeq: transferSyncedThroughSeq,
-            from,
-            to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
+            from: transferFrom,
+            to: transferTo,
           })}\n\n`
-          emit({
-            type: 'provider_transfer_pending',
-            from,
-            to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
-          })
+        }
+        if (switchingProvider) {
+          emit({ type: 'provider_transfer_pending', from: transferFrom, to: transferTo })
         }
         let transferSettled = !switchingProvider
+        // A non-ephemeral round that reached a planned ending and generated
+        // something: the only evidence that this leg's session absorbed the span
+        // it was shown, and the only thing that may move its cursor.
+        let legAbsorbedTurn = false
         let legSessionId = targetLeg?.sessionId
         let lastFailure: { category?: string; httpStatus?: number; message: string } | undefined
         const toolInputs = new Map<string, { name: string; input: unknown }>()
@@ -1324,13 +1345,20 @@ export function createWebServer(config: WebConfig) {
           const runClaudeRound = async (
             roundPrompt: string | AsyncIterable<SDKUserMessage>,
             roundPolicy?: ClaudeConsensusPolicy,
-            roundOverrides?: { profile?: ClaudeProviderProfile; modelId?: string },
+            roundOverrides?: {
+              profile?: ClaudeProviderProfile
+              modelId?: string
+              limits?: RoundLimits
+            },
           ): Promise<string> => {
             // A reviewer is an ephemeral round against an arbitrary
             // provider/model of its own, never the active leg's: the override
             // keeps the reviewer from silently reusing the turn's selection.
             const roundProfile = roundOverrides?.profile ?? turnProfile
             const roundModelId = roundOverrides?.modelId ?? requestedModel
+            // Never conditional on a policy being passed: a caller that forgets
+            // one gets the ceiling, not an unbounded loop.
+            const limits = roundLimits(roundOverrides?.limits ?? roundPolicy)
             const ephemeral = roundPolicy?.ephemeral === true
             const isolated = roundPolicy?.harness === 'isolated'
             const roundLabel = roundPolicy
@@ -1349,12 +1377,12 @@ export function createWebServer(config: WebConfig) {
                 model: roundModelId,
                 permissionMode: requestedPermissionMode,
                 ...(ephemeral ? { persistSession: false } : { resume: legSessionId }),
+                maxTurns: limits.maxTurns,
+                maxBudgetUsd: limits.maxBudgetUsd,
                 ...(roundPolicy
                   ? {
                       tools: roundPolicy.tools,
                       disallowedTools: roundPolicy.disallowedTools,
-                      maxTurns: roundPolicy.maxTurns,
-                      maxBudgetUsd: roundPolicy.maxBudgetUsd,
                       effort: roundPolicy.effort,
                     }
                   : {}),
@@ -1482,6 +1510,7 @@ export function createWebServer(config: WebConfig) {
                 }
                 if (!ephemeral && selection.providerId === 'primary') sessionId = message.session_id
               }
+              if (!ephemeral && acceptedHandoff(message)) legAbsorbedTurn = true
               if (!ephemeral && !transferSettled && acceptedHandoff(message)) {
                 // Stage 2: the model generated tokens on this leg, so the
                 // handoff was consumed. Only now does the cursor move.
@@ -1644,10 +1673,12 @@ export function createWebServer(config: WebConfig) {
                 // stops itself — that is the limiter working, not a failure.
                 // Failing the whole turn here would discard money already
                 // spent and whatever position the round did produce.
-                const cappedByOwnPolicy =
-                  roundPolicy !== undefined &&
-                  (message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd')
-                if (!cappedByOwnPolicy) throw new Error(message.errors.join('\n'))
+                // Every round now carries a cap, so these two subtypes can only
+                // come from a limit this server set: a planned ending, never a
+                // failure. Any other subtype is a real error and still throws.
+                const cappedByOwnLimit =
+                  message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd'
+                if (!cappedByOwnLimit) throw new Error(message.errors.join('\n'))
                 emit({
                   type: 'status',
                   text: `${roundLabel}: limite da rodada atingido, seguindo com o texto já produzido.`,
@@ -1660,21 +1691,18 @@ export function createWebServer(config: WebConfig) {
 
           const consensusRequested = body.consensus !== false && !isSlashCommand(rawPrompt)
           const codexStatus = codexState
-          const consensusActive = consensusRequested && codexStatus.available
+          // Read once, at the top of the turn: deciding the handoff with one
+          // answer about the Codex and the debate with another would leave the
+          // first round carrying the wrong span.
+          const consensusActive = ephemeralFirstRound
           const instructionTexts = instructionCards.map(card => card.prompt)
           const firstClaudePrompt = consensusActive
             ? consensusPreparationPrompt(prompt, instructionTexts)
             : composeTurnPrompt({ instructions: instructionTexts, task: prompt })
-          const consensusContextPrefix =
-            consensusActive && !handoffPrefix && currentUserSeq > 1
-              ? `${buildHandoff({
-                  events: active.events,
-                  sinceSeq: 0,
-                  throughSeq: Math.max(currentUserSeq - 1, 0),
-                  from: { providerLabel: selection.providerLabel, modelLabel: selection.label },
-                  to: { providerLabel: selection.providerLabel, modelLabel: selection.label },
-                })}\n\n`
-              : handoffPrefix
+          // One prefix for every route now: the span the leg has not been shown,
+          // built the same way whether the provider changed, the rounds are
+          // ephemeral, or nothing changed at all.
+          const consensusContextPrefix = handoffPrefix
           // The user can pick who opens the debate: Claude (today, with its
           // read-only preparation) or Codex, whose first turn produces the
           // opening position and whose thread is never made writable.
@@ -1835,13 +1863,52 @@ export function createWebServer(config: WebConfig) {
               emit(implementing)
               await appendHistory(implementing)
               const implementationThreadId = await codex.startImplementationThread(turnAbort.signal)
+              // The implementation is the part of the turn worth keeping, so
+              // durable items are written before they are shown: a crash
+              // between the two would otherwise leave the browser displaying an
+              // event that no longer exists after a reload. Reasoning deltas
+              // and the running diff stay emit-only — they are streaming
+              // signals, not facts, and the completed items already carry the
+              // outcome.
+              const persistedItems = new Set<string>()
+              let durableWrites: Promise<void> = Promise.resolve()
+              const persistThenEmit = (
+                stored: Record<string, unknown>,
+                shown: Record<string, unknown> & { type: string },
+                itemId: string,
+                text?: string,
+              ): void => {
+                // A reconnection or a retry redelivers items already reported.
+                if (itemId && persistedItems.has(itemId)) return
+                if (itemId) persistedItems.add(itemId)
+                durableWrites = durableWrites.then(async () => {
+                  await appendHistory(stored, text)
+                  emit(shown)
+                })
+              }
               const onEvent = (event: CodexStreamEvent) => {
                 if (event.type === 'reasoning') {
                   emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
                 } else if (event.type === 'message') {
-                  emit({ type: 'message', role: 'assistant', html: markdown.render(event.text), model: label })
+                  const html = markdown.render(event.text)
+                  persistThenEmit(
+                    { type: 'assistant', html, model: label, itemId: event.itemId },
+                    { type: 'message', role: 'assistant', html, model: label, itemId: event.itemId },
+                    event.itemId,
+                    event.text,
+                  )
                 } else if (event.type === 'activity') {
-                  emit({ type: 'codex_activity', name: event.name, details: toolSummary(event.details) })
+                  const paths = codexChangedPaths(event.details)
+                  const activity = {
+                    type: 'codex_activity',
+                    name: event.name,
+                    details: toolSummary(event.details),
+                    itemId: event.itemId,
+                    lifecycle: event.lifecycle,
+                    ...(paths.length ? { paths } : {}),
+                  }
+                  if (event.lifecycle === 'started') emit(activity)
+                  else persistThenEmit(activity, activity, event.itemId, `${event.name}: ${toolSummary(event.details)}`)
                 } else if (event.type === 'diff') {
                   emit({ type: 'codex_activity', name: 'diff', details: event.diff })
                 } else if (event.type === 'warning') {
@@ -1900,6 +1967,8 @@ export function createWebServer(config: WebConfig) {
                 modelId,
                 onRequest,
               )
+              // The turn is only over once everything it produced is written.
+              await durableWrites
             }
             // The Claude executor (subscription or OmniRoute) is the existing
             // leg flow, with the plan delivered explicitly ahead of the task.
@@ -2002,7 +2071,13 @@ export function createWebServer(config: WebConfig) {
               emit(implementing)
               await appendHistory(implementing)
               plainRoundLabel = 'implementação'
-              await runClaudeRound(`${handoffPrefix}${implementationPrompt(artifact)}`)
+              // The stage with write tools and the longest loop is the one that
+              // has to state its budget, not inherit the generic ceiling.
+              await runClaudeRound(
+                `${handoffPrefix}${implementationPrompt(artifact)}`,
+                undefined,
+                { limits: CONSENSUS_IMPLEMENTATION_LIMITS },
+              )
             }
             // A new debate cycle is an explicit second round, never a resume of
             // the closed one: the Codex thread mapping is cleared and the
@@ -2127,13 +2202,21 @@ export function createWebServer(config: WebConfig) {
           }
           if (transferSettled) {
             const settled = legFor(selection.providerId)
+            // Only a session that exists and absorbed the turn may claim to
+            // know it. A turn made entirely of ephemeral rounds leaves the
+            // cursor where it was, so the next turn transfers the span again
+            // instead of assuming a session that was never created knows it.
+            const cursor =
+              legSessionId && legAbsorbedTurn
+                ? (active.events.at(-1)?.seq ?? currentUserSeq)
+                : (settled?.syncedThroughSeq ?? 0)
             await saveLeg({
               providerId: selection.providerId,
               ...(selection.modelId ? { modelId: selection.modelId } : {}),
               ...(legSessionId ? { sessionId: legSessionId } : {}),
               createdAt: settled?.createdAt ?? Date.now(),
               lastUsedAt: Date.now(),
-              syncedThroughSeq: active.events.at(-1)?.seq ?? currentUserSeq,
+              syncedThroughSeq: cursor,
             })
             await store.saveConversation({
               ...active.record,

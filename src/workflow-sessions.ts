@@ -93,22 +93,26 @@ export function newConversationRecord(conversationId: string, now: number): Conv
 // ---------------------------------------------------------------------------
 
 /**
- * The cursor may only advance with positive evidence that the model generated
- * tokens on the target leg. Losing a handoff is permanent; resending it merely
- * duplicates context. `initializationResult()` proves the local process booted,
- * not that the gateway accepted anything; `local_command_output` is the output
- * of a local slash command; `max_output_tokens` also appears as a StopFailure
- * category, so it does not prove generation on its own.
+ * A round only proves it absorbed the handoff when it both concluded and
+ * generated something. Two conditions, and nothing else counts.
+ *
+ * *Concluded* means a terminal result whose ending the server itself planned:
+ * a success, or a round stopped by the very limits this server set. A policy
+ * cap is a planned ending — the model consumed the context and its text is
+ * kept, so resending the same span would only spend the quota twice. Every
+ * other ending (cancellation, abort, transport, authentication, executor
+ * failure) arrives as a result nobody asked for and must not move the cursor.
+ *
+ * *Generated* means output tokens. A streaming assistant message is explicitly
+ * not enough: a round that produced tokens and was then aborted would settle a
+ * span that nothing ever received in full. Losing a handoff is permanent;
+ * resending one merely duplicates context.
  */
+const PLANNED_ENDINGS = new Set(['success', 'error_max_turns', 'error_max_budget_usd'])
+
 export function acceptedHandoff(message: SDKMessage): boolean {
-  if (message.type === 'assistant') {
-    if (message.message.usage.output_tokens <= 0) return false
-    return message.error === undefined || message.error === 'max_output_tokens'
-  }
-  if (message.type === 'result' && message.subtype === 'success') {
-    return message.usage.output_tokens > 0
-  }
-  return false
+  if (message.type !== 'result' || !PLANNED_ENDINGS.has(message.subtype)) return false
+  return message.usage.output_tokens > 0
 }
 
 // ---------------------------------------------------------------------------
@@ -229,9 +233,27 @@ function eventRole(event: WorkflowEvent): string {
   return typeof type === 'string' ? type : 'Evento'
 }
 
+/** The unique index this store owns, and the only violation it may swallow. */
+const DUPLICATE_ITEM = /UNIQUE constraint failed:.*workflow_events_item/i
+
+/**
+ * The identity an executor gave an event, when it gave one. Today that is the
+ * Codex app-server's `item.id`, stable across the started and completed phases
+ * of the same item — the only thing a redelivery can be recognised by.
+ */
+function itemIdentity(payload: Record<string, unknown>): string | undefined {
+  const itemId = payload.itemId
+  return typeof itemId === 'string' && itemId ? itemId : undefined
+}
+
 function changedFiles(events: WorkflowEvent[]): string[] {
   const paths = new Set<string>()
   for (const event of events) {
+    // A Codex file change carries every path of the item at once, so it cannot
+    // borrow the single-path `diff` shape a Claude edit uses.
+    for (const path of Array.isArray(event.payload.paths) ? event.payload.paths : []) {
+      if (typeof path === 'string' && path) paths.add(path)
+    }
     const diff = event.payload.diff
     if (!diff || typeof diff !== 'object') continue
     const path = (diff as { path?: unknown }).path
@@ -446,13 +468,24 @@ export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
   ): Promise<WorkflowEvent[]> {
     const state = this.state(conversationId)
     const now = Date.now()
-    const appended = events.map((input, index) => ({
-      seq: (state.events.at(-1)?.seq ?? 0) + index + 1,
-      visible: input.visible ?? true,
-      payload: input.payload,
-      ...(input.text ? { text: input.text } : {}),
-      createdAt: now,
-    }))
+    const written = new Set(
+      state.events.flatMap(entry => (itemIdentity(entry.payload) ? [itemIdentity(entry.payload)!] : [])),
+    )
+    const appended: WorkflowEvent[] = []
+    let seq = state.events.at(-1)?.seq ?? 0
+    for (const input of events) {
+      const itemId = itemIdentity(input.payload)
+      if (itemId && written.has(itemId)) continue
+      if (itemId) written.add(itemId)
+      seq += 1
+      appended.push({
+        seq,
+        visible: input.visible ?? true,
+        payload: input.payload,
+        ...(input.text ? { text: input.text } : {}),
+        createdAt: now,
+      })
+    }
     state.events.push(...appended)
     return appended
   }
@@ -548,6 +581,9 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
         created_at INTEGER NOT NULL,
         PRIMARY KEY (conversation_id, seq)
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS workflow_events_item
+        ON workflow_events(conversation_id, json_extract(payload, '$.itemId'))
+        WHERE json_extract(payload, '$.itemId') IS NOT NULL;
     `)
     this.selectConversation = this.database.prepare(
       'SELECT * FROM workflow_conversations WHERE conversation_id = ?',
@@ -672,14 +708,23 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     const appended: WorkflowEvent[] = []
     for (const input of events) {
       seq += 1
-      this.insertEvent.run(
-        conversationId,
-        seq,
-        input.visible === false ? 0 : 1,
-        JSON.stringify(input.payload),
-        input.text ?? null,
-        now,
-      )
+      try {
+        this.insertEvent.run(
+          conversationId,
+          seq,
+          input.visible === false ? 0 : 1,
+          JSON.stringify(input.payload),
+          input.text ?? null,
+          now,
+        )
+      } catch (error) {
+        // Only the item-identity index may be swallowed. A primary-key clash
+        // would mean two writers raced for the same seq, which is a real fault
+        // and must not be hidden behind a blanket INSERT OR IGNORE.
+        if (!DUPLICATE_ITEM.test(error instanceof Error ? error.message : String(error))) throw error
+        seq -= 1
+        continue
+      }
       appended.push({
         seq,
         visible: input.visible ?? true,

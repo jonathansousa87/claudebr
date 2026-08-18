@@ -319,6 +319,23 @@ export function permissionPresentation(
   return { details, planHtml }
 }
 
+/**
+ * The paths a Codex `fileChange` item touched. The item carries every change of
+ * the turn at once, and the durable log needs the paths as data — the rendered
+ * summary is for the reader, not for the handoff.
+ */
+export function codexChangedPaths(details: unknown): string[] {
+  if (!details || typeof details !== 'object') return []
+  const changes = (details as { changes?: unknown }).changes
+  if (!Array.isArray(changes)) return []
+  const paths: string[] = []
+  for (const change of changes) {
+    const path = (change as { path?: unknown } | null)?.path
+    if (typeof path === 'string' && path) paths.push(path)
+  }
+  return paths
+}
+
 export function toolSummary(input: unknown): string {
   const serialized = JSON.stringify(input, null, 2) ?? ''
   return serialized.length > 4_000 ? `${serialized.slice(0, 4_000)}\n…` : serialized

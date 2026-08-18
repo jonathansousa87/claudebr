@@ -303,3 +303,19 @@ describe('seletor agrupado de provedor e modelo', () => {
     assert.equal(/fetch\('\/api\/turn'/.test(failure), false, 'a ação não pode enviar um turno sozinha')
   })
 })
+
+describe('Codex activity cards', () => {
+  // The app-server reports each item twice — started, then completed — so a
+  // card that always appends left two entries for a single action. The item id
+  // is the key that lets the second arrival replace the first in place, which
+  // also keeps the "running" state visible while a long command executes.
+  test('an activity card is keyed by the item id and replaced in place', () => {
+    const start = script.indexOf('function addCodexActivity')
+    assert.ok(start > 0, 'addCodexActivity precisa existir')
+    const body = script.slice(start, start + 800)
+
+    assert.match(body, /itemId/, 'o cartão precisa ser identificado pelo item')
+    assert.match(body, /data-item-id|dataset\.itemId/)
+    assert.match(body, /replaceWith/, 'a segunda fase substitui a primeira, não acumula')
+  })
+})

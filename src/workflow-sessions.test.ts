@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   MemoryWorkflowSessionStore,
+  SqliteWorkflowSessionStore,
   acceptedHandoff,
   buildHandoff,
   clampText,
@@ -24,11 +28,14 @@ function assistantMessage(overrides: Record<string, unknown> = {}): never {
   } as never
 }
 
-function resultMessage(outputTokens: number): never {
+function resultMessage(
+  outputTokens: number,
+  subtype = 'success',
+): never {
   return {
     type: 'result',
-    subtype: 'success',
-    is_error: false,
+    subtype,
+    is_error: subtype !== 'success',
     result: 'ok',
     usage: { output_tokens: outputTokens },
     uuid: 'u',
@@ -37,53 +44,40 @@ function resultMessage(outputTokens: number): never {
 }
 
 describe('handoff acceptance marker', () => {
-  test('accepts an assistant message that generated tokens', () => {
-    assert.equal(acceptedHandoff(assistantMessage()), true)
+  // The cursor may only advance once the round actually ended. Accepting a
+  // streaming assistant message meant a round that produced tokens and was then
+  // aborted still moved the cursor, and the facts in that gap were never resent
+  // to anyone. Only a terminal result proves the round concluded.
+  test('a streaming assistant message never settles the cursor on its own', () => {
+    assert.equal(acceptedHandoff(assistantMessage()), false)
+    assert.equal(acceptedHandoff(assistantMessage({ error: 'max_output_tokens' })), false)
   })
 
-  test('accepts max_output_tokens only when tokens were generated', () => {
-    assert.equal(acceptedHandoff(assistantMessage({ error: 'max_output_tokens' })), true)
-    assert.equal(
-      acceptedHandoff(
-        assistantMessage({
-          error: 'max_output_tokens',
-          message: { content: [], usage: { output_tokens: 0 } },
-        }),
-      ),
-      false,
-    )
-  })
-
-  test('refuses routing failures even when the process initialised', () => {
-    for (const error of [
-      'authentication_failed',
-      'billing_error',
-      'rate_limit',
-      'overloaded',
-      'invalid_request',
-      'model_not_found',
-      'server_error',
-      'unknown',
-    ]) {
-      assert.equal(acceptedHandoff(assistantMessage({ error })), false, error)
+  test('accepts the endings the server itself planned', () => {
+    // A policy cap is a planned ending: the model consumed the handoff and its
+    // text is kept, so resending the same span would only cost money again.
+    for (const subtype of ['success', 'error_max_turns', 'error_max_budget_usd']) {
+      assert.equal(acceptedHandoff(resultMessage(30, subtype)), true, subtype)
+      assert.equal(acceptedHandoff(resultMessage(0, subtype)), false, subtype)
     }
   })
 
-  test('refuses an aborted message that produced no tokens', () => {
-    assert.equal(
-      acceptedHandoff(
-        assistantMessage({ aborted: true, message: { content: [], usage: { output_tokens: 0 } } }),
-      ),
-      false,
-    )
+  test('refuses every ending the server did not plan', () => {
+    // Cancellation, abort, transport, authentication and executor failures all
+    // arrive as a result the server never asked for. Losing a handoff is
+    // permanent; resending one merely duplicates context.
+    for (const subtype of [
+      'error_during_execution',
+      'error_max_structured_output_retries',
+      'error_cancelled',
+      'error_timeout',
+      'error_authentication',
+    ]) {
+      assert.equal(acceptedHandoff(resultMessage(30, subtype)), false, subtype)
+    }
   })
 
-  test('accepts result/success only when the model generated tokens', () => {
-    assert.equal(acceptedHandoff(resultMessage(30)), true)
-    assert.equal(acceptedHandoff(resultMessage(0)), false)
-  })
-
-  test('a local command followed by result/success with zero tokens never accepts', () => {
+  test('a local command or an init message never settles the cursor', () => {
     const localCommand = {
       type: 'system',
       subtype: 'local_command_output',
@@ -292,6 +286,32 @@ describe('handoff', () => {
       assert.equal(handoff.includes(forbidden), false, forbidden)
     }
   })
+  // A file the Codex changed reached the log as an activity whose `details` is
+  // a summary string, so "Arquivos alterados até aqui" listed only what Claude
+  // had edited. The next executor was told nothing about the Codex's work.
+  test('lists the files a Codex implementation changed', () => {
+    const withCodex = [
+      ...conversationEvents,
+      event(
+        7,
+        {
+          type: 'codex_activity',
+          name: 'fileChange',
+          itemId: 'exec-9',
+          lifecycle: 'completed',
+          details: 'fileChange',
+          paths: ['src/web-server.ts', 'src/consensus-debate.ts'],
+        },
+        'fileChange: src/web-server.ts',
+      ),
+    ]
+
+    const handoff = buildHandoff({ ...base, events: withCodex, sinceSeq: 0, throughSeq: 7 })
+
+    assert.match(handoff, /- src\/web-server\.ts/)
+    assert.match(handoff, /- src\/consensus-debate\.ts/)
+  })
+
 })
 
 describe('workflow session store', () => {
@@ -441,4 +461,48 @@ describe('legacy migration', () => {
     assert.deepEqual(migrated.events, [])
     assert.equal(migrated.legs[0]?.syncedThroughSeq, 0)
   })
+})
+
+// The in-memory guard in the turn only covers one process. A redelivery that
+// crosses a restart, or a second writer, must not be able to write the same
+// Codex item twice into the durable log.
+describe('item identity is unique in the log', () => {
+  const stores = [
+    { name: 'memória', open: () => ({ store: new MemoryWorkflowSessionStore(), cleanup: () => undefined }) },
+    {
+      name: 'sqlite',
+      open: () => {
+        const directory = mkdtempSync(join(tmpdir(), 'claudebr-store-'))
+        const store = new SqliteWorkflowSessionStore(join(directory, 'events.sqlite'))
+        return { store, cleanup: () => { store.close(); rmSync(directory, { recursive: true, force: true }) } }
+      },
+    },
+  ]
+
+  for (const { name, open } of stores) {
+    test(`${name}: an item already written is never appended twice`, async () => {
+      const { store, cleanup } = open()
+      try {
+        const record = newConversationRecord('conversa-1', Date.now())
+        await store.saveConversation(record)
+        await store.appendEvents('conversa-1', [
+          { payload: { type: 'codex_activity', itemId: 'exec-1' } },
+        ])
+        await store.appendEvents('conversa-1', [
+          { payload: { type: 'codex_activity', itemId: 'exec-1' } },
+          { payload: { type: 'codex_activity', itemId: 'exec-2' } },
+          // Events with no item identity are unrelated and stay unaffected.
+          { payload: { type: 'assistant', html: '<p>a</p>' } },
+          { payload: { type: 'assistant', html: '<p>b</p>' } },
+        ])
+
+        const state = await store.loadConversation('conversa-1')
+        const items = (state?.events ?? []).map(entry => entry.payload.itemId).filter(Boolean)
+        assert.deepEqual(items, ['exec-1', 'exec-2'])
+        assert.equal((state?.events ?? []).filter(entry => entry.payload.type === 'assistant').length, 2)
+      } finally {
+        cleanup()
+      }
+    })
+  }
 })

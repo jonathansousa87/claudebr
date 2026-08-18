@@ -467,12 +467,26 @@ function updateCodexReasoning(event, complete = false) {
   scrollToBottom()
 }
 
+// The app-server announces each item twice: `started`, then `completed` with
+// the outcome. Keying the card by the item id lets the second arrival replace
+// the first in place, so one action stays one card and the "running" state is
+// still visible while a long command executes.
 function addCodexActivity(event) {
-  addActivity({
-    toolName: event.name,
-    details: event.details,
-    agent: 'Codex',
-  })
+  const card = activityCard({ toolName: event.name, details: event.details, agent: 'Codex' })
+  if (event.lifecycle) card.dataset.lifecycle = event.lifecycle
+  if (!event.itemId) {
+    elements.conversation.append(card)
+    scrollToBottom()
+    return
+  }
+  card.dataset.itemId = event.itemId
+  const existing = elements.conversation.querySelector(`[data-item-id="${CSS.escape(event.itemId)}"]`)
+  if (existing) {
+    existing.replaceWith(card)
+    return
+  }
+  elements.conversation.append(card)
+  scrollToBottom()
 }
 
 function addConsensusStatus(event) {
@@ -579,7 +593,7 @@ function addUsage(event) {
   scrollToBottom()
 }
 
-function addActivity(event) {
+function activityCard(event) {
   const details = document.createElement('details')
   details.className = 'activity-card'
   const summary = document.createElement('summary')
@@ -594,7 +608,11 @@ function addActivity(event) {
     pre.textContent = event.details
     details.append(summary, pre)
   }
-  elements.conversation.append(details)
+  return details
+}
+
+function addActivity(event) {
+  elements.conversation.append(activityCard(event))
   scrollToBottom()
 }
 
