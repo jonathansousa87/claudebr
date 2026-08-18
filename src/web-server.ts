@@ -1519,9 +1519,17 @@ export function createWebServer(config: WebConfig) {
                   : {}),
                 // An isolated round replaces the preset and drops the
                 // filesystem settings: no CLAUDE.md, no skills, no MCP servers.
+                // A gateway profile keeps `user`, and only `user`: its base URL
+                // and token live in that profile's own settings.json and
+                // nowhere else, so dropping it does not isolate the round — it
+                // unauthenticates it, and the round fails with "Not logged in".
+                // `project` and `local` stay out either way; they are the ones
+                // that would carry the repository's context into the debate.
                 ...(isolated
                   ? {
-                      settingSources: [] as [],
+                      settingSources: (roundProfile.role === 'gateway'
+                        ? ['user']
+                        : []) as ['user'] | [],
                       systemPrompt: roundPolicy?.systemPrompt ?? '',
                     }
                   : {

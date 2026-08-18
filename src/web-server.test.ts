@@ -3852,6 +3852,93 @@ describe('deleting a conversation from the interface', () => {
 
 // "Quem inicia" carried a bit the model selector already implies: picking a
 // Codex model *is* choosing that Codex opens. Two controls for one decision
+// An isolated round drops the filesystem settings to keep CLAUDE.md, skills
+// and MCP servers out of the debate. On a gateway profile that also drops
+// `settings.json`, which is the only place the route's base URL and token
+// live — so a gateway model as a participant failed with "Not logged in",
+// proved live before this test existed.
+describe('an isolated round still reaches the route it was pointed at', () => {
+  function isolatedServer(captured: CapturedTurn[]) {
+    return withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-i', comPlano('Posição.')), successResult('sess-i')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'sonnet-test', label: 'Sonnet' }] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-1', displayName: 'Codex', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Discordo.'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('x'),
+      }),
+    })
+  }
+
+  async function debateWith(
+    captured: CapturedTurn[],
+    participant: { providerId: string; modelId: string },
+  ) {
+    const running = await isolatedServer(captured)
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          participants: [participant],
+        },
+        event => (event.type === 'interaction' ? { choice: 'deny' } : undefined),
+      )
+      return captured.filter(turn => turn.options.model === participant.modelId)
+    } finally {
+      await running.close()
+    }
+  }
+
+  test('a gateway participant keeps the settings that hold its credentials', async () => {
+    const captured: CapturedTurn[] = []
+    const rounds = await debateWith(captured, { providerId: 'implementer', modelId: 'sonnet-test' })
+
+    assert.ok(rounds.length, 'o participante do gateway precisa ter falado')
+    for (const round of rounds) {
+      assert.deepEqual(round.options.settingSources, ['user'])
+      // Only the credentials come back. The project context an isolated round
+      // exists to exclude stays excluded.
+      assert.equal(round.options.systemPrompt, CONSENSUS_REBUTTAL_POLICY.systemPrompt)
+    }
+  })
+
+  test('a subscription participant stays fully isolated', async () => {
+    const captured: CapturedTurn[] = []
+    const rounds = await debateWith(captured, { providerId: 'primary', modelId: 'opus' })
+
+    // Two rounds share the model here: the brain's and the participant's. Both
+    // are isolated rebuttals, and neither may reach ~/.claude.
+    const isolated = rounds.filter(round => round.options.systemPrompt === CONSENSUS_REBUTTAL_POLICY.systemPrompt)
+    assert.ok(isolated.length, 'a réplica da assinatura precisa ter rodado')
+    for (const round of isolated) assert.deepEqual(round.options.settingSources, [])
+  })
+})
+
 // Effort is a property of the model, and each seat in the debate holds a
 // different model. A single turn-wide level meant a participant ran at whatever
 // the brain was set to — and for a Codex participant, at its own default,
