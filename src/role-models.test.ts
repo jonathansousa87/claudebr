@@ -275,6 +275,25 @@ describe('local model registry', () => {
     assert.deepEqual(validateLocalModelInput([{ id: 'deepseek', label: 'DeepSeek' }]), [
       { id: 'deepseek', label: 'DeepSeek' },
     ])
+    // An OmniRoute route is named by provider and model, separated by a slash:
+    // `deepseek/deepseek-v4-flash`, `nvidia/nvidia/nemotron-3-super-120b-a12b`.
+    // Without it the registry could only hold aliases, and the paid route this
+    // project measured at 85% cache had no way in through the interface at all.
+    assert.deepEqual(
+      validateLocalModelInput([{ id: 'deepseek/deepseek-v4-flash', label: 'DeepSeek Flash V4' }]),
+      [{ id: 'deepseek/deepseek-v4-flash', label: 'DeepSeek Flash V4' }],
+    )
+    assert.deepEqual(
+      validateLocalModelInput([
+        { id: 'nvidia/nvidia/nemotron-3-super-120b-a12b', label: 'Nemotron 3 Super' },
+      ]),
+      [{ id: 'nvidia/nvidia/nemotron-3-super-120b-a12b', label: 'Nemotron 3 Super' }],
+    )
+    // A separator is not a path. Every segment still has to start with a
+    // letter or digit, so no traversal, no empty segment, no leading slash.
+    for (const id of ['../etc/passwd', 'deepseek/../..', '/deepseek', 'deepseek/', 'a//b']) {
+      assert.throws(() => validateLocalModelInput([{ id, label: 'X' }]), /identificador/i, id)
+    }
     assert.throws(() => validateLocalModelInput('nope'), /lista/)
     assert.throws(() => validateLocalModelInput([{ id: 'a b', label: 'A' }]), /identificador/i)
     assert.throws(() => validateLocalModelInput([{ id: 'a', label: '' }]), /rótulo/i)

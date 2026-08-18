@@ -13,7 +13,20 @@ export const MODELS_FILE_NAME = 'models.json'
 export const MAX_LOCAL_MODELS = 32
 export const MAX_MODELS_FILE_BYTES = 64 * 1024
 const MAX_LABEL_LENGTH = 80
-const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
+/**
+ * A route on the gateway is named by provider and model, separated by slashes:
+ * `deepseek/deepseek-v4-flash`, `nvidia/nvidia/nemotron-3-super-120b-a12b`.
+ * Without the separator the registry could only hold aliases created elsewhere,
+ * which is how the paid route measured at 85% cache ended up with no way in
+ * through the interface at all.
+ *
+ * The separator is not a path. Every segment has to start with a letter or a
+ * digit, so `..`, an empty segment, a leading and a trailing slash are all
+ * refused by construction — and the id never reaches the filesystem anyway.
+ */
+const MODEL_ID_SEGMENT = '[A-Za-z0-9][A-Za-z0-9._:-]*'
+const MODEL_ID_PATTERN = new RegExp(`^${MODEL_ID_SEGMENT}(?:/${MODEL_ID_SEGMENT})*$`)
+const MAX_MODEL_ID_LENGTH = 96
 const ALLOWED_ENTRY_KEYS = new Set(['id', 'label'])
 const SECRET_KEY_PATTERN = /token|secret|key|password|auth|credential/i
 
@@ -70,6 +83,10 @@ export function localModelsPath(profile: ClaudeProviderProfile): string {
   return join(profile.configDir, MODELS_FILE_NAME)
 }
 
+function isModelId(value: string): boolean {
+  return value.length <= MAX_MODEL_ID_LENGTH && MODEL_ID_PATTERN.test(value)
+}
+
 function invalidModelsFile(): LocalModelsFile {
   return { entries: [], issue: 'invalid-models-file' }
 }
@@ -83,7 +100,7 @@ function readableEntry(value: unknown): LocalModelEntry | undefined {
     if (!ALLOWED_ENTRY_KEYS.has(key)) return undefined
   }
   const { id, label } = record
-  if (typeof id !== 'string' || !MODEL_ID_PATTERN.test(id)) return undefined
+  if (typeof id !== 'string' || !isModelId(id)) return undefined
   if (id.toLowerCase() === 'default') return undefined
   if (typeof label !== 'string') return undefined
   const trimmed = label.trim()
@@ -126,7 +143,7 @@ function configuredModelFromSettings(text: string): LocalModelEntry | undefined 
         ? environment.ANTHROPIC_MODEL
         : ''
     const id = raw.trim()
-    if (!MODEL_ID_PATTERN.test(id) || id.toLowerCase() === 'default') return undefined
+    if (!isModelId(id) || id.toLowerCase() === 'default') return undefined
     return { id, label: id }
   } catch {
     return undefined
@@ -159,8 +176,12 @@ export function validateLocalModelInput(value: unknown): LocalModelEntry[] {
       }
     }
     const id = typeof record.id === 'string' ? record.id.trim() : ''
-    if (!MODEL_ID_PATTERN.test(id)) {
-      throw new Error(`Identificador de modelo inválido: ${id || '(vazio)'}.`)
+    if (!isModelId(id)) {
+      throw new Error(
+        `Identificador de modelo inválido: ${id || '(vazio)'}. ` +
+          'Use o identificador da rota, como deepseek/deepseek-v4-flash: letras, dígitos, ' +
+          '. _ : - e barras entre segmentos, cada segmento começando por letra ou dígito.',
+      )
     }
     if (id.toLowerCase() === 'default') {
       throw new Error('O alias Default não é permitido no registro do OmniRoute.')

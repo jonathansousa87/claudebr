@@ -12,7 +12,7 @@ export function createProviderModelManager({
     row.className = 'provider-model-row'
     row.innerHTML = `
       <label class="sr-only" for="pm-id-${entry.id}">Identificador</label>
-      <input id="pm-id-${entry.id}" class="provider-model-id" value="${escapeHtml(entry.id)}" placeholder="deepseek" />
+      <input id="pm-id-${entry.id}" class="provider-model-id" value="${escapeHtml(entry.id)}" placeholder="deepseek/deepseek-v4-flash" />
       <label class="sr-only" for="pm-label-${entry.id}">Rótulo</label>
       <input id="pm-label-${entry.id}" class="provider-model-label" value="${escapeHtml(entry.label)}" placeholder="DeepSeek Flash V4" />
       <button type="button" class="provider-model-remove" aria-label="Remover ${escapeHtml(entry.id)}">Remover</button>`
@@ -27,6 +27,7 @@ export function createProviderModelManager({
           <h2 id="provider-models-title">Modelos do OmniRoute</h2>
           <p class="modal-subtitle">
             Registro local do perfil implementador. Nenhum token é pedido nem guardado aqui.
+            O identificador é o da rota no gateway, com as barras que ela tiver.
           </p>
         </div>
         <button class="modal-close" type="button" aria-label="Fechar">×</button>

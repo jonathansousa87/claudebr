@@ -294,6 +294,13 @@ describe('seletor agrupado de provedor e modelo', () => {
     assert.match(replay, /provider_failure/)
   })
 
+  // The field teaches the shape of what goes in it. Showing a bare alias taught
+  // the wrong one: a route on the gateway is named provider/model, and the
+  // registry refused those until the identifier accepted the separator.
+  test('o campo de identificador mostra o formato da rota, não um apelido', () => {
+    assert.match(providerManagerSource, /placeholder="deepseek\/deepseek-v4-flash"/)
+  })
+
   test('o gerenciador de modelos exige confirmação e não pede segredo algum', () => {
     const manager = providerManagerSource.slice(
       providerManagerSource.indexOf('async function showProviderModelManager'),
