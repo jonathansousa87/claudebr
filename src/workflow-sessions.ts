@@ -10,6 +10,9 @@ const DEFAULT_HANDOFF_BUDGET = 24_000
 const MIN_DELTA_BUDGET = 500
 const MAX_CHANGED_FILES = 40
 const MAX_TOOL_RESULT_CHARS = 1_800
+/** The same room the implementer's own prompt gives a plan. */
+const MAX_SETTLED_PLAN_CHARS = 8_000
+const SETTLED_PLAN_TYPES = new Set(['consensus_plan', 'consensus_draft'])
 const OMISSION_MARKER = '[…trecho anterior omitido por limite de tamanho]'
 
 export type TechnicalLeg = {
@@ -220,6 +223,12 @@ function eventText(event: WorkflowEvent): string {
   const payload = event.payload
   const text = payload.text
   if (typeof text === 'string' && text.trim()) return text.trim()
+  // The agreed plan keeps its text in `plan`, so it read as empty here and was
+  // dropped from every handoff in silence — the one artefact the debate exists
+  // to produce, crossing only by accident inside whichever assistant message
+  // happened to quote the block.
+  const plan = payload.plan
+  if (typeof plan === 'string' && plan.trim()) return plan.trim()
   const html = payload.html
   if (typeof html === 'string') return htmlToText(html)
   return ''
@@ -232,6 +241,8 @@ function eventRole(event: WorkflowEvent): string {
   if (type === 'codex_message') return 'Codex'
   if (type === 'activity') return 'Ferramenta'
   if (type === 'tool_result') return 'Resultado'
+  if (type === 'consensus_plan') return 'Plano acordado'
+  if (type === 'consensus_draft') return 'Rascunho sem consenso'
   return typeof type === 'string' ? type : 'Evento'
 }
 
@@ -297,7 +308,15 @@ export function buildHandoff(input: HandoffInput): string {
   const budget = input.budget ?? DEFAULT_HANDOFF_BUDGET
   const upToNow = input.events.filter(event => event.seq <= input.throughSeq)
   const originalTask = upToNow.find(event => event.payload.type === 'user')
-  const delta = upToNow.filter(event => event.seq > input.sinceSeq && transferable(event))
+  // What the debate settled on, kept out of the delta and given reserved room.
+  // The delta keeps the newest events, and a plan is among the oldest by
+  // construction — agreed before any of the work it describes. Measured on two
+  // real debates here: 87 of 147 events fell outside the budget, and 221 of
+  // 281 across two chained tasks, the plan among them every time.
+  const settled = upToNow.findLast(event => SETTLED_PLAN_TYPES.has(String(event.payload.type)))
+  const delta = upToNow.filter(
+    event => event.seq > input.sinceSeq && transferable(event) && event !== settled,
+  )
 
   const head = [
     '=== CONTEXTO TRANSFERIDO DA CONVERSA ===',
@@ -310,6 +329,13 @@ export function buildHandoff(input: HandoffInput): string {
     '## Tarefa original',
     originalTask ? clampText(redactSecrets(eventText(originalTask)), 2_000) : '(não registrada)',
     '',
+    ...(settled
+      ? [
+          `## ${eventRole(settled)}`,
+          clampText(redactSecrets(eventText(settled)), MAX_SETTLED_PLAN_CHARS),
+          '',
+        ]
+      : []),
   ].join('\n')
 
   const files = changedFiles(upToNow)

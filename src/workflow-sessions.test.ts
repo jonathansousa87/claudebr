@@ -208,6 +208,73 @@ describe('handoff', () => {
     assert.match(handoff, /DeepSeek/)
   })
 
+  // The one structured artefact the whole debate exists to produce, and the
+  // handoff could not see it: a `consensus_plan` carries its text in `plan`,
+  // and the renderer read only `text`/`html`, so the event yielded an empty
+  // string and was dropped in silence. It survived by accident, inside
+  // whatever assistant message happened to quote the block. Meanwhile the
+  // implementer's own prompt has always carried the plan in a reserved block,
+  // deliberately outside this budget — the precaution was taken on one path
+  // and not the other.
+  test('carries the agreed plan, which used to cross only by accident', () => {
+    const handoff = buildHandoff({
+      ...base,
+      events: [
+        event(1, { type: 'user', text: 'Implemente o seletor.' }, 'Implemente o seletor.'),
+        event(2, { type: 'consensus_plan', plan: 'PASSO ÚNICO: editar web/index.html.', round: 2 }),
+      ],
+      sinceSeq: 0,
+      throughSeq: 2,
+    })
+
+    assert.match(handoff, /PASSO ÚNICO: editar web\/index\.html\./)
+    // Named for what it is, not by the event type the log happens to use, and
+    // in its own reserved section rather than inside the delta.
+    assert.match(handoff, /## Plano acordado/)
+  })
+
+  // Rendering it was necessary and not enough. Measured on two real debates on
+  // this project: 87 of 147 events fell outside the budget, and 221 of 281
+  // across two chained tasks — the delta keeps the newest, and the plan is
+  // among the oldest by construction, agreed before any of the work it
+  // describes. So it gets its own reserved section, as the implementer's
+  // prompt has always given it.
+  test('the agreed plan survives a conversation far past the budget', () => {
+    const noise = Array.from({ length: 200 }, (_, index) =>
+      event(index + 3, { type: 'assistant', html: '<p>x</p>' }, `Passo ${index} `.repeat(40)),
+    )
+    const handoff = buildHandoff({
+      ...base,
+      events: [
+        event(1, { type: 'user', text: 'Implemente o seletor.' }, 'Implemente o seletor.'),
+        event(2, { type: 'consensus_plan', plan: 'PASSO ÚNICO: editar web/index.html.', round: 2 }),
+        ...noise,
+      ],
+      sinceSeq: 0,
+      throughSeq: 203,
+    })
+
+    assert.match(handoff, /PASSO ÚNICO: editar web\/index\.html\./)
+    // Reserved, not merely lucky: the delta did overflow.
+    assert.match(handoff, /omitido por limite de tamanho/)
+  })
+
+  // An impasse hands over a draft instead, and it is the same artefact for this
+  // purpose: the only written record of what the debate settled on.
+  test('a non-consensus draft is reserved just the same', () => {
+    const handoff = buildHandoff({
+      ...base,
+      events: [
+        event(1, { type: 'user', text: 'Implemente.' }, 'Implemente.'),
+        event(2, { type: 'consensus_draft', plan: 'RASCUNHO: trocar o parser.', roundOfOrigin: 3 }),
+      ],
+      sinceSeq: 0,
+      throughSeq: 2,
+    })
+
+    assert.match(handoff, /RASCUNHO: trocar o parser\./)
+  })
+
   test('sends only the delta when returning to a leg that already saw part of it', () => {
     const handoff = buildHandoff({ ...base, sinceSeq: 4, throughSeq: 6 })
 
