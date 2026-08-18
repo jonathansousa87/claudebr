@@ -2501,6 +2501,68 @@ async function withConsensusServer(
   return { ...running, run, store, codexEfforts }
 }
 
+// Observed live: a real implementation on the gateway was killed with
+// "Reached maximum budget ($3)" after spending US$ 0,055 — the SDK enforces
+// the cap against `total_cost_usd`, which on a route reached through
+// ANTHROPIC_BASE_URL is deepseek priced at Anthropic rates. The ceiling that
+// exists to protect the cheap leg is the one thing that stops it working.
+describe('the budget ceiling only binds where the price is knowable', () => {
+  function gatewayServer(captured: CapturedTurn[]) {
+    return withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-g', 'Feito.'), successResult('sess-g')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek' }] }),
+    })
+  }
+
+  test('a gateway round is bounded by turns alone, never by invented dollars', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await gatewayServer(captured)
+    try {
+      await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Implemente.', providerId: 'implementer', modelId: 'deepseek', consensus: false },
+        event => (event.type === 'interaction' ? { choice: 'deny' } : undefined),
+      )
+
+      assert.equal(captured.length, 1)
+      assert.equal(captured[0]?.options.maxBudgetUsd, undefined)
+      // The guard does not disappear: it becomes the one this server can count.
+      assert.ok(Number(captured[0]?.options.maxTurns) > 0)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('a subscription round keeps its ceiling, where the price is real', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await gatewayServer(captured)
+    try {
+      await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Implemente.', providerId: 'primary', modelId: 'opus', consensus: false },
+        event => (event.type === 'interaction' ? { choice: 'deny' } : undefined),
+      )
+
+      assert.equal(captured.length, 1)
+      assert.ok(Number(captured[0]?.options.maxBudgetUsd) > 0)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
 describe('a round capped by its own policy degrades instead of failing the turn', () => {
   function consensusServerWithScript(
     captured: CapturedTurn[],
@@ -3256,7 +3318,10 @@ describe('spending limits on every round', () => {
       assert.equal(captured[0]?.options.maxBudgetUsd, CONSENSUS_PREPARATION_POLICY.maxBudgetUsd)
       assert.equal(captured[1]?.options.model, 'deepseek')
       assert.equal(captured[1]?.options.maxTurns, CONSENSUS_IMPLEMENTATION_LIMITS.maxTurns)
-      assert.equal(captured[1]?.options.maxBudgetUsd, CONSENSUS_IMPLEMENTATION_LIMITS.maxBudgetUsd)
+      // The stage's dollar ceiling does not travel to the gateway: there the
+      // SDK would enforce it against a price belonging to another model, and
+      // did — stopping a real implementation at "US$ 3" after US$ 0,055.
+      assert.equal(captured[1]?.options.maxBudgetUsd, undefined)
     } finally {
       await running.close()
     }

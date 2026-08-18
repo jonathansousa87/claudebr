@@ -1500,7 +1500,13 @@ export function createWebServer(config: WebConfig) {
                 permissionMode: requestedPermissionMode,
                 ...(ephemeral ? { persistSession: false } : { resume: legSessionId }),
                 maxTurns: limits.maxTurns,
-                maxBudgetUsd: limits.maxBudgetUsd,
+                // A dollar ceiling can only bind where the dollars are real.
+                // The SDK enforces it against `total_cost_usd`, which on a
+                // gateway route is this model priced as another one — observed
+                // killing an implementation at "US$ 3" after US$ 0,055 of
+                // actual spend. On that leg the turn count is the only guard
+                // this server can count, so it is the only one it sets.
+                ...(roundProfile.role === 'gateway' ? {} : { maxBudgetUsd: limits.maxBudgetUsd }),
                 // Like the limits, never conditional on a policy: an omitted
                 // effort is the SDK's `high`, the most expensive setting, on
                 // exactly the rounds that carry write tools and run longest.
