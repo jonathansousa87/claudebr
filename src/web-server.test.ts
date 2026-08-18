@@ -3855,6 +3855,31 @@ describe('the picked model is the one that opens the debate', () => {
     }
   })
 
+  // Every Codex event was stamped with the turn-level Codex model, so a debate
+  // whose respondente is Luna attributed Luna's words to Sol — the default the
+  // user never picked. The label and the model in the same event disagreed.
+  test('a Codex participant is labelled with the model that actually spoke', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await unifiedServer(captured, comPlano('Discordo da abertura.'))
+    try {
+      const events = await waitAndRun(running, {
+        prompt: 'Planeje.',
+        providerId: 'primary',
+        consensus: true,
+        participants: [{ providerId: 'codex', modelId: 'gpt-5.6-luna' }],
+      })
+
+      const turn = events.find(event => event.type === 'consensus' && event.phase === 'codex')
+      assert.ok(turn, 'o Codex precisa ter falado como respondente')
+      assert.equal(turn?.participant, 'GPT-5.6-Luna')
+      assert.equal(turn?.model, 'gpt-5.6-luna')
+      const message = events.find(event => event.type === 'codex_message')
+      assert.equal(message?.model, 'gpt-5.6-luna')
+    } finally {
+      await running.close()
+    }
+  })
+
   // `runClaudeRound` stripped the CONSENSO marker before composing its return
   // value, so the debate — which reads the marker off exactly that value —
   // could never see Claude accept. As the respondente, Claude therefore always

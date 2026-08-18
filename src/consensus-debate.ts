@@ -350,12 +350,16 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     text: string,
     round: number,
   ): Promise<string> => {
+    // What this voice actually runs, not the turn's Codex default: a debate
+    // whose respondente is another model would otherwise attribute its words
+    // to the model the user never picked for that seat.
+    const spokenModel = voice.modelId ?? debate.displayModel
     emit({
       type: 'consensus',
       phase: voice.runtime === 'codex' ? 'codex' : 'claude',
       round,
       participant: voice.label,
-      ...(voice.runtime === 'codex' ? { model: debate.displayModel } : {}),
+      ...(voice.runtime === 'codex' ? { model: spokenModel } : {}),
     })
     if (voice.runtime === 'claude') {
       // The same override the reviewers already use: an arbitrary provider and
@@ -427,7 +431,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     if (finalReasoning || finalRawReasoning) {
       const thought = {
         type: 'codex_reasoning', text: finalReasoning, rawText: finalRawReasoning,
-        round, model: debate.displayModel,
+        round, model: spokenModel,
       }
       emit({ ...thought, type: 'codex_reasoning_complete' })
       await appendHistory(thought)
@@ -436,7 +440,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     if (shown) {
       const codexMessage = {
         type: 'codex_message', html: markdown.render(shown), round,
-        model: debate.displayModel,
+        model: spokenModel,
       }
       emit(codexMessage)
       await appendHistory(codexMessage)
