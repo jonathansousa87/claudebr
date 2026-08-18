@@ -809,7 +809,7 @@ describe('Claude and Codex consensus loop', () => {
       assert.equal(captured.length, 1)
       assert.equal(captured[0]?.options.persistSession, false)
       assert.equal(captured[0]?.options.resume, undefined)
-      assert.equal(captured[0]?.options.maxTurns, 20)
+      assert.equal(captured[0]?.options.maxTurns, 35)
       assert.equal(captured[0]?.options.maxBudgetUsd, 1.5)
       assert.equal(captured[0]?.options.effort, 'medium')
       assert.equal((captured[0]?.options.tools as string[]).includes('Bash'), false)

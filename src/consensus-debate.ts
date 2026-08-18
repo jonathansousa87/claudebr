@@ -176,17 +176,18 @@ const CONSENSUS_GRAPH_TOOLS = [
 // ~17.000 are the code-review-graph schemas. Dropping the graph would cut it to
 // ~15.000, but that is a capability decision, not a cleanup.
 //
-// maxTurns used to be 8. In real use on this project it was consistently
-// hitting that cap mid-investigation — one run spent $0.48 of the $1.50
-// budget across 516.092 tokens of context without finishing. `maxBudgetUsd`
-// is the actual dollar backstop; maxTurns only needs to be generous enough
-// that the budget, not the turn count, is what stops a real investigation.
+// maxTurns used to be 8, then 20. In real use on this project it kept
+// hitting the cap mid-investigation — the last run at 20 spent $0.92 of the
+// $1.50 budget across 970.147 tokens of context and never formed a position,
+// so the debate started with nothing to debate. `maxBudgetUsd` is the actual
+// dollar backstop; maxTurns only needs to be generous enough that the budget,
+// not the turn count, is what stops a real investigation.
 export const CONSENSUS_PREPARATION_POLICY: ClaudeConsensusPolicy = {
   label: 'preparação',
   ephemeral: true,
   harness: 'project',
   tools: ['Read', 'Grep', 'Glob', ...CONSENSUS_GRAPH_TOOLS],
-  maxTurns: 20,
+  maxTurns: 35,
   maxBudgetUsd: 1.5,
   effort: 'medium',
 }
