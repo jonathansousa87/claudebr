@@ -1195,6 +1195,16 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const effectiveCodexModel = selectedCodexModel ?? codexModels.find(model => model.isDefault)?.id
+        // What a Codex seat is called in the debate. A seat the user picked was
+        // already named by its display name; a seat that fell back to the
+        // default was named by its raw id, so the same model appeared as
+        // `gpt-5.6-sol` or `GPT-5.6-Sol` depending on whether the selector had
+        // been touched — and the label is not only shown, it is what the brain
+        // reads in `ANÁLISE DE …`.
+        const codexSeatLabel =
+          codexModels.find(model => model.id === effectiveCodexModel)?.displayName
+          ?? effectiveCodexModel
+          ?? 'Codex'
         // Anything the interface did not offer is not a level: it is discarded
         // here, so `resolveEffort` only ever sees a value or nothing at all.
         // Two vocabularies, two fields. The Claude levels are a closed set this
@@ -1911,7 +1921,7 @@ export function createWebServer(config: WebConfig) {
                 claudePosition,
                 brain: codexLeads
                   ? { runtime: 'codex', ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
-                      label: effectiveCodexModel ?? 'Codex' }
+                      label: codexSeatLabel }
                   : { runtime: 'claude', providerId: selection.providerId,
                       ...(selection.modelId ? { modelId: selection.modelId } : {}),
                       label: selection.label },
@@ -1926,7 +1936,7 @@ export function createWebServer(config: WebConfig) {
                          label: selection.label }]
                     : [{ runtime: 'codex' as const,
                          ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
-                         label: effectiveCodexModel ?? 'Codex' }],
+                         label: codexSeatLabel }],
                 reviewContext,
                 runClaudeRound: (text, policy, overrides) =>
                   runClaudeRound(

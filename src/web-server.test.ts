@@ -4359,6 +4359,57 @@ describe('each debate participant carries its own effort', () => {
     }
   })
 
+  // The second seat is optional: the composer may send none, one or two, and
+  // all three have to work. Only the one-seat shape was ever exercised.
+  describe('the composer may fill none, one or both seats', () => {
+    const seats = async (participants: unknown) => {
+      const captured: CapturedTurn[] = []
+      const running = await participantServer(captured, [])
+      try {
+        const events = await run(running, {
+          prompt: 'Planeje.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          ...(participants === undefined ? {} : { participants }),
+        })
+        return events
+          .filter(event => event.type === 'consensus' && event.participant)
+          .map(event => String(event.participant))
+      } finally {
+        await running.close()
+      }
+    }
+
+    // Nothing picked is not "no debate": the counterpart falls to the other
+    // runtime so an untouched composer still argues with something.
+    test('no seat filled still debates, against the other runtime', async () => {
+      assert.deepEqual(await seats(undefined), ['GPT-5.6-Sol'])
+      assert.deepEqual(await seats([]), ['GPT-5.6-Sol'])
+    })
+
+    test('one seat filled debates with exactly that one', async () => {
+      assert.deepEqual(
+        await seats([{ providerId: 'codex', modelId: 'gpt-5.6-luna' }]),
+        ['GPT-5.6-Luna'],
+      )
+    })
+
+    // Both seats answer the same position, in the order the composer sent them.
+    test('both seats filled bring both voices into every round', async () => {
+      const spoke = await seats([
+        { providerId: 'codex', modelId: 'gpt-5.6-luna' },
+        { providerId: 'primary', modelId: 'haiku' },
+      ])
+
+      // Round one: both seats answer the same position, in the order sent.
+      // Haiku never agrees here, so the debate goes on and the brain revises
+      // between rounds — which is why the sequence repeats with Opus in it.
+      assert.deepEqual(spoke.slice(0, 3), ['GPT-5.6-Luna', 'Haiku', 'Opus'])
+      assert.deepEqual(spoke.slice(3, 5), ['GPT-5.6-Luna', 'Haiku'])
+    })
+  })
+
   // The single "Esforço" control names the model that opens. When that model is
   // a Codex one, the level has to cross into the Codex vocabulary or the pick
   // is silently discarded and the model runs at its own default.
