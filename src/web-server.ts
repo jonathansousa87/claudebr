@@ -202,6 +202,7 @@ export type CodexClient = {
     signal?: AbortSignal,
     model?: string,
     onRequest?: CodexServerRequestHandler,
+    effort?: string,
   ): Promise<CodexTurnResult>
   /** A separate, writable thread for implementing an agreed plan. */
   startImplementationThread(signal?: AbortSignal): Promise<string>
@@ -213,6 +214,7 @@ export type CodexClient = {
     policy: CodexImplementationPolicy,
     model?: string,
     onRequest?: CodexServerRequestHandler,
+    effort?: string,
   ): Promise<CodexTurnResult>
   close(): void
 }
@@ -1753,6 +1755,9 @@ export function createWebServer(config: WebConfig) {
                 signal: turnAbort.signal,
                 model: selectedCodexModel,
                 displayModel: effectiveCodexModel,
+                // Only when the user picked one: the Codex models declare their
+                // own default, and unlike the Claude SDK's `high` it is cheap.
+                ...(requestedEffort ? { effort: requestedEffort } : {}),
                 onArtifact: artifact => {
                   settledArtifact = artifact
                 },
@@ -1981,6 +1986,7 @@ export function createWebServer(config: WebConfig) {
                 policy,
                 modelId,
                 onRequest,
+                requestedEffort,
               )
               // The turn is only over once everything it produced is written.
               await durableWrites

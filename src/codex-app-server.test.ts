@@ -345,6 +345,42 @@ describe('Codex app-server stream', () => {
     }
   })
 
+  // Probed against codex-cli 0.147.0: `effort` is a known field of `turn/start`
+  // — sending an integer there is refused with "expected a string", while a
+  // field the server does not know is ignored without a word. The Codex models
+  // carry their own levels (`supportedReasoningEfforts`), and gpt-5.6-sol
+  // defaults to `low`, so an absent effort is cheap here and must stay absent
+  // rather than be filled in with a level nobody chose.
+  test('sends the chosen effort with the turn, and nothing when none was chosen', async () => {
+    const requests: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const client = new CodexAppServer('/project', () => fakeCodexProcess(request => requests.push(request)))
+    try {
+      await client.probe()
+      const threadId = await client.startOrResumeThread()
+      await client.runTurn(threadId, 'Debata.', () => undefined, undefined, 'gpt-5.6-luna', undefined, 'xhigh')
+
+      const turn = requests.find(request => request.method === 'turn/start')
+      assert.equal(turn?.params?.effort, 'xhigh')
+    } finally {
+      client.close()
+    }
+  })
+
+  test('omits the effort entirely when the user picked none', async () => {
+    const requests: Array<{ method: string; params?: Record<string, unknown> }> = []
+    const client = new CodexAppServer('/project', () => fakeCodexProcess(request => requests.push(request)))
+    try {
+      await client.probe()
+      const threadId = await client.startOrResumeThread()
+      await client.runTurn(threadId, 'Debata.', () => undefined)
+
+      const turn = requests.find(request => request.method === 'turn/start')
+      assert.equal('effort' in (turn?.params ?? {}), false)
+    } finally {
+      client.close()
+    }
+  })
+
   test('resumes the thread reported by the previous session', async () => {
     const fake = fakeProcess(answerHandshake)
     const client = new CodexAppServer('/project', () => fake)

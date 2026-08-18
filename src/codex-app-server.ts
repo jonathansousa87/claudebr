@@ -213,6 +213,7 @@ export class CodexAppServer {
     signal?: AbortSignal,
     model?: string,
     onRequest?: CodexServerRequestHandler,
+    effort?: string,
   ): Promise<CodexTurnResult> {
     return this.startTurn({
       threadId,
@@ -224,6 +225,7 @@ export class CodexAppServer {
       implementation: false,
       model,
       onRequest,
+      effort,
     })
   }
 
@@ -259,6 +261,7 @@ export class CodexAppServer {
     policy?: CodexImplementationPolicy,
     model?: string,
     onRequest?: CodexServerRequestHandler,
+    effort?: string,
   ): Promise<CodexTurnResult> {
     return this.startTurn({
       threadId,
@@ -270,6 +273,7 @@ export class CodexAppServer {
       implementation: true,
       model,
       onRequest,
+      effort,
     })
   }
 
@@ -283,8 +287,14 @@ export class CodexAppServer {
     implementation: boolean
     model?: string
     onRequest?: CodexServerRequestHandler
+    /**
+     * The app-server's own vocabulary, not ours: it accepts `ultra` on top of
+     * the five levels the Claude SDK knows. Kept as a plain string so this
+     * client never has to import the debate's type and invert the dependency.
+     */
+    effort?: string
   }): Promise<CodexTurnResult> {
-    const { threadId, prompt, onEvent, signal, approvalPolicy, sandboxPolicy, implementation, model, onRequest } = input
+    const { threadId, prompt, onEvent, signal, approvalPolicy, sandboxPolicy, implementation, model, onRequest, effort } = input
     if (signal?.aborted) throw abortedError()
     await this.ensureInitialized(signal)
     if (this.activeTurn) throw new Error('Codex já está processando outro turno.')
@@ -331,6 +341,9 @@ export class CodexAppServer {
         sandboxPolicy,
         summary: 'detailed',
         ...(model ? { model } : {}),
+        // Omitted, never defaulted: each Codex model declares its own
+        // `defaultReasoningEffort`, and gpt-5.6-sol's is `low`.
+        ...(effort ? { effort } : {}),
       }, signal)) as { turn?: { id?: unknown } }
       const turnId = started.turn?.id
       if (typeof turnId === 'string') active.turnId = turnId

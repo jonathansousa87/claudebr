@@ -2435,6 +2435,9 @@ async function withConsensusServer(
   body: Record<string, unknown> = {},
   store = new MemoryWorkflowSessionStore(),
 ) {
+  // The effort each Codex turn received, so a test can prove the single
+  // control reaches both sides of the debate and not just the Claude one.
+  const codexEfforts: Array<string | undefined> = []
   const running = await withServer({
     workflowStore: store,
     createQuery: scriptedQuery(
@@ -2455,7 +2458,18 @@ async function withConsensusServer(
       probe: async () => ({ available: true }),
       listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
       startOrResumeThread: async () => 'thread-1',
-      runTurn: async () => codexTurn(codexVerdict),
+      runTurn: async (
+        _threadId: string,
+        _prompt: string,
+        _onEvent: unknown,
+        _signal: unknown,
+        _model: unknown,
+        _onRequest: unknown,
+        effort?: string,
+      ) => {
+        codexEfforts.push(effort)
+        return codexTurn(codexVerdict)
+      },
       close: () => undefined,
       startImplementationThread: async () => 'thread-implementacao',
       runImplementationTurn: async () => codexTurn('Implementação concluída.'),
@@ -2479,7 +2493,7 @@ async function withConsensusServer(
         ...body,
       }),
     }).then(readStream)
-  return { ...running, run, store }
+  return { ...running, run, store, codexEfforts }
 }
 
 describe('a round capped by its own policy degrades instead of failing the turn', () => {
@@ -3123,6 +3137,23 @@ describe('spending limits on every round', () => {
           'o seletor global precisa valer para preparação, réplica e revisor',
         )
       }
+    } finally {
+      await running.close()
+    }
+  })
+
+  // The Codex takes the same level through its own protocol: `effort` on
+  // `turn/start`. One control has to reach both sides of the debate, or it
+  // would silently govern only half of what the turn spends.
+  test('the chosen level reaches the Codex side of the debate too', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO', {
+      effort: 'xhigh',
+    })
+    try {
+      await running.run()
+      assert.ok(running.codexEfforts.length > 0, 'o Codex precisa ter recebido ao menos um turno')
+      for (const effort of running.codexEfforts) assert.equal(effort, 'xhigh')
     } finally {
       await running.close()
     }

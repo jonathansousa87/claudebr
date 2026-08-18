@@ -230,6 +230,7 @@ export type ConsensusCodexClient = {
     signal?: AbortSignal,
     model?: string,
     onRequest?: CodexServerRequestHandler,
+    effort?: string,
   ): Promise<CodexTurnResult>
 }
 
@@ -250,6 +251,12 @@ export type ConsensusDebate = {
   signal?: AbortSignal
   model?: string
   displayModel?: string
+  /**
+   * Reasoning level for the Codex side, in the app-server's vocabulary. Absent
+   * means the user picked none, and each Codex model keeps the
+   * `defaultReasoningEffort` it declares — `low` on gpt-5.6-sol.
+   */
+  effort?: string
   maxRounds?: number
   /** Who opens the debate. `claude` (today) prepares first; `codex` opens with its own position. */
   leader?: 'claude' | 'codex'
@@ -387,6 +394,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       debate.signal,
       debate.model,
       onCodexRequest,
+      debate.effort,
     )
     const parsed = extractConsensus(codexResult.text)
     for (const activity of activities) await appendHistory(activity)
