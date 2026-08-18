@@ -4359,6 +4359,75 @@ describe('each debate participant carries its own effort', () => {
     }
   })
 
+  // Measured live: a gemini seat on the gateway returned an empty stream, and
+  // the failure was reported as `primary/sonnet` — the turn's selection, not
+  // the round that broke. The ledger showed status 200 with zero output tokens
+  // on gemini at that second, and a 503 "all upstream accounts are inactive"
+  // moments before. The wrong model was blamed on screen and in the history,
+  // and `canContinueWithImplementer` was decided from the wrong provider too.
+  test('a round that fails is reported against the model that actually ran', async () => {
+    const captured: CapturedTurn[] = []
+    let calls = 0
+    const running = await withServer({
+      createQuery: scriptedQuery(() => {
+        // The preparation succeeds; the participant's round is the one that
+        // dies, and it runs on the gateway profile, not on the subscription.
+        if (calls++ === 0) {
+          return [assistantText('sess-p', comPlano('Posição.')), successResult('sess-p')]
+        }
+        throw new Error('API Error: Upstream stream ended without a terminal marker')
+      }, captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({
+        entries: [{ id: 'gemini-3.7-flash', label: 'gemini-3.7-flash' }],
+      }),
+      // Consensus only activates when a Codex is reachable, even for a debate
+      // whose seats are all Claude-side.
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [
+          { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true, supportedEfforts: [] },
+        ],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-impl',
+        runImplementationTurn: async () => codexTurn('Feito.'),
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          participants: [{ providerId: 'implementer', modelId: 'gemini-3.7-flash' }],
+        },
+        () => undefined,
+      )
+
+      const failure = events.find(event => event.type === 'provider_failure')
+      assert.ok(failure, 'a falha precisa chegar ao cliente')
+      assert.equal(failure?.providerId, 'implementer')
+      assert.equal(failure?.modelId, 'gemini-3.7-flash')
+      // The offer to continue is decided by who failed, so a gateway seat
+      // breaking must not read as "the subscription broke, try the gateway".
+      assert.equal(failure?.canContinueWithImplementer, false)
+    } finally {
+      await running.close()
+    }
+  })
+
   // The second seat is optional: the composer may send none, one or two, and
   // all three have to work. Only the one-seat shape was ever exercised.
   describe('the composer may fill none, one or both seats', () => {

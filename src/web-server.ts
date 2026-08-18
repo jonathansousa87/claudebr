@@ -1441,6 +1441,11 @@ export function createWebServer(config: WebConfig) {
         let legAbsorbedTurn = false
         let legSessionId = targetLeg?.sessionId
         let lastFailure: { category?: string; httpStatus?: number; message: string } | undefined
+        // Which model a round is actually running, for the moment it throws.
+        // A debate round runs on a profile and model of its own, so the turn's
+        // selection names the wrong one: measured live, a participant on the
+        // gateway died and the failure was published as `primary/sonnet`.
+        let failingRound: { providerId: ProviderId; modelId?: string } | undefined
         const toolInputs = new Map<string, { name: string; input: unknown }>()
         const summarizedToolUses = new Set<string>()
         // One user message is several technical sessions. Ephemeral ones leave
@@ -1491,6 +1496,7 @@ export function createWebServer(config: WebConfig) {
             // keeps the reviewer from silently reusing the turn's selection.
             const roundProfile = roundOverrides?.profile ?? turnProfile
             const roundModelId = roundOverrides?.modelId ?? requestedModel
+            failingRound = { providerId: roundProfile.id, modelId: roundModelId }
             // Never conditional on a policy being passed: a caller that forgets
             // one gets the ceiling, not an unbounded loop.
             const limits = roundLimits(roundOverrides?.limits ?? roundPolicy)
@@ -2482,13 +2488,17 @@ export function createWebServer(config: WebConfig) {
           const text = redactSecrets(error instanceof Error ? error.message : String(error))
           const implementerReady =
             providerState.profiles.find(profile => profile.id === 'implementer')?.ready === true
-          const failure = {
-            type: 'provider_failure',
+          const blamed = failingRound ?? {
             providerId: selection.providerId,
             modelId: selection.modelId,
+          }
+          const failure = {
+            type: 'provider_failure',
+            providerId: blamed.providerId,
+            modelId: blamed.modelId,
             category: lastFailure?.category,
             message: text,
-            canContinueWithImplementer: selection.providerId === 'primary' && implementerReady,
+            canContinueWithImplementer: blamed.providerId === 'primary' && implementerReady,
           }
           emit({ type: 'error', message: text })
           emit(failure)
