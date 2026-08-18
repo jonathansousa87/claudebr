@@ -1631,6 +1631,14 @@ export function createWebServer(config: WebConfig) {
               cwd: config.cwd,
             })
 
+            // Set when this server's own cap ends the round. The SDK reports
+            // that twice: once as the `result` message handled below, and again
+            // by making the iterator throw. Without remembering the first, the
+            // second reads as a provider failure and kills the turn — observed
+            // on a real run, where the round announced "Seguindo com o texto já
+            // produzido" and the very next event ended everything.
+            let cappedByOwnLimit = false
+            try {
             for await (const message of claudeQuery) {
               if ('session_id' in message && typeof message.session_id === 'string') {
                 // Stage 1: record the leg identity only. A retry must not leave
@@ -1825,7 +1833,7 @@ export function createWebServer(config: WebConfig) {
                 // Every round now carries a cap, so these two subtypes can only
                 // come from a limit this server set: a planned ending, never a
                 // failure. Any other subtype is a real error and still throws.
-                const cappedByOwnLimit =
+                cappedByOwnLimit =
                   message.subtype === 'error_max_turns' || message.subtype === 'error_max_budget_usd'
                 if (!cappedByOwnLimit) throw new Error(message.errors.join('\n'))
                 // Durable, and specific about which limit fired. As a `status`
@@ -1850,6 +1858,11 @@ export function createWebServer(config: WebConfig) {
                 emit(roundLimit)
                 await appendHistory(roundLimit, roundLimit.text)
               }
+            }
+            } catch (error) {
+              // Only the echo of a cap this server set is swallowed. Anything
+              // else is a real failure and still reaches the turn's handler.
+              if (!cappedByOwnLimit) throw error
             }
             activeQuery = undefined
             return roundText.trim()

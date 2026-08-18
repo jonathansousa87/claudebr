@@ -1984,6 +1984,30 @@ function successResult(sessionId: string, outputTokens = 20, costUsd = 0.25) {
   }
 }
 
+/**
+ * The real SDK yields the `result` message and then makes the iterator itself
+ * throw. A fixture that only yields the result cannot reproduce a capped
+ * round, because the throw is what actually reaches the turn's catch.
+ */
+function scriptedQueryThatThrows(
+  script: () => Array<Record<string, unknown>>,
+  captured: CapturedTurn[],
+  message: string,
+): never {
+  const inner = scriptedQuery(script, captured) as unknown as (params: {
+    prompt: unknown
+    options: Record<string, unknown>
+  }) => AsyncIterableIterator<Record<string, unknown>>
+  return ((params: { prompt: unknown; options: Record<string, unknown> }) => {
+    const stream = inner(params)
+    const iterator = (async function* wrapped() {
+      for await (const value of stream) yield value
+      throw new Error(message)
+    })()
+    return Object.assign(iterator, stream)
+  }) as never
+}
+
 function errorResult(
   sessionId: string,
   subtype: 'error_max_turns' | 'error_max_budget_usd' | 'error_during_execution',
@@ -2568,10 +2592,13 @@ describe('a round capped by its own policy degrades instead of failing the turn'
   function consensusServerWithScript(
     captured: CapturedTurn[],
     script: (callIndex: number) => Array<Record<string, unknown>>,
+    throwsWith?: string,
   ) {
     let calls = 0
     return withServer({
-      createQuery: scriptedQuery(() => script(calls++), captured),
+      createQuery: throwsWith
+        ? scriptedQueryThatThrows(() => script(calls++), captured, throwsWith)
+        : scriptedQuery(() => script(calls++), captured),
       fetchClaudeCatalog: async () => ({
         commands: [],
         models: [{ value: 'opus', displayName: 'Opus', description: '' }],
@@ -2601,6 +2628,47 @@ describe('a round capped by its own policy degrades instead of failing the turn'
       await new Promise(resolve => setImmediate(resolve))
     }
   }
+
+  // The test above passed while the real thing failed: it yielded the capped
+  // `result` and stopped, but the SDK also throws from the iterator afterwards,
+  // and that throw reached the turn's catch. Measured on a real run: the round
+  // emitted "Seguindo com o texto já produzido" and the very next event was a
+  // provider_failure that ended the turn, after US$ 0,92 was already spent.
+  test('the throw that follows a capped result does not undo the degradation', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await consensusServerWithScript(captured, () => [
+      assistantText('sess-1', comPlano('Posição técnica parcial já suficiente para debater.')),
+      errorResult('sess-1', 'error_max_turns'),
+    ], 'Claude Code returned an error result: Reached maximum number of turns (20)')
+    try {
+      await waitForCodex(running)
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Investigue o projeto inteiro.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        },
+        event => (event.type === 'interaction' ? { choice: 'deny' } : undefined),
+      )
+
+      assert.ok(
+        events.some(event => event.type === 'round_limit'),
+        'o aviso de limite precisa continuar sendo emitido',
+      )
+      assert.equal(
+        events.some(event => event.type === 'provider_failure'),
+        false,
+        'um limite que este servidor impôs não é falha do provedor',
+      )
+      // What the notice promised: the debate runs on the text already produced.
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'started'))
+    } finally {
+      await running.close()
+    }
+  })
 
   test('hitting maxTurns on the preparation keeps whatever position was already produced', async () => {
     const captured: CapturedTurn[] = []
