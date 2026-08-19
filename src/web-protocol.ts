@@ -51,8 +51,10 @@ export const PLAN_BLOCK_REQUIREMENT =
   `Termine sua posição com o bloco exato <plano-acordado>…</plano-acordado> contendo o plano completo ` +
   `proposto, sem truncá-lo. Dentro do bloco, a última linha deve ser ${PLAN_PROOF_MARKER} seguida de uma ` +
   `verificação concreta e executável — um comando, uma requisição, uma interação — que falha hoje e passa ` +
-  `depois do plano aplicado. Não vale "adicionar testes": nomeie o que será executado e o que ele deve ` +
-  `responder. Sem esse bloco e sem essa linha, o outro participante não pode fechar o consenso.`
+  `depois do plano aplicado. Não vale "adicionar testes": nomeie o que será executado, qual saída ele ` +
+  `produz HOJE e por que essa saída significa falha, e qual saída deve produzir depois. Prefira uma ` +
+  `verificação cuja saída de hoje você consiga afirmar sem executá-la; ninguém no debate tem terminal. ` +
+  `Sem esse bloco e sem essa linha, o outro participante não pode fechar o consenso.`
 
 export const PLAN_BLOCK_OPEN = '<plano-acordado>'
 const PLAN_BLOCK_CLOSE = '</plano-acordado>'

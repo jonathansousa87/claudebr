@@ -17,6 +17,7 @@ import {
   clampPosition,
   CONSENSUS_REVIEWER_POLICY,
   DEFAULT_EFFORT,
+  PLAN_BLOCK_REQUIREMENT,
   EFFORT_LEVELS,
   isEffortLevel,
   resolveEffort,
@@ -1035,7 +1036,24 @@ describe('the agreed-plan closing protocol', () => {
     await runConsensusDebate(recorded.debate)
 
     // Asserted on the instruction, not on the plan's own echo of the marker.
-    assert.match(recorded.codexPrompts[0] ?? '', /Recuse o consenso se a prova/)
+    assert.match(recorded.codexPrompts[0] ?? '', /Recuse o consenso se ela não for/)
+  })
+
+  // The proof that closed a real debate was `awk` over filtered TAP totals. It
+  // already passed with nothing implemented, and the implementer found that out
+  // after the plan was agreed and paid for. Nobody in the debate had executed
+  // it — and no seat can: a rebuttal runs with `tools: []` and the preparation
+  // has no Bash. So the obligation is what a reader can establish: a proof has
+  // to say what it prints today, and a seat may not agree without having
+  // established that it fails.
+  test('the plan must say what its proof outputs today, and the seat must check', async () => {
+    assert.match(PLAN_BLOCK_REQUIREMENT, /hoje/)
+    assert.match(PLAN_BLOCK_REQUIREMENT, /saída|imprime|retorna/i)
+
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'])
+    await runConsensusDebate(recorded.debate)
+
+    assert.match(recorded.codexPrompts[0] ?? '', /Não responda CONSENSO: SIM sem ter estabelecido/)
   })
 
   test('validatePlanBlock only accepts a delimited, closed, non-empty block', () => {

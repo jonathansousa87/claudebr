@@ -69,10 +69,12 @@ function instructionsBlock(instructions: string[]): string {
 const RESPONDENTE_INSTRUCTION =
   'Responda com uma linha isolada CONSENSO: SIM apenas se concordar integralmente com o plano do bloco ' +
   '<plano-acordado> acima; caso contrário, use CONSENSO: NÃO seguido de suas objeções e emendas. ' +
-  `Recuse o consenso se a prova da linha ${PLAN_PROOF_MARKER} não for executável como descrita, se já ` +
-  'passar antes do plano ser aplicado, ou se passar sem que o plano tenha resolvido o problema: uma ' +
-  'premissa que os dois lados repetem sem nunca executar é o modo mais comum de um plano correto no ' +
-  'papel implementar a coisa errada.'
+  `Não responda CONSENSO: SIM sem ter estabelecido que a prova da linha ${PLAN_PROOF_MARKER} falha hoje: ` +
+  'execute-a e relate o código de saída, se você tiver ferramentas para isso; caso contrário, diga ' +
+  'exatamente que saída ela produz hoje e por que isso é uma falha. Recuse o consenso se ela não for ' +
+  'executável como descrita, se você não conseguir afirmar que falha hoje, ou se ela puder passar sem ' +
+  'que o problema tenha sido resolvido. Uma prova aprovada sem ninguém verificar já fechou um debate ' +
+  'aqui: ela passava desde o início, e isso só apareceu depois do plano acordado e pago.'
 
 /**
  * How a consensus round is allowed to spend the subscription.
