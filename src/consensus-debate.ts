@@ -164,7 +164,11 @@ export function resolveEffort(requested: unknown, stage?: EffortLevel): EffortLe
 
 /** The implementation is the one expensive stage, so its cap is explicit. */
 export const CONSENSUS_IMPLEMENTATION_LIMITS: RoundLimits = {
-  maxTurns: 30,
+  // 30 was consumed by verification alone on a real plan: the round read 38
+  // files, grepped 21 times and ended on its cap without a single edit. The
+  // implementer is the cheap side — 4,2 million tokens of context measured at
+  // US$ 0,18, 86% served from cache — so steps here buy work, not risk.
+  maxTurns: 40,
   maxBudgetUsd: 3,
 }
 

@@ -1441,6 +1441,11 @@ export function createWebServer(config: WebConfig) {
         let legAbsorbedTurn = false
         let legSessionId = targetLeg?.sessionId
         let lastFailure: { category?: string; httpStatus?: number; message: string } | undefined
+        // Files this turn actually changed. An implementation that ends without
+        // touching one produced nothing, however much it read — measured twice
+        // on a real task, where the round spent every turn investigating and
+        // the turn still reported `done`.
+        let writesObserved = 0
         // Which model a round is actually running, for the moment it throws.
         // A debate round runs on a profile and model of its own, so the turn's
         // selection names the wrong one: measured live, a participant on the
@@ -1766,6 +1771,7 @@ export function createWebServer(config: WebConfig) {
                   } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
                     const activity = { type: 'activity', toolName: block.name,
                       details: toolSummary(block.input), diff: editPreview(block.name, block.input) }
+                    if (activity.diff) writesObserved += 1
                     emit(activity)
                     toolInputs.set(block.id, { name: block.name, input: block.input })
                     await appendHistory(activity, `${block.name}: ${toolSummary(block.input)}`)
@@ -1996,10 +2002,15 @@ export function createWebServer(config: WebConfig) {
                 'npm run check antes de concluir.' +
                 (proof
                   ? `\n\nO plano nomeia esta ${PLAN_PROOF_MARKER.replace(':', '')}: ${proof}\n` +
-                    'Execute-a antes de qualquer alteração e confirme que ela falha; execute-a de novo ao ' +
-                    'terminar e confirme que passa. Relate as duas saídas. Se ela já passar de saída, ou se ' +
-                    'não for executável como descrita, pare e diga isso: o plano partiu de uma premissa falsa ' +
-                    'e implementá-lo assim mesmo é implementar a coisa errada.'
+                    'Execute-a ao terminar e confirme que passa; relate a saída. Se ela for um comando ' +
+                    'rápido, rode-a também antes de começar, só para registrar que falhava. Se ela já ' +
+                    'passar de saída, ou não for executável como descrita, pare e diga isso: o plano ' +
+                    'partiu de uma premissa falsa e implementá-lo assim mesmo é implementar a coisa ' +
+                    'errada.\n' +
+                    // Measured twice: told to prove before changing anything, the implementer spent
+                    // every turn of the round investigating and wrote nothing at all.
+                    'Não transforme essa verificação numa investigação: o plano já foi debatido e ' +
+                    'acordado. Comece a escrever cedo e ajuste conforme o que encontrar.'
                   : '')
               )
             }
@@ -2149,6 +2160,7 @@ export function createWebServer(config: WebConfig) {
                     lifecycle: event.lifecycle,
                     ...(paths.length ? { paths } : {}),
                   }
+                  if (paths.length) writesObserved += 1
                   if (event.lifecycle === 'started') emit(activity)
                   else persistThenEmit(activity, activity, event.itemId, `${event.name}: ${toolSummary(event.details)}`)
                 } else if (event.type === 'diff') {
@@ -2200,6 +2212,7 @@ export function createWebServer(config: WebConfig) {
                 )
                 return reply.choice === 'deny' ? { decision: 'decline' } : { decision: 'approve' }
               }
+              const before = writesObserved
               await codex.runImplementationTurn(
                 implementationThreadId,
                 implementationPrompt(artifact),
@@ -2212,9 +2225,30 @@ export function createWebServer(config: WebConfig) {
               )
               // The turn is only over once everything it produced is written.
               await durableWrites
+              await announceEmptyImplementation(before)
             }
             // The Claude executor (subscription or OmniRoute) is the existing
             // leg flow, with the plan delivered explicitly ahead of the task.
+            /**
+             * A stage that produced none of its artefact has to say so, the way
+             * the preparation already does. Measured twice on a real task: the
+             * implementer read 38 files, grepped 21 times, wrote nothing, and
+             * the turn still ended in `done` — leaving a consensus, a plan, a
+             * bill and no change on disk.
+             */
+            async function announceEmptyImplementation(before: number): Promise<void> {
+              if (writesObserved > before) return
+              const incomplete = {
+                type: 'consensus',
+                phase: 'implementation_incomplete',
+                message:
+                  'A implementação terminou sem alterar nenhum arquivo. O plano continua ' +
+                  'disponível: reveja o limite da rodada ou peça a continuação com outro modelo.',
+              }
+              emit(incomplete)
+              await appendHistory(incomplete, String(incomplete.message))
+            }
+
             async function executeWithClaude(artifact: ImplementationArtifact): Promise<void> {
               const choices = implementerChoices({ catalog, codexModels })
               const chosen = choices.length
@@ -2316,11 +2350,13 @@ export function createWebServer(config: WebConfig) {
               plainRoundLabel = 'implementação'
               // The stage with write tools and the longest loop is the one that
               // has to state its budget, not inherit the generic ceiling.
+              const before = writesObserved
               await runClaudeRound(
                 `${handoffPrefix}${implementationPrompt(artifact)}`,
                 undefined,
                 { limits: CONSENSUS_IMPLEMENTATION_LIMITS },
               )
+              await announceEmptyImplementation(before)
             }
             // A new debate cycle is an explicit second round, never a resume of
             // the closed one: the Codex thread mapping is cleared and the

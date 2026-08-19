@@ -2130,6 +2130,21 @@ function assistantText(sessionId: string, text: string, outputTokens = 20) {
   }
 }
 
+/** A round that reaches for a tool without changing anything on disk. */
+function toolUse(sessionId: string, name: string, input: Record<string, unknown>) {
+  return {
+    type: 'assistant',
+    session_id: sessionId,
+    parent_tool_use_id: null,
+    uuid: `t-${sessionId}-${name}`,
+    message: {
+      model: 'modelo-x',
+      content: [{ type: 'tool_use', id: `tu-${name}`, name, input }],
+      usage: { output_tokens: 5 },
+    },
+  }
+}
+
 function successResult(sessionId: string, outputTokens = 20, costUsd = 0.25) {
   return {
     type: 'result',
@@ -3517,6 +3532,68 @@ describe('spending limits on every round', () => {
 
       assert.equal(captured[0]?.options.effort, CONSENSUS_PREPARATION_POLICY.effort)
       assert.equal(captured[1]?.options.effort, CONSENSUS_REBUTTAL_POLICY.effort)
+    } finally {
+      await running.close()
+    }
+  })
+
+  // Measured twice on a real task: the implementer spent every one of its
+  // turns reading — 38 Read, 21 Grep, 17 Bash, zero Edit — and the round ended
+  // on its cap having written nothing. The turn reported `done` and the user
+  // was left with a consensus, a plan, a bill and no change on disk. A stage
+  // that produced none of its artefact has to say so, the way the preparation
+  // already does.
+  test('an implementation that wrote nothing says so instead of reporting done', async () => {
+    const captured: CapturedTurn[] = []
+    let calls = 0
+    const running = await withServer({
+      createQuery: scriptedQuery(() => {
+        // Preparation, then an implementation that only ever reads.
+        if (calls++ === 0) {
+          return [assistantText('sess-p', comPlano('Plano inicial.')), successResult('sess-p')]
+        }
+        return [
+          toolUse('sess-i', 'Read', { file_path: '/repo/web/app.js' }),
+          assistantText('sess-i', 'Investiguei o suficiente.'),
+          successResult('sess-i'),
+        ]
+      }, captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [{ id: 'deepseek', label: 'DeepSeek' }] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [
+          { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true, supportedEfforts: [] },
+        ],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startImplementationThread: async () => 'thread-impl',
+        runImplementationTurn: async () => codexTurn('Feito.'),
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Planeje e implemente.', providerId: 'primary', modelId: 'opus', consensus: true },
+        event =>
+          event.type === 'interaction' && event.kind === 'implementer_choice'
+            ? { option: 1 }
+            : { choice: 'once' },
+      )
+
+      const incomplete = events.find(event =>
+        event.type === 'consensus' && event.phase === 'implementation_incomplete')
+      assert.ok(incomplete, 'uma implementação sem escrita precisa ser anunciada')
+      assert.match(String(incomplete?.message), /nenhum arquivo/i)
     } finally {
       await running.close()
     }
