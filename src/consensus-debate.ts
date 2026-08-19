@@ -46,6 +46,8 @@ export {
  */
 const MAX_CONSENSUS_ROUNDS = 10
 const ORIGINAL_TASK_CHARS = 2_000
+/** Enough of the proof's real output to argue from, never the whole log. */
+const PROOF_OUTPUT_CHARS = 1_500
 const INSTRUCTION_CHARS = 1_500
 const CLAUDE_POSITION_CHARS = 2_500
 const CODEX_POSITION_CHARS = 4_000
@@ -66,15 +68,18 @@ function instructionsBlock(instructions: string[]): string {
 }
 
 /** The respondente's whole role: accept only the exact block, and only if proven. */
+// CONSENSO: SIM/NÃO stays literal in every language: it is the sentinel
+// `extractConsensus` matches, not prose, and the same is true of the plan block
+// tag and of PROVA:. Translating them would move the protocol, not the debate.
 const RESPONDENTE_INSTRUCTION =
-  'Responda com uma linha isolada CONSENSO: SIM apenas se concordar integralmente com o plano do bloco ' +
-  '<plano-acordado> acima; caso contrário, use CONSENSO: NÃO seguido de suas objeções e emendas. ' +
-  `Não responda CONSENSO: SIM sem ter estabelecido que a prova da linha ${PLAN_PROOF_MARKER} falha hoje: ` +
-  'execute-a e relate o código de saída, se você tiver ferramentas para isso; caso contrário, diga ' +
-  'exatamente que saída ela produz hoje e por que isso é uma falha. Recuse o consenso se ela não for ' +
-  'executável como descrita, se você não conseguir afirmar que falha hoje, ou se ela puder passar sem ' +
-  'que o problema tenha sido resolvido. Uma prova aprovada sem ninguém verificar já fechou um debate ' +
-  'aqui: ela passava desde o início, e isso só apareceu depois do plano acordado e pago.'
+  'Answer with the isolated line CONSENSO: SIM only if you fully agree with the plan in the ' +
+  '<plano-acordado> block above; otherwise use CONSENSO: NÃO followed by your objections and amendments. ' +
+  `Do not answer CONSENSO: SIM without having established that the proof on the ${PLAN_PROOF_MARKER} line ` +
+  'fails today: run it and report the exit code, if you have tools for that; otherwise state exactly what ' +
+  'output it produces today and why that is a failure. Refuse consensus if it is not executable as ' +
+  'described, if you cannot assert that it fails today, or if it could pass without the problem having ' +
+  'been solved. A proof approved with nobody checking has already closed a debate here: it passed from ' +
+  'the start, and that only surfaced after the plan was agreed and paid for.'
 
 /**
  * How a consensus round is allowed to spend the subscription.
@@ -228,11 +233,11 @@ export const CONSENSUS_PREPARATION_POLICY: ClaudeConsensusPolicy = {
 }
 
 const CONSENSUS_REBUTTAL_SYSTEM_PROMPT =
-  'Você é um engenheiro de software sênior debatendo um plano técnico com outro engenheiro. ' +
-  'Você tem Read, Grep e Glob no repositório, em modo somente leitura: confira no código o que ' +
-  'o plano afirma antes de aceitar ou recusar, e diga o que leu. Não edite nada e não execute ' +
-  'comandos — você não tem como. Responda em português do Brasil, de forma concisa, sem ' +
-  'repetir análises já feitas e sem concordar apenas para encerrar o debate.'
+  'You are a senior software engineer debating a technical plan with another engineer. ' +
+  'You have Read, Grep and Glob over the repository, read-only: check in the code what the plan ' +
+  'claims before accepting or refusing it, and say what you read. Do not edit anything and do not ' +
+  'run commands — you have no way to. Answer in English, concisely, without repeating analysis ' +
+  'already made and without agreeing merely to end the debate.'
 
 /**
  * The other seat at the table. It used to run with `tools: []`, judging the
@@ -266,11 +271,11 @@ export const CONSENSUS_REBUTTAL_POLICY: ClaudeConsensusPolicy = {
 }
 
 const CONSENSUS_REVIEWER_SYSTEM_PROMPT =
-  'Você é um engenheiro de software sênior revisando o plano acordado entre dois outros engenheiros ' +
-  '(Claude Code e Codex). Você não tem ferramentas e não pode inspecionar o projeto: responda apenas ' +
-  'com o que já está escrito nesta mensagem. Responda em português do Brasil, de forma concisa. Aponte ' +
-  'falhas, riscos e lacunas do plano; se estiver adequado, diga que está adequado e por quê. Não ' +
-  'reescreva o plano: seu parecer é consultivo.'
+  'You are a senior software engineer reviewing the plan agreed between two other engineers ' +
+  '(Claude Code and Codex). You have no tools and cannot inspect the project: answer only from what ' +
+  'is already written in this message. Answer in English, concisely. Point out flaws, risks and gaps ' +
+  'in the plan; if it is sound, say it is sound and why. Do not rewrite the plan: your opinion is ' +
+  'advisory.'
 
 export const CONSENSUS_REVIEWER_POLICY: ClaudeConsensusPolicy = {
   label: 'revisor',
@@ -345,6 +350,21 @@ export type ConsensusCodexClient = {
   ): Promise<CodexTurnResult>
 }
 
+/**
+ * What actually happened when the plan's own proof was run.
+ *
+ * `failed` is the state the plan promised: the check does not pass yet, so
+ * there is a real problem to solve. `passed` means the plan described a
+ * problem that is not there. `inconclusive` covers everything that stopped the
+ * check from running at all — refused, absent, timed out — and is deliberately
+ * not a veto: a verifier that blocks on its own inability to run prevents the
+ * debate from ever converging, which is worse than not verifying.
+ */
+export type PlanProofRun =
+  | { state: 'failed'; exitCode: number; output: string }
+  | { state: 'passed'; output: string }
+  | { state: 'inconclusive'; reason: string }
+
 export type ConsensusDebate = {
   codex: ConsensusCodexClient
   cache: TranslationCache
@@ -385,6 +405,11 @@ export type ConsensusDebate = {
    * draft. The caller decides what happens to it — never the debate itself.
    */
   onArtifact?: (artifact: ImplementationArtifact) => void
+  /**
+   * Runs the plan's PROVA and reports what happened. Absent means no grounding
+   * is available and the debate closes on agreement alone, as it always did.
+   */
+  runPlanProof?: (proof: string) => Promise<PlanProofRun>
 }
 
 export type ConsensusDebateResult =
@@ -398,7 +423,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   const respondents = debate.respondents.length ? debate.respondents : []
   const instructions = instructionsBlock(debate.instructions ?? [])
   const reviewContext = debate.reviewContext
-    ? `PARECERES DOS REVISORES:\n${clampText(debate.reviewContext, REVIEW_CONTEXT_CHARS)}\n\n`
+    ? `REVIEWER OPINIONS:\n${clampText(debate.reviewContext, REVIEW_CONTEXT_CHARS)}\n\n`
     : ''
 
   // The brain's opening. A Claude brain prepared it before the debate started;
@@ -427,6 +452,10 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
 
   let reachedConsensus = false
   let reachedRound = 0
+  // What the proof actually printed, carried into the next revision. Argument
+  // is what the seats produce; this is the only line in the debate that came
+  // from running something.
+  let groundingEvidence = ''
   const closeAgreement = async (plan: string, round: number): Promise<void> => {
     reachedConsensus = true
     reachedRound = round
@@ -543,14 +572,14 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     return result.text
   }
 
-  const taskBlock = `${reviewContext}${instructions}TAREFA ORIGINAL:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
+  const taskBlock = `${reviewContext}${instructions}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
 
   for (let round = 1; round <= maxRounds; round += 1) {
     if (!brainPosition) {
       const opening =
-        'Abra o debate apresentando sua posição técnica inicial sobre a tarefa: verifique o projeto ' +
-        'em modo somente leitura, proponha uma solução e aponte os pontos que os demais participantes ' +
-        `deverão confrontar.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
+        'Open the debate by presenting your initial technical position on the task: inspect the project ' +
+        'read-only, propose a solution and name the points the other participants will have to ' +
+        `confront.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
       brainPosition = extractConsensus(await speak(brain, opening, round)).text
       recordBrainPosition(brainPosition, round)
     }
@@ -561,14 +590,14 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     for (const respondent of respondents) {
       const instruction =
         round === 1
-          ? 'Converse tecnicamente com o autor do plano: verifique o projeto em modo somente leitura, ' +
-            'confronte a posição, aponte divergências com evidências e proponha uma solução comum. ' +
-            `Não concorde apenas para encerrar.\n\n${RESPONDENTE_INSTRUCTION}`
-          : 'Continue o debate a partir da nova posição abaixo. Não use ferramentas nem reinspecione ' +
-            `o projeto. Aponte apenas mudanças e divergências restantes.\n\n${RESPONDENTE_INSTRUCTION}`
+          ? 'Talk technically with the plan\'s author: inspect the project read-only, confront the ' +
+            'position, name divergences with evidence and propose a common solution. ' +
+            `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
+          : 'Continue the debate from the new position below. Do not use tools and do not re-inspect ' +
+            `the project. Name only the remaining changes and divergences.\n\n${RESPONDENTE_INSTRUCTION}`
       const text = await speak(
         respondent,
-        `${round === 1 ? taskBlock : ''}POSIÇÃO MAIS RECENTE DE ${brain.label}:\n` +
+        `${round === 1 ? taskBlock : ''}MOST RECENT POSITION FROM ${brain.label}:\n` +
           `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         round,
       )
@@ -579,29 +608,70 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     if (verdicts.length && verdicts.every(verdict => verdict.agreed === true)) {
       const validated = validatePlanBlock(brainPosition)
       if (validated.ok) {
-        await closeAgreement(validated.plan, round)
-        break
+        const grounding = debate.runPlanProof
+          ? await debate.runPlanProof(validated.proof)
+          : undefined
+        if (grounding?.state === 'passed') {
+          const refuted = {
+            type: 'consensus',
+            phase: 'proof_refuted',
+            round,
+            proof: validated.proof,
+            message:
+              'A prova do plano já passa hoje, antes de qualquer implementação. O plano descreve ' +
+              'um problema que não está lá; o consenso não fecha e o debate continua com a saída real.',
+          }
+          emit(refuted)
+          await appendHistory(refuted)
+          groundingEvidence =
+            `EXECUTED PROOF — the plan states this check fails today. It was run, and it passes:\n` +
+            `$ ${validated.proof}\nexit 0\n${clampText(grounding.output, PROOF_OUTPUT_CHARS)}\n\n` +
+            'The plan rests on a false premise. Do not re-argue it: establish what actually fails ' +
+            'today, and either name a proof that does fail or change the plan to the real problem.'
+        } else {
+          const settled = grounding?.state === 'failed'
+            ? {
+                type: 'consensus', phase: 'proof_grounded', round, proof: validated.proof,
+                exitCode: grounding.exitCode,
+                message: `A prova do plano falhou hoje (saída ${grounding.exitCode}), como o plano afirma.`,
+              }
+            : grounding
+              ? {
+                  type: 'consensus', phase: 'proof_inconclusive', round, proof: validated.proof,
+                  message: `A prova do plano não pôde ser executada: ${grounding.reason}.`,
+                }
+              : undefined
+          if (settled) {
+            emit(settled)
+            await appendHistory(settled)
+          }
+          await closeAgreement(validated.plan, round)
+          break
+        }
+      } else {
+        emit({
+          type: 'consensus', phase: 'plan_invalid', reason: validated.reason, round,
+          message:
+            `Os participantes aceitaram a posição de ${brain.label}, mas ` +
+            (validated.reason === 'unproven'
+              ? `o plano não nomeia a verificação que o prova: falta a linha ${PLAN_PROOF_MARKER}`
+              : 'ela não contém um bloco <plano-acordado> válido') +
+            '. O consenso não fecha; o plano é revisado.',
+        })
       }
-      emit({
-        type: 'consensus', phase: 'plan_invalid', reason: validated.reason, round,
-        message:
-          `Os participantes aceitaram a posição de ${brain.label}, mas ` +
-          (validated.reason === 'unproven'
-            ? `o plano não nomeia a verificação que o prova: falta a linha ${PLAN_PROOF_MARKER}`
-            : 'ela não contém um bloco <plano-acordado> válido') +
-          '. O consenso não fecha; o plano é revisado.',
-      })
     }
 
     if (round < maxRounds) {
       const analyses = verdicts
-        .map(verdict => `ANÁLISE DE ${verdict.label}:\n${clampText(verdict.text, CODEX_POSITION_CHARS)}`)
+        .map(verdict => `ANALYSIS FROM ${verdict.label}:\n${clampText(verdict.text, CODEX_POSITION_CHARS)}`)
         .join('\n\n')
       const revision =
-        'Revise a posição de forma concisa, sem usar ferramentas. Responda somente com decisões, ' +
-        'divergências restantes, evidências já disponíveis e o plano atualizado.\n\n' +
+        'Revise your position concisely, without using tools. Answer only with decisions, remaining ' +
+        'divergences, evidence already available and the updated plan.\n\n' +
         `${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}` +
-        `SUA POSIÇÃO ANTERIOR:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}`
+        `YOUR PREVIOUS POSITION:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}` +
+        (groundingEvidence ? `\n\n${groundingEvidence}` : '')
+      groundingEvidence = ''
       const revised = await speak(brain, revision, round + 1)
       recordBrainPosition(revised, round + 1)
       brainPosition = extractConsensus(revised).text

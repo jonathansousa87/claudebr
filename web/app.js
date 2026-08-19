@@ -34,6 +34,7 @@ const elements = {
   permissionMode: document.querySelector('#permission-mode-select'),
   effort: document.querySelector('#effort-select'),
   consensus: document.querySelector('#consensus-select'),
+  groundProof: document.querySelector('#ground-proof-select'),
   reviewer1: document.querySelector('#reviewer-1-select'),
   reviewer2: document.querySelector('#reviewer-2-select'),
   implementationReviewer: document.querySelector('#implementation-reviewer-select'),
@@ -161,6 +162,7 @@ function setBusy(value) {
     : '<span>Enviar</span><span aria-hidden="true">↑</span>'
   elements.model.disabled = value
   elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
+  elements.groundProof.disabled = value || elements.consensus.value !== 'on'
   elements.reviewer1.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.reviewer2.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.implementationReviewer.disabled = elements.reviewer1.disabled
@@ -507,6 +509,10 @@ function addConsensusStatus(event) {
     implementation_unavailable: event.message || 'Plano acordado, mas nenhum modelo disponível para implementar.',
     plan_invalid:
       event.message || 'A posição aceita não continha um plano válido; o debate continua.',
+    // The three the debate learned by running something instead of arguing.
+    proof_grounded: event.message || `Prova do plano executada e falhou hoje · rodada ${event.round}`,
+    proof_refuted: event.message || 'A prova do plano já passa hoje; o consenso não fecha.',
+    proof_inconclusive: event.message || 'A prova do plano não pôde ser executada.',
     re_debate: 'Novo ciclo de debate iniciado com os pareceres como contexto',
     impasse: `Sem consenso após ${event.rounds} rodadas`,
     unavailable: `Codex indisponível · ${event.message || 'use Somente Claude'}`,
@@ -1754,6 +1760,9 @@ async function sendPrompt(text) {
         modelId: selectedIdentity().modelId,
         permissionMode: elements.permissionMode.value,
         consensus: elements.consensus.value === 'on',
+        // Consent for the whole turn: the plan's PROVA line runs in a shell, so
+        // it never happens unless this was chosen here.
+        groundPlanProof: elements.groundProof.value === 'on',
         // Empty means "no pick": each stage keeps the level its policy chose,
         // and a round without a policy falls to medium instead of the SDK's
         // `high`. A pick here overrides every stage of the turn.

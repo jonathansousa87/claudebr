@@ -48,13 +48,13 @@ function instructionsBlock(instructions: string[]): string {
 export const PLAN_PROOF_MARKER = 'PROVA:'
 
 export const PLAN_BLOCK_REQUIREMENT =
-  `Termine sua posição com o bloco exato <plano-acordado>…</plano-acordado> contendo o plano completo ` +
-  `proposto, sem truncá-lo. Dentro do bloco, a última linha deve ser ${PLAN_PROOF_MARKER} seguida de uma ` +
-  `verificação concreta e executável — um comando, uma requisição, uma interação — que falha hoje e passa ` +
-  `depois do plano aplicado. Não vale "adicionar testes": nomeie o que será executado, qual saída ele ` +
-  `produz HOJE e por que essa saída significa falha, e qual saída deve produzir depois. Prefira uma ` +
-  `verificação cuja saída de hoje você consiga afirmar sem executá-la; ninguém no debate tem terminal. ` +
-  `Sem esse bloco e sem essa linha, o outro participante não pode fechar o consenso.`
+  `End your position with the exact block <plano-acordado>…</plano-acordado> holding the complete ` +
+  `proposed plan, untruncated. Inside the block, the last line must be ${PLAN_PROOF_MARKER} followed by a ` +
+  `concrete, executable check — a command, a request, an interaction — that fails today and passes once ` +
+  `the plan is applied. "Add tests" does not count: name what will be run, what output it prints TODAY ` +
+  `and why that output means failure, and what output it must print afterwards. Prefer a check whose ` +
+  `output today you can state without running it; nobody in the debate has a terminal. ` +
+  `Without that block and that line, the other participant cannot close the consensus.`
 
 export const PLAN_BLOCK_OPEN = '<plano-acordado>'
 const PLAN_BLOCK_CLOSE = '</plano-acordado>'
@@ -134,11 +134,11 @@ export function composeTurnPrompt(input: { instructions: string[]; task: string 
 }
 
 export function consensusPreparationPrompt(prompt: string, instructions: string[] = []): string {
-  return 'Antes de executar ou concluir a tarefa, formule uma posição técnica completa para debater com o ' +
-    'Codex. Investigue o projeto com as ferramentas de leitura necessárias, mas não edite arquivos nesta ' +
-    'etapa. Não execute nem invoque o comando `codex`, o Codex CLI ou o app-server por ferramentas: o ' +
-    'orquestrador iniciará o Codex automaticamente depois que sua posição estiver pronta. Explicite a solução ' +
-    `proposta, riscos, evidências e validações. Responda em português do Brasil.\n\n${PLAN_BLOCK_REQUIREMENT}` +
+  return 'Before running or completing the task, form a complete technical position to debate with ' +
+    'Codex. Investigate the project with whatever read tools you need, but do not edit files at this ' +
+    'stage. Do not run or invoke the `codex` command, the Codex CLI or the app-server through tools: the ' +
+    'orchestrator will start Codex automatically once your position is ready. Spell out the proposed ' +
+    `solution, risks, evidence and validations. Answer in English.\n\n${PLAN_BLOCK_REQUIREMENT}` +
     `\n\n${instructionsBlock(instructions)}TAREFA DO USUÁRIO:\n${prompt}`
 }
 

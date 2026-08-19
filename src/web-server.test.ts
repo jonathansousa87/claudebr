@@ -59,8 +59,8 @@ describe('Claude and Codex orchestration', () => {
   test('keeps Codex startup under the server orchestrator', () => {
     const prompt = consensusPreparationPrompt('Revise as alterações atuais.')
 
-    assert.match(prompt, /não execute nem invoque o comando `codex`/i)
-    assert.match(prompt, /orquestrador iniciará o Codex/i)
+    assert.match(prompt, /do not run or invoke the `codex` command/i)
+    assert.match(prompt, /orchestrator will start Codex/i)
     assert.match(prompt, /TAREFA DO USUÁRIO:\nRevise as alterações atuais\./)
   })
 
@@ -623,6 +623,77 @@ function recordedDebate(
   }
 }
 
+/**
+ * Execution grounding, which is the one thing the debate literature agrees on:
+ * a debate with no grounded verifier collapses, and execution feedback is a
+ * stronger supervision signal than argument. Measured here three times: every
+ * plan that shipped a defect carried a proof nobody ran — twice the proof
+ * already passed with nothing implemented, and the debate closed anyway.
+ *
+ * So the proof stops being a promise and becomes a precondition. The seats
+ * still argue; what closes the consensus is the exit code.
+ */
+describe('the plan closes on its proof running, not on the seats agreeing', () => {
+  test('a proof that fails today is what lets the consensus close', async () => {
+    const asked: string[] = []
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      runPlanProof: async proof => {
+        asked.push(proof)
+        return { state: 'failed', exitCode: 1, output: 'npm error: 3 failing' }
+      },
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(result, { outcome: 'reached', round: 1 })
+    // The command run is the plan's own PROVA line, with the marker stripped.
+    assert.deepEqual(asked, ['npm run check falha hoje e passa depois.'])
+    assert.ok(recorded.phases.includes('proof_grounded'))
+  })
+
+  // The exact failure that shipped: the check passed from the start, so the
+  // plan was describing a problem that was not there. Argument cannot catch
+  // this — both seats believed it, sincerely, and said so at length.
+  test('a proof that already passes refuses the close and returns as evidence', async () => {
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      runPlanProof: async () => ({ state: 'passed', output: 'ok, 349 passing' }),
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.equal(result.outcome, 'impasse')
+    assert.ok(recorded.phases.includes('proof_refuted'))
+    // The brain is told what actually happened, not that someone disagreed.
+    const revision = recorded.claudePrompts[0] ?? ''
+    assert.match(revision, /ok, 349 passing/)
+    assert.match(revision, /false premise/i)
+  })
+
+  // An over-aggressive verifier prevents convergence, which is worse than a
+  // missing one: a proof that cannot be run is reported and stands aside.
+  test('a proof that cannot be run is reported and does not block the debate', async () => {
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      runPlanProof: async () => ({ state: 'inconclusive', reason: 'a execução foi recusada' }),
+    })
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(result, { outcome: 'reached', round: 1 })
+    assert.ok(recorded.phases.includes('proof_inconclusive'))
+  })
+
+  // Nothing to run it with is the state of every existing caller, and it must
+  // keep behaving exactly as before rather than refusing to close.
+  test('no runner configured leaves the debate exactly as it was', async () => {
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'])
+
+    const result = await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(result, { outcome: 'reached', round: 1 })
+    assert.equal(recorded.phases.some(phase => phase.startsWith('proof_')), false)
+  })
+})
+
 describe('Claude and Codex consensus loop', () => {
   test('returns the agreed outcome so the orchestrator can start implementation', async () => {
     const recorded = recordedDebate(['Concordo com a solução.\nCONSENSO: SIM'])
@@ -663,7 +734,7 @@ describe('Claude and Codex consensus loop', () => {
       // Code preset, and they cost more than the rebuttal itself. Read, Grep
       // and Glob are built in and need none of them.
       assert.equal(policy?.harness, 'isolated')
-      assert.match(String(policy?.systemPrompt), /engenheir/i)
+      assert.match(String(policy?.systemPrompt), /software engineer/i)
     }
   })
 
@@ -673,11 +744,13 @@ describe('Claude and Codex consensus loop', () => {
 
     await runConsensusDebate(recorded.debate)
 
-    assert.match(recorded.codexPrompts[0] ?? '', /TAREFA ORIGINAL/)
-    assert.match(recorded.codexPrompts[0] ?? '', /verifique o projeto/i)
-    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /TAREFA ORIGINAL/)
-    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /verifique o projeto/i)
-    assert.match(recorded.codexPrompts[1] ?? '', /não use ferramentas/i)
+    assert.match(recorded.codexPrompts[0] ?? '', /ORIGINAL TASK/)
+    // Round 2 says "do not re-inspect the project", so the round-1 marker has
+    // to be the phrase only round 1 carries, not a substring of both.
+    assert.match(recorded.codexPrompts[0] ?? '', /inspect the project read-only/i)
+    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /ORIGINAL TASK/)
+    assert.doesNotMatch(recorded.codexPrompts[1] ?? '', /inspect the project read-only/i)
+    assert.match(recorded.codexPrompts[1] ?? '', /do not use tools/i)
     assert.ok((recorded.claudePrompts[0]?.length ?? Infinity) < 10_000)
     assert.ok((recorded.codexPrompts[1]?.length ?? Infinity) < 10_000)
   })
@@ -692,14 +765,14 @@ describe('Claude and Codex consensus loop', () => {
     // Codex only receives the task (and therefore the instructions bound to
     // it) on round 1: later rounds already hold both in the thread.
     const instructionsAt = (recorded.codexPrompts[0] ?? '').indexOf('INSTRUÇÕES SELECIONADAS:')
-    const codexTaskAt = (recorded.codexPrompts[0] ?? '').indexOf('TAREFA ORIGINAL:')
+    const codexTaskAt = (recorded.codexPrompts[0] ?? '').indexOf('ORIGINAL TASK:')
     assert.ok(instructionsAt > -1 && instructionsAt < codexTaskAt, recorded.codexPrompts[0])
     assert.match(recorded.codexPrompts[0] ?? '', /INSTRUÇÕES SELECIONADAS:\nDo not implement yet\./)
     assert.equal((recorded.codexPrompts[1] ?? '').includes('INSTRUÇÕES SELECIONADAS:'), false)
 
     for (const prompt of recorded.claudePrompts) {
       const at = prompt.indexOf('INSTRUÇÕES SELECIONADAS:')
-      const taskAt = prompt.indexOf('TAREFA ORIGINAL:')
+      const taskAt = prompt.indexOf('ORIGINAL TASK:')
       assert.ok(at > -1 && at < taskAt, prompt)
     }
   })
@@ -711,7 +784,7 @@ describe('Claude and Codex consensus loop', () => {
     await runConsensusDebate(recorded.debate)
 
     const prompt = recorded.codexPrompts[0] ?? ''
-    assert.match(prompt, /TAREFA ORIGINAL:\nRevise as alterações atuais\./)
+    assert.match(prompt, /ORIGINAL TASK:\nRevise as alterações atuais\./)
     assert.ok(prompt.length < 10_000)
   })
 
@@ -1041,7 +1114,7 @@ describe('the agreed-plan closing protocol', () => {
     await runConsensusDebate(recorded.debate)
 
     // Asserted on the instruction, not on the plan's own echo of the marker.
-    assert.match(recorded.codexPrompts[0] ?? '', /Recuse o consenso se ela não for/)
+    assert.match(recorded.codexPrompts[0] ?? '', /Refuse consensus if it is not/)
   })
 
   // The proof that closed a real debate was `awk` over filtered TAP totals. It
@@ -1052,13 +1125,13 @@ describe('the agreed-plan closing protocol', () => {
   // to say what it prints today, and a seat may not agree without having
   // established that it fails.
   test('the plan must say what its proof outputs today, and the seat must check', async () => {
-    assert.match(PLAN_BLOCK_REQUIREMENT, /hoje/)
-    assert.match(PLAN_BLOCK_REQUIREMENT, /saída|imprime|retorna/i)
+    assert.match(PLAN_BLOCK_REQUIREMENT, /today/)
+    assert.match(PLAN_BLOCK_REQUIREMENT, /output|prints|returns/i)
 
     const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'])
     await runConsensusDebate(recorded.debate)
 
-    assert.match(recorded.codexPrompts[0] ?? '', /Não responda CONSENSO: SIM sem ter estabelecido/)
+    assert.match(recorded.codexPrompts[0] ?? '', /Do not answer CONSENSO: SIM without having established/)
   })
 
   test('validatePlanBlock only accepts a delimited, closed, non-empty block', () => {
@@ -1171,7 +1244,7 @@ describe('the agreed-plan closing protocol', () => {
       recorded.debate.runClaudeRound = async (prompt, policy) => {
         recorded.claudePrompts.push(prompt)
         recorded.claudePolicies.push(policy)
-        if (!/POSIÇÃO MAIS RECENTE DE/.test(prompt)) {
+        if (!/MOST RECENT POSITION FROM/.test(prompt)) {
           return comPlano(`Posição revisada ${recorded.claudePrompts.length}`)
         }
         return opusAgrees ? 'De acordo.\nCONSENSO: SIM' : 'Discordo do passo 2.\nCONSENSO: NÃO'
@@ -1196,7 +1269,7 @@ describe('the agreed-plan closing protocol', () => {
       assert.equal(result.outcome, 'impasse')
       // Ten rounds, each with both seats answering the same position.
       assert.equal(recorded.codexPrompts.length, 10)
-      const respostas = recorded.claudePrompts.filter(prompt => /POSIÇÃO MAIS RECENTE DE/.test(prompt))
+      const respostas = recorded.claudePrompts.filter(prompt => /MOST RECENT POSITION FROM/.test(prompt))
       assert.equal(respostas.length, 10)
     })
 
@@ -1205,9 +1278,9 @@ describe('the agreed-plan closing protocol', () => {
 
       await runConsensusDebate(recorded.debate)
 
-      const revisao = recorded.claudePrompts.find(prompt => /Revise a posição/.test(prompt)) ?? ''
-      assert.match(revisao, /ANÁLISE DE Codex/)
-      assert.match(revisao, /ANÁLISE DE Opus/)
+      const revisao = recorded.claudePrompts.find(prompt => /Revise your position/.test(prompt)) ?? ''
+      assert.match(revisao, /ANALYSIS FROM Codex/)
+      assert.match(revisao, /ANALYSIS FROM Opus/)
       assert.match(revisao, /Objeção do Codex sobre o passo 1/)
       assert.match(revisao, /Discordo do passo 2/)
     })
@@ -1283,8 +1356,8 @@ describe('the agreed-plan closing protocol', () => {
     assert.deepEqual(result, { outcome: 'reached', round: 1 })
     assert.deepEqual(recorded.phases, ['started', 'codex', 'claude', 'reached', 'ready'])
     // The opening must not reference a position that does not exist yet.
-    assert.doesNotMatch(recorded.codexPrompts[0] ?? '', /POSIÇÃO MAIS RECENTE/)
-    assert.match(recorded.codexPrompts[0] ?? '', /Abra o debate/i)
+    assert.doesNotMatch(recorded.codexPrompts[0] ?? '', /MOST RECENT POSITION/)
+    assert.match(recorded.codexPrompts[0] ?? '', /Open the debate/i)
     assert.equal(recorded.claudePrompts.length, 1)
   })
 })
@@ -1570,7 +1643,7 @@ describe('reviewers and the post-consensus gate', () => {
       // preparation + 2 reviewers + the re-debate preparation.
       assert.equal(captured.length, 4)
       const secondPrep = await capturedPromptText(captured[3])
-      assert.match(secondPrep, /PARECERES DOS REVISORES:/)
+      assert.match(secondPrep, /REVIEWER OPINIONS:/)
       assert.match(secondPrep, /Revisor 1/)
       assert.match(secondPrep, /Revisor 2/)
     } finally {
@@ -1648,8 +1721,8 @@ describe('the non-consensus draft reaches an implementer only by explicit choice
       // preparation + 9 rebuttals + the implementation round.
       assert.equal(captured.length, 11)
       const implementationPrompt = await capturedPromptText(captured[10])
-      assert.match(implementationPrompt, /RASCUNHO SEM CONSENSO/)
-      assert.match(implementationPrompt, /IMPORTANTE/)
+      assert.match(implementationPrompt, /UNAGREED DRAFT/)
+      assert.match(implementationPrompt, /IMPORTANT/)
     } finally {
       await running.close()
     }
@@ -1717,7 +1790,7 @@ describe('the Codex implements on its own runtime', () => {
       // choices: 0 = Assinatura/Opus, 1 = Implementador/DeepSeek, 2 = Codex/GPT-5.6.
       assert.equal(implementationThreads, 1)
       assert.equal(implementationPrompts.length, 1)
-      assert.match(implementationPrompts[0] ?? '', /PLANO ACORDADO:/)
+      assert.match(implementationPrompts[0] ?? '', /AGREED PLAN:/)
       assert.match(implementationPrompts[0] ?? '', /Plano inicial\./)
       // The plan named a check; concluding without running it is not concluding.
       assert.match(implementationPrompts[0] ?? '', /PROVA/)
@@ -3394,7 +3467,7 @@ describe('consensus rebuttals can inspect the project', () => {
     // The prompt used to tell the seat it had no tools. Left in place, the
     // model obeys the prompt and never opens a file.
     assert.doesNotMatch(String(CONSENSUS_REBUTTAL_POLICY.systemPrompt), /não tem ferramentas/i)
-    assert.match(String(CONSENSUS_REBUTTAL_POLICY.systemPrompt), /somente leitura/i)
+    assert.match(String(CONSENSUS_REBUTTAL_POLICY.systemPrompt), /read-only/i)
   })
 
   test('drops settings sources and the Claude Code preset', async () => {
@@ -3411,7 +3484,7 @@ describe('consensus rebuttals can inspect the project', () => {
 
       for (const rebuttal of captured.slice(1)) {
         assert.equal(typeof rebuttal.options.systemPrompt, 'string')
-        assert.match(String(rebuttal.options.systemPrompt), /português/i)
+        assert.match(String(rebuttal.options.systemPrompt), /in English/i)
         assert.deepEqual(rebuttal.options.settingSources, [])
         assert.deepEqual(rebuttal.options.tools, ['Read', 'Grep', 'Glob'])
         assert.equal(rebuttal.options.persistSession, false)
@@ -4574,6 +4647,108 @@ describe('each debate participant carries its own effort', () => {
       event.type === 'interaction' ? { choice: 'deny' } : undefined,
     )
   }
+
+  /**
+   * The grounding, wired end to end: a plan whose PROVA is a real command, and
+   * the exit code coming back out the other side. The unit tests cover the
+   * runner and the debate separately; only this one shows that a turn actually
+   * connects them, which is the part that was never true before.
+   */
+  function provingServer(proof: string) {
+    return withServer({
+      createQuery: scriptedQuery(
+        () => [
+          assistantText('sess-1', `Posição.\n\n<plano-acordado>\nPlano.\nPROVA: ${proof}\n</plano-acordado>`),
+          successResult('sess-1'),
+        ],
+        [],
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: false },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [
+          { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true, supportedEfforts: [] },
+        ],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+  }
+
+  const proofPhases = (events: Array<Record<string, unknown>>) =>
+    events.filter(event => event.type === 'consensus' && String(event.phase).startsWith('proof_'))
+
+  test('an asked-for grounding runs the plan proof and reports its real exit code', async () => {
+    const running = await provingServer('node -e "process.exit(7)"')
+    try {
+      const events = await run(running, {
+        prompt: 'Planeje.',
+        providerId: 'primary',
+        modelId: 'opus',
+        consensus: true,
+        groundPlanProof: true,
+      })
+
+      const [grounded] = proofPhases(events)
+      assert.equal(grounded?.phase, 'proof_grounded')
+      assert.equal(grounded?.exitCode, 7)
+    } finally {
+      await running.close()
+    }
+  })
+
+  // The case the grounding exists for: the proof passes with nothing
+  // implemented, so the plan describes a problem that is not there.
+  test('a proof that already passes stops the turn closing on it', async () => {
+    const running = await provingServer('node -e "process.exit(0)"')
+    try {
+      const events = await run(running, {
+        prompt: 'Planeje.',
+        providerId: 'primary',
+        modelId: 'opus',
+        consensus: true,
+        groundPlanProof: true,
+      })
+
+      assert.ok(proofPhases(events).some(event => event.phase === 'proof_refuted'))
+      assert.equal(
+        events.some(event => event.type === 'consensus' && event.phase === 'reached'),
+        false,
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('without the flag nothing is executed and the turn behaves as before', async () => {
+    const running = await provingServer('node -e "process.exit(7)"')
+    try {
+      const events = await run(running, {
+        prompt: 'Planeje.',
+        providerId: 'primary',
+        modelId: 'opus',
+        consensus: true,
+      })
+
+      assert.deepEqual(proofPhases(events), [])
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
+    } finally {
+      await running.close()
+    }
+  })
 
   // `ultra` has no Claude equivalent, so a level that only the Codex declares
   // proves the participant's own pick reached the Codex vocabulary.

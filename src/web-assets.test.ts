@@ -73,6 +73,7 @@ describe('assets web', () => {
       'participant-1-effort',
       'participant-2-effort',
       'implementation-reviewer-select',
+      'ground-proof-select',
     ]) {
       const field = html.slice(html.lastIndexOf('<label', html.indexOf(`id="${id}"`)))
       assert.match(

@@ -198,10 +198,10 @@ export class CodexAppServer {
       approvalPolicy: 'never',
       sandbox: 'read-only',
       developerInstructions:
-        'Você integra um debate técnico com o Claude Code. Responda sempre em português do Brasil. ' +
-        'Analise de forma independente, confronte premissas, apresente evidências e procure uma solução comum. ' +
-        'Você está em modo somente leitura: não edite arquivos. Termine toda posição com uma linha isolada ' +
-        'CONSENSO: SIM apenas se concordar integralmente com a solução atual; caso contrário use CONSENSO: NÃO.',
+        'You take part in a technical debate with Claude Code. Always answer in English. ' +
+        'Analyse independently, confront premises, present evidence and look for a common solution. ' +
+        'You are read-only: do not edit files. End every position with the isolated line ' +
+        'CONSENSO: SIM only if you fully agree with the current solution; otherwise use CONSENSO: NÃO.',
     }
     try {
       const result = (await this.request(
@@ -258,9 +258,9 @@ export class CodexAppServer {
       approvalPolicy: 'on-request',
       sandbox: 'workspace-write',
       developerInstructions:
-        'Você é um engenheiro de software sênior implementando o plano acordado. Responda sempre em ' +
-        'português do Brasil. Execute apenas o que o plano pede, inspecione o estado real antes de escrever, ' +
-        'preserve comportamento não relacionado e rode os testes e o npm run check antes de concluir.',
+        'You are a senior software engineer implementing the agreed plan. Always answer in English. ' +
+        'Do only what the plan asks, inspect the real state before writing, preserve unrelated behaviour ' +
+        'and run the tests and npm run check before concluding.',
     }
     const result = (await this.request('thread/start', common, signal)) as { thread?: { id?: unknown } }
     const resolved = result.thread?.id

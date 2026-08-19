@@ -23,6 +23,7 @@ import {
   translateUserInput,
   type FetchLike,
 } from './translator.js'
+import { executePlanProof } from './plan-proof.js'
 import { createTranslationCache, type TranslationCache } from './translation-cache.js'
 import {
   CodexAppServer,
@@ -1913,6 +1914,10 @@ export function createWebServer(config: WebConfig) {
           }
 
           const consensusRequested = body.consensus !== false && !isSlashCommand(rawPrompt)
+          // Opt-in, and only ever true because the composer asked: it runs the
+          // plan's own PROVA line in a shell, which is the whole point and also
+          // the whole risk. Absent behaves exactly as every turn did before.
+          const groundPlanProof = body.groundPlanProof === true
           const codexStatus = codexState
           // Read once, at the top of the turn: deciding the handoff with one
           // answer about the Codex and the debate with another would leave the
@@ -1995,6 +2000,17 @@ export function createWebServer(config: WebConfig) {
                 onArtifact: artifact => {
                   settledArtifact = artifact
                 },
+                // The only grounded fact the debate can obtain — and a line a
+                // model wrote, run through a shell, so it is off unless the
+                // turn asked for it. Consent is given once for the turn rather
+                // than per proof: a blocking prompt on the closing path stalls
+                // every client that does not know to answer it.
+                ...(groundPlanProof
+                  ? {
+                      runPlanProof: (proof: string) =>
+                        executePlanProof(proof, { cwd: config.cwd, signal: turnAbort.signal }),
+                    }
+                  : {}),
               })
             // The agreed plan (or the non-consensus draft) reaches the
             // implementer as an explicit, reserved block — never through the
@@ -2002,12 +2018,12 @@ export function createWebServer(config: WebConfig) {
             const implementationPrompt = (artifact: ImplementationArtifact): string => {
               const planBlock =
                 artifact.kind === 'agreed-plan'
-                  ? `PLANO ACORDADO:\n${artifact.plan}`
-                  : `RASCUNHO SEM CONSENSO — rodada ${artifact.roundOfOrigin}:\n${artifact.plan}` +
+                  ? `AGREED PLAN:\n${artifact.plan}`
+                  : `UNAGREED DRAFT — round ${artifact.roundOfOrigin}:\n${artifact.plan}` +
                     (artifact.subsequentPositions.length
-                      ? `\n\nDIVERGÊNCIAS PENDENTES:\n${artifact.subsequentPositions.join('\n\n')}`
+                      ? `\n\nOPEN DIVERGENCES:\n${artifact.subsequentPositions.join('\n\n')}`
                       : '') +
-                    '\n\nIMPORTANTE: este plano NÃO foi acordado. Valide as premissas e reinspecione o estado antes de escrever qualquer código.'
+                    '\n\nIMPORTANT: this plan was NOT agreed. Validate its premises and re-inspect the state before writing any code.'
               // The plan names a check that fails today. Running it is what
               // separates a plan that was verified from one that merely read
               // well: a shared false premise survives review, but it does not
@@ -2016,20 +2032,20 @@ export function createWebServer(config: WebConfig) {
                 artifact.kind === 'agreed-plan' ? planProofOf(artifact.plan) : undefined
               return (
                 `${planBlock}\n\n` +
-                'Continue a implementação conforme o plano acima, sem repetir a análise já feita. ' +
-                'Inspecione apenas o necessário, preserve comportamento não relacionado e rode os testes e o ' +
-                'npm run check antes de concluir.' +
+                'Carry on with the implementation as the plan above states, without repeating analysis ' +
+                'already made. Inspect only what you need, preserve unrelated behaviour and run the tests ' +
+                'and npm run check before concluding.' +
                 (proof
-                  ? `\n\nO plano nomeia esta ${PLAN_PROOF_MARKER.replace(':', '')}: ${proof}\n` +
-                    'Execute-a ao terminar e confirme que passa; relate a saída. Se ela for um comando ' +
-                    'rápido, rode-a também antes de começar, só para registrar que falhava. Se ela já ' +
-                    'passar de saída, ou não for executável como descrita, pare e diga isso: o plano ' +
-                    'partiu de uma premissa falsa e implementá-lo assim mesmo é implementar a coisa ' +
-                    'errada.\n' +
+                  ? `\n\nThe plan names this ${PLAN_PROOF_MARKER.replace(':', '')}: ${proof}\n` +
+                    'Run it when you finish and confirm it passes; report the output. If it is a quick ' +
+                    'command, run it before starting too, just to record that it failed. If it already ' +
+                    'passes from the start, or is not executable as described, stop and say so: the plan ' +
+                    'started from a false premise and implementing it anyway is implementing the wrong ' +
+                    'thing.\n' +
                     // Measured twice: told to prove before changing anything, the implementer spent
                     // every turn of the round investigating and wrote nothing at all.
-                    'Não transforme essa verificação numa investigação: o plano já foi debatido e ' +
-                    'acordado. Comece a escrever cedo e ajuste conforme o que encontrar.'
+                    'Do not turn that check into an investigation: the plan was already debated and ' +
+                    'agreed. Start writing early and adjust as you find things.'
                   : '')
               )
             }
@@ -2103,14 +2119,14 @@ export function createWebServer(config: WebConfig) {
                 const artifact = settledArtifact
                 const parecer = await runClaudeRound(
                   [
-                    'Revise o plano abaixo com o olhar de um engenheiro sênior. Aponte falhas, riscos e lacunas ' +
-                      'concretas; se estiver adequado, diga que está adequado e por quê. Não reescreva o plano.',
-                    `TAREFA ORIGINAL DO USUÁRIO:\n${clampText(prompt, 2_000)}`,
+                    'Review the plan below with a senior engineer\'s eye. Point out concrete flaws, risks ' +
+                      'and gaps; if it is sound, say it is sound and why. Do not rewrite the plan.',
+                    `ORIGINAL USER TASK:\n${clampText(prompt, 2_000)}`,
                     artifact?.kind === 'unagreed-draft'
-                      ? `RASCUNHO SEM CONSENSO — rodada ${artifact.roundOfOrigin}:\n${artifact.plan}`
-                      : `PLANO ACORDADO:\n${artifact?.plan ?? ''}`,
+                      ? `UNAGREED DRAFT — round ${artifact.roundOfOrigin}:\n${artifact.plan}`
+                      : `AGREED PLAN:\n${artifact?.plan ?? ''}`,
                     ...(results.length
-                      ? [`PARECERES ANTERIORES:\n${results.map(r => `${r.index + 1}: ${r.parecer}`).join('\n\n')}`]
+                      ? [`EARLIER OPINIONS:\n${results.map(r => `${r.index + 1}: ${r.parecer}`).join('\n\n')}`]
                       : []),
                   ].join('\n\n'),
                   policy,
@@ -2486,7 +2502,7 @@ export function createWebServer(config: WebConfig) {
               await clearCodexThreadMapping(translationCache, active.record.conversationId)
               if (leader === 'claude') {
                 const pareceres = reviewContext
-                  ? `PARECERES DOS REVISORES:\n${reviewContext}\n\n`
+                  ? `REVIEWER OPINIONS:\n${reviewContext}\n\n`
                   : ''
                 claudePosition = await runClaudeRound(
                   promptWithAttachments(
