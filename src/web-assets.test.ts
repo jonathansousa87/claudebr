@@ -72,6 +72,7 @@ describe('assets web', () => {
       'reviewer-2-select',
       'participant-1-effort',
       'participant-2-effort',
+      'implementation-reviewer-select',
     ]) {
       const field = html.slice(html.lastIndexOf('<label', html.indexOf(`id="${id}"`)))
       assert.match(
@@ -388,6 +389,32 @@ describe('composer wording and grouping', () => {
     // Each slot sends the model it holds together with the level picked for it.
     assert.match(script, /participants: participantSlots\(\)/)
     assert.match(script, /slot\.effort\.value \? \{ effort: slot\.effort\.value \}/)
+  })
+
+  // Every other opinion this composer collects is about the plan. This one is
+  // about the result, so it is a Codex model: that runtime reaches the working
+  // tree read-only and can run `git diff` and the plan's own proof.
+  test('the implementation reviewer is picked from the Codex models', () => {
+    const section = html.slice(html.indexOf('Quem debate o plano'))
+    assert.match(section.slice(0, section.indexOf('</fieldset>')), /id="implementation-reviewer-select"/)
+    assert.match(script, /elements\.implementationReviewer/)
+    assert.match(script, /implementationReviewer: elements\.implementationReviewer\.value/)
+    const start = script.indexOf('function renderImplementationReviewerOptions')
+    assert.ok(start > 0, 'renderImplementationReviewerOptions precisa existir')
+    assert.match(script.slice(start, start + 1_200), /codexModels/)
+  })
+
+  // "Quem debate" e "quem revisa" são escolhas de configuração, não de mensagem:
+  // reescolher os três a cada recarga é como perdê-los. O esforço já era
+  // lembrado; o modelo a que ele pertence, não.
+  test('os assentos escolhidos sobrevivem a uma recarga', () => {
+    assert.match(script, /claudebr:participant-1/)
+    assert.match(script, /claudebr:participant-2/)
+    assert.match(script, /claudebr:implementation-reviewer/)
+    const start = script.indexOf('function restoreSeatChoices')
+    assert.ok(start > 0, 'restoreSeatChoices precisa existir')
+    assert.match(script.slice(start, start + 900), /localStorage\.getItem/)
+    assert.match(script, /rememberSeatChoice\(/)
   })
 })
 

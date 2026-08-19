@@ -210,6 +210,8 @@ export type CodexClient = {
   ): Promise<CodexTurnResult>
   /** A separate, writable thread for implementing an agreed plan. */
   startImplementationThread(signal?: AbortSignal): Promise<string>
+  /** A read-only thread for judging an implementation already written. */
+  startReviewThread(signal?: AbortSignal): Promise<string>
   runImplementationTurn(
     threadId: string,
     prompt: string,
@@ -1322,6 +1324,23 @@ export function createWebServer(config: WebConfig) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
         }
+        // Who reviews the implementation once it exists, as opposed to the
+        // reviewers above, who review the plan before it does. A Codex model:
+        // it is the runtime that reaches the working tree read-only, so it can
+        // run `git diff` and the plan's own proof. Absent means no review.
+        let implementationReviewer: { modelId: string; label: string } | undefined
+        try {
+          const reviewerModel = requestedCodexModel(body.implementationReviewer, codexModels)
+          if (reviewerModel) {
+            implementationReviewer = {
+              modelId: reviewerModel,
+              label: codexModels.find(entry => entry.id === reviewerModel)?.displayName ?? reviewerModel,
+            }
+          }
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
         try {
           const statuses = await loadProviderStatuses()
           for (const reviewer of reviewers) {
@@ -2014,6 +2033,39 @@ export function createWebServer(config: WebConfig) {
                   : '')
               )
             }
+            /**
+             * What the plan reviewers never got to see: the result.
+             *
+             * Every opinion this server collects is about the plan, formed
+             * before a line exists. Measured on this project, that is not
+             * enough — a run ended with 350 green tests and a screen that
+             * answered 400, because the proof named in the plan was never
+             * checked against what was written. This prompt points the
+             * reviewer at the working tree and at that proof.
+             */
+            const implementationReviewPrompt = (artifact: ImplementationArtifact): string => {
+              const proof = planProofOf(artifact.plan)
+              return [
+                'Uma implementação acabou de ser feita neste repositório. Revise o resultado, não o plano.',
+                'Comece por `git status --porcelain` e `git diff` (e `git diff --staged`, se houver) para ver ' +
+                  'exatamente o que mudou. Leia o código ao redor do que mudou, não só o diff.',
+                artifact.kind === 'agreed-plan'
+                  ? `PLANO ACORDADO:\n${artifact.plan}`
+                  : `RASCUNHO SEM CONSENSO — rodada ${artifact.roundOfOrigin}:\n${artifact.plan}\n\n` +
+                    'IMPORTANTE: este plano não foi acordado, então divergir dele não é por si só um defeito. ' +
+                    'Julgue o que foi escrito.',
+                proof
+                  ? `O plano nomeia esta ${PLAN_PROOF_MARKER.replace(':', '')}: ${proof}\n` +
+                    'Execute-a e relate a saída e o código de saída. Se ela passa mas o problema continua, ' +
+                    'diga isso explicitamente: uma prova verde sobre a coisa errada é o defeito que esta ' +
+                    'revisão existe para pegar.'
+                  : `O plano não trouxe uma linha ${PLAN_PROOF_MARKER} — diga como verificar, hoje, se o ` +
+                    'problema descrito na tarefa foi de fato resolvido, e verifique.',
+                'Responda com: o que foi feito, o que está errado ou faltando, e o que você não conseguiu ' +
+                  'verificar. Não reescreva a implementação — seu parecer é consultivo.',
+                `TAREFA ORIGINAL DO USUÁRIO:\n${clampText(prompt, 2_000)}`,
+              ].join('\n\n')
+            }
             // Reviewers are optional (0–2), run sequentially after consensus,
             // each in its own ephemeral round against the provider/model the
             // user picked — never the active leg's selection.
@@ -2226,6 +2278,7 @@ export function createWebServer(config: WebConfig) {
               // The turn is only over once everything it produced is written.
               await durableWrites
               await announceEmptyImplementation(before)
+              await reviewImplementation(before, artifact)
             }
             // The Claude executor (subscription or OmniRoute) is the existing
             // leg flow, with the plan delivered explicitly ahead of the task.
@@ -2247,6 +2300,72 @@ export function createWebServer(config: WebConfig) {
               }
               emit(incomplete)
               await appendHistory(incomplete, String(incomplete.message))
+            }
+
+            /**
+             * The last stage, and the only one that judges a fact instead of a
+             * proposal. Optional: it runs when the user picked a Codex model
+             * for it, and only when the implementation actually changed
+             * something — nothing on disk is nothing to review, and a review
+             * costs a turn.
+             *
+             * Read-only by construction (`startReviewThread`), so it reports
+             * rather than repairs. What to do with the parecer is the user's.
+             */
+            async function reviewImplementation(
+              before: number,
+              artifact: ImplementationArtifact,
+            ): Promise<void> {
+              if (!implementationReviewer) return
+              if (writesObserved <= before) return
+              const identity = {
+                modelId: implementationReviewer.modelId,
+                modelLabel: implementationReviewer.label,
+              }
+              emit({ type: 'implementation_review', phase: 'started', ...identity })
+              let parecer: string
+              try {
+                const threadId = await codex.startReviewThread(turnAbort.signal)
+                const turn = await codex.runTurn(
+                  threadId,
+                  implementationReviewPrompt(artifact),
+                  event => {
+                    if (event.type === 'reasoning') {
+                      emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
+                    } else if (event.type === 'activity') {
+                      emit({
+                        type: 'codex_activity',
+                        name: event.name,
+                        details: toolSummary(event.details),
+                        itemId: event.itemId,
+                        lifecycle: event.lifecycle,
+                      })
+                    }
+                  },
+                  turnAbort.signal,
+                  implementationReviewer.modelId,
+                  undefined,
+                  requestedCodexEffort,
+                )
+                parecer = turn.text
+              } catch (error) {
+                // A review that fails is not an implementation that failed:
+                // the code is written either way, and saying so is better than
+                // ending the turn as if nobody had been asked.
+                const message = error instanceof Error ? error.message : String(error)
+                const failed = {
+                  type: 'implementation_review',
+                  phase: 'failed',
+                  ...identity,
+                  message,
+                }
+                emit(failed)
+                await appendHistory(failed, `Revisão da implementação falhou: ${message}`)
+                return
+              }
+              const result = { type: 'implementation_review', phase: 'result', ...identity, parecer }
+              await appendHistory(result, parecer)
+              emit(result)
             }
 
             async function executeWithClaude(artifact: ImplementationArtifact): Promise<void> {
@@ -2357,6 +2476,7 @@ export function createWebServer(config: WebConfig) {
                 { limits: CONSENSUS_IMPLEMENTATION_LIMITS },
               )
               await announceEmptyImplementation(before)
+              await reviewImplementation(before, artifact)
             }
             // A new debate cycle is an explicit second round, never a resume of
             // the closed one: the Codex thread mapping is cleared and the

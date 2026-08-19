@@ -36,6 +36,7 @@ const elements = {
   consensus: document.querySelector('#consensus-select'),
   reviewer1: document.querySelector('#reviewer-1-select'),
   reviewer2: document.querySelector('#reviewer-2-select'),
+  implementationReviewer: document.querySelector('#implementation-reviewer-select'),
   participant1Effort: document.querySelector('#participant-1-effort'),
   participant2Effort: document.querySelector('#participant-2-effort'),
   commandList: document.querySelector('#command-list'),
@@ -162,6 +163,7 @@ function setBusy(value) {
   elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
   elements.reviewer1.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
   elements.reviewer2.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
+  elements.implementationReviewer.disabled = elements.reviewer1.disabled
   syncParticipantEffortState()
   elements.attach.disabled = value
   elements.sessions.disabled = value
@@ -531,6 +533,43 @@ function addReviewStatus(event) {
   card.open = true
   const summary = document.createElement('summary')
   summary.textContent = `Parecer do revisor ${event.index + 1} · ${event.providerLabel} / ${event.label}`
+  const body = document.createElement('div')
+  body.className = 'review-body'
+  const pre = document.createElement('pre')
+  pre.textContent = event.parecer
+  body.append(pre)
+  card.append(summary, body)
+  elements.conversation.append(card)
+  scrollToBottom()
+}
+
+// O parecer sobre o que foi escrito, não sobre o que se pretendia escrever.
+// Fica aberto: é a última coisa do turno e a única que olhou o resultado.
+function addImplementationReview(event) {
+  removeWelcome()
+  if (event.phase === 'started') {
+    const status = document.createElement('div')
+    status.className = 'consensus-status review-start'
+    status.textContent = `${event.modelLabel} revisando a implementação`
+    elements.conversation.append(status)
+    scrollToBottom()
+    return
+  }
+  if (event.phase === 'failed') {
+    const status = document.createElement('div')
+    status.className = 'consensus-status implementation_incomplete'
+    status.textContent =
+      `A revisão da implementação falhou (${event.modelLabel}): ${event.message}. ` +
+      'O código implementado continua no lugar.'
+    elements.conversation.append(status)
+    scrollToBottom()
+    return
+  }
+  const card = document.createElement('details')
+  card.className = 'review-card'
+  card.open = true
+  const summary = document.createElement('summary')
+  summary.textContent = `Parecer sobre a implementação · Codex / ${event.modelLabel}`
   const body = document.createElement('div')
   body.className = 'review-body'
   const pre = document.createElement('pre')
@@ -926,6 +965,7 @@ function syncCodexControls() {
   const enabled = !busy && available && elements.consensus.value === 'on'
   elements.reviewer1.disabled = !enabled
   elements.reviewer2.disabled = !enabled
+  elements.implementationReviewer.disabled = !enabled
   syncParticipantEffortState()
   if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
 }
@@ -978,7 +1018,34 @@ function renderCodexModels() {
   // an empty Codex catalogue.
   renderModels()
   renderReviewerOptions()
+  renderImplementationReviewerOptions()
+  // Depois de ambos: um assento guardado só é restaurável quando a sua opção
+  // já existe, e a lista do Codex é a última a chegar.
+  restoreSeatChoices()
   syncCodexControls()
+}
+
+// Quem revisa a implementação depois de pronta, e não o plano antes de existir.
+// Só modelos do Codex: é o runtime que alcança a árvore de trabalho em modo
+// somente leitura, então é o único que consegue rodar `git diff` e a prova que
+// o próprio plano nomeou. Vazio é o "sem revisão" deliberado.
+function renderImplementationReviewerOptions() {
+  const select = elements.implementationReviewer
+  const saved = select.value
+  select.replaceChildren()
+  const none = document.createElement('option')
+  none.value = ''
+  none.textContent = 'Nenhum'
+  select.append(none)
+  for (const model of codexModels) {
+    const option = document.createElement('option')
+    option.value = model.id
+    option.textContent = `${model.displayName || model.id}${model.isDefault ? ' · padrão' : ''}`
+    select.append(option)
+  }
+  if ([...select.querySelectorAll('option')].some(option => option.value === saved)) {
+    select.value = saved
+  }
 }
 
 // Reviewers (0–2, optional) come from the same combined Claude/OmniRoute
@@ -1026,7 +1093,10 @@ function renderReviewerOptions() {
       select.value = saved
     }
   }
-  // The levels belong to the models just drawn, so they are redrawn with them.
+  // The levels belong to the models just drawn, so they are redrawn with them —
+  // and a seat saved from an earlier session is only restorable once its option
+  // exists, which is here.
+  restoreSeatChoices()
   syncParticipantEfforts()
 }
 
@@ -1079,6 +1149,32 @@ const EFFORT_LABELS = {
  * there, instead of carrying over a level from a different model.
  */
 const effortKey = modelId => `claudebr:effort:${modelId || '(padrão)'}`
+
+// Quem senta em cada cadeira é configuração, não conteúdo de uma mensagem: o
+// esforço já sobrevivia à recarga e o modelo a que ele pertence não, então na
+// prática a escolha se perdia. Guardado por chave própria, e restaurado só
+// quando o catálogo já desenhou a opção — um valor que não existe mais na lista
+// é descartado sem apagar o que o usuário guardou.
+const SEAT_KEYS = ['claudebr:participant-1', 'claudebr:participant-2']
+const IMPLEMENTATION_REVIEWER_KEY = 'claudebr:implementation-reviewer'
+
+function rememberSeatChoice(key, value) {
+  if (value) localStorage.setItem(key, value)
+  else localStorage.removeItem(key)
+}
+
+function restoreSeatChoices() {
+  const apply = (select, key) => {
+    if (select.value) return
+    const saved = localStorage.getItem(key)
+    if (!saved) return
+    if ([...select.querySelectorAll('option')].some(option => option.value === saved)) {
+      select.value = saved
+    }
+  }
+  for (const [index, slot] of participantSlots().entries()) apply(slot.model, SEAT_KEYS[index])
+  apply(elements.implementationReviewer, IMPLEMENTATION_REVIEWER_KEY)
+}
 
 function rememberEffort(select, modelId) {
   localStorage.setItem(effortKey(modelId), select.value)
@@ -1251,6 +1347,7 @@ function renderHistory(history) {
     else if (event.type === 'codex_activity') addCodexActivity(event)
     else if (event.type === 'consensus') addConsensusStatus(event)
     else if (event.type === 'review') addReviewStatus(event)
+    else if (event.type === 'implementation_review') addImplementationReview(event)
     else if (event.type === 'consensus_plan' || event.type === 'consensus_draft') addPlanArtifact(event)
     else if (event.type === 'provider_transfer') addSystemNotice(event.text)
     else if (event.type === 'round_limit') addSystemNotice(event.text, 'limit')
@@ -1530,6 +1627,7 @@ function handleEvent(event) {
     }
   }
   else if (event.type === 'review') addReviewStatus(event)
+  else if (event.type === 'implementation_review') addImplementationReview(event)
   else if (event.type === 'consensus_plan' || event.type === 'consensus_draft') addPlanArtifact(event)
   else if (event.type === 'compaction') updateCompaction(event)
   else if (event.type === 'translation_warning') showTranslationWarning(event)
@@ -1663,6 +1761,7 @@ async function sendPrompt(text) {
         // has no name for, so a single field would silently drop them.
         effort: elements.effort.value,
 
+        implementationReviewer: elements.implementationReviewer.value,
         participants: participantSlots()
           .map(slot =>
             slot.model.value
@@ -1756,12 +1855,18 @@ elements.consensus.addEventListener('change', () => {
 })
 
 elements.effort.addEventListener('change', () => rememberEffort(elements.effort, selectedIdentity().modelId))
-for (const slot of participantSlots()) {
-  slot.model.addEventListener('change', syncParticipantEfforts)
+for (const [index, slot] of participantSlots().entries()) {
+  slot.model.addEventListener('change', () => {
+    rememberSeatChoice(SEAT_KEYS[index], slot.model.value)
+    syncParticipantEfforts()
+  })
   slot.effort.addEventListener('change', () => {
     if (slot.model.value) rememberEffort(slot.effort, reviewerIdentity(slot.model.value).modelId)
   })
 }
+elements.implementationReviewer.addEventListener('change', () => {
+  rememberSeatChoice(IMPLEMENTATION_REVIEWER_KEY, elements.implementationReviewer.value)
+})
 
 elements.permissionMode.addEventListener('change', async () => {
   const previousMode = elements.activeMode.dataset.mode || 'default'

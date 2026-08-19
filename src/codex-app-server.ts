@@ -270,6 +270,37 @@ export class CodexAppServer {
     return resolved
   }
 
+  /**
+   * A read-only thread for judging an implementation that already happened.
+   *
+   * Deliberately not the implementation thread: that one is writable, and a
+   * reviewer that can edit is no longer a reviewer — it would quietly fix what
+   * it was asked to report. It is not the debate thread either, whose
+   * instructions are about reaching consensus on a plan that no longer exists
+   * as a question. Read-only still allows inspecting the working tree, which
+   * is the whole point: `git diff` is the evidence.
+   */
+  async startReviewThread(signal?: AbortSignal): Promise<string> {
+    await this.ensureInitialized(signal)
+    const common = {
+      cwd: this.cwd,
+      approvalPolicy: 'never',
+      sandbox: 'read-only',
+      developerInstructions:
+        'Você é um engenheiro de software sênior revisando uma implementação que outro modelo ' +
+        'acabou de fazer neste repositório. Responda sempre em português do Brasil. Você está em ' +
+        'modo somente leitura: inspecione o que mudou e o código ao redor, não altere nada e não ' +
+        'reescreva a implementação. Seu parecer é consultivo: diga o que está errado, o que ficou ' +
+        'faltando e o que não foi verificado.',
+    }
+    const result = (await this.request('thread/start', common, signal)) as { thread?: { id?: unknown } }
+    const resolved = result.thread?.id
+    if (typeof resolved !== 'string' || !resolved) {
+      throw new Error('Codex não retornou uma thread de revisão válida.')
+    }
+    return resolved
+  }
+
   async runImplementationTurn(
     threadId: string,
     prompt: string,

@@ -229,19 +229,39 @@ export const CONSENSUS_PREPARATION_POLICY: ClaudeConsensusPolicy = {
 
 const CONSENSUS_REBUTTAL_SYSTEM_PROMPT =
   'Você é um engenheiro de software sênior debatendo um plano técnico com outro engenheiro. ' +
-  'Você não tem ferramentas e não pode inspecionar o projeto: responda apenas com o que já ' +
-  'está escrito nesta mensagem. Responda em português do Brasil, de forma concisa, sem ' +
+  'Você tem Read, Grep e Glob no repositório, em modo somente leitura: confira no código o que ' +
+  'o plano afirma antes de aceitar ou recusar, e diga o que leu. Não edite nada e não execute ' +
+  'comandos — você não tem como. Responda em português do Brasil, de forma concisa, sem ' +
   'repetir análises já feitas e sem concordar apenas para encerrar o debate.'
 
+/**
+ * The other seat at the table. It used to run with `tools: []`, judging the
+ * plan by its text alone — and it showed: a debate here closed on a `PROVA:`
+ * line that already passed, because no seat could open a file to notice.
+ *
+ * The harness stays `isolated`. The Claude Code preset plus the filesystem
+ * settings cost ~12.300 tokens per rebuttal, and across ten rounds and two
+ * seats that is the most expensive part of a debate that has no use for
+ * CLAUDE.md, skills or MCP. Read, Grep and Glob are built into the SDK and
+ * need none of it, so the seat gets the eyes without the baggage.
+ *
+ * Read-only on purpose. The seat argues about the plan; it does not carry it
+ * out, and it cannot run the proof it is asked to judge — which is exactly why
+ * `RESPONDENTE_INSTRUCTION` makes the plan state today's output instead.
+ *
+ * `maxTurns` had to leave 1: a single turn with tools is a seat that calls
+ * Read once and is cut off before it answers. The budget rose with it, because
+ * reading files is what now fills the context.
+ */
 export const CONSENSUS_REBUTTAL_POLICY: ClaudeConsensusPolicy = {
   label: 'réplica',
   ephemeral: true,
   harness: 'isolated',
   systemPrompt: CONSENSUS_REBUTTAL_SYSTEM_PROMPT,
-  tools: [],
+  tools: ['Read', 'Grep', 'Glob'],
   disallowedTools: ['mcp__*'],
-  maxTurns: 1,
-  maxBudgetUsd: 0.35,
+  maxTurns: 12,
+  maxBudgetUsd: 0.8,
   effort: 'low',
 }
 

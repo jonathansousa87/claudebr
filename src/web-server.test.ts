@@ -511,6 +511,7 @@ async function withServer(overrides: Partial<Parameters<typeof createWebServer>[
       startOrResumeThread: async () => 'codex-thread-test',
       runTurn: async () => codexTurn(''),
       close: () => undefined,
+      startReviewThread: async () => 'thread-revisao',
       startImplementationThread: async () => 'thread-implementacao',
       runImplementationTurn: async () => codexTurn('Implementação concluída.'),
     }),
@@ -651,15 +652,16 @@ describe('Claude and Codex consensus loop', () => {
     assert.equal(recorded.claudePolicies.length, 9)
     assert.deepEqual(result, { outcome: 'impasse', rounds: 10 })
     for (const policy of recorded.claudePolicies) {
-      assert.deepEqual(policy?.tools, [])
+      // Read-only eyes on the repository, and nothing that could change it.
+      assert.deepEqual(policy?.tools, ['Read', 'Grep', 'Glob'])
       assert.deepEqual(policy?.disallowedTools, ['mcp__*'])
       assert.equal(policy?.ephemeral, true)
-      assert.equal(policy?.maxTurns, 1)
+      assert.ok((policy?.maxTurns ?? 0) > 1)
       assert.equal(policy?.effort, 'low')
-      assert.ok((policy?.maxBudgetUsd ?? Infinity) <= 0.35)
-      // A one-turn, tool-free rebuttal has no use for CLAUDE.md, project
-      // settings or the Claude Code preset, and they cost more than the
-      // rebuttal itself.
+      assert.ok((policy?.maxBudgetUsd ?? Infinity) <= 0.8)
+      // A rebuttal has no use for CLAUDE.md, project settings or the Claude
+      // Code preset, and they cost more than the rebuttal itself. Read, Grep
+      // and Glob are built in and need none of them.
       assert.equal(policy?.harness, 'isolated')
       assert.match(String(policy?.systemPrompt), /engenheir/i)
     }
@@ -779,6 +781,7 @@ describe('Claude and Codex consensus loop', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -854,6 +857,7 @@ describe('Claude and Codex consensus loop', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -935,6 +939,7 @@ describe('Claude and Codex consensus loop', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -1305,9 +1310,17 @@ describe('codex implementation policy mapping', () => {
 describe('reviewers and the post-consensus gate', () => {
   // The preparation (call 0) and the re-debate preparation (call 3) carry the
   // plan block so the debate can actually close; the rest are plain texts.
-  async function reviewerServer(captured: CapturedTurn[]) {
+  async function reviewerServer(
+    captured: CapturedTurn[],
+    review?: {
+      onReviewTurn: (turn: { threadId: string; prompt: string; model?: string }) => void
+      wrote?: boolean
+    },
+  ) {
     let calls = 0
+    const store = new MemoryWorkflowSessionStore()
     const running = await withServer({
+      workflowStore: store,
       createQuery: scriptedQuery(() => {
         const call = calls++
         const text = call === 0 || call === 3 ? comPlano('Plano inicial.') : 'Resposta da rodada.'
@@ -1327,10 +1340,28 @@ describe('reviewers and the post-consensus gate', () => {
         probe: async () => ({ available: true }),
         listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
         startOrResumeThread: async () => 'thread-1',
-        runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
+        runTurn: async (threadId, prompt, _onEvent, _signal, model) => {
+          if (threadId === 'thread-revisao') {
+            review?.onReviewTurn({ threadId, prompt, model })
+            return codexTurn('Revisei o diff: a prova continua falhando.')
+          }
+          return codexTurn('Plano aprovado.\nCONSENSO: SIM')
+        },
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
-        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+        runImplementationTurn: async (_threadId, _prompt, onEvent) => {
+          if (review?.wrote !== false) {
+            onEvent({
+              type: 'activity',
+              name: 'apply_patch',
+              details: { changes: [{ path: 'src/web-server.ts' }] },
+              itemId: 'patch-1',
+              lifecycle: 'completed',
+            })
+          }
+          return codexTurn('Implementação concluída.')
+        },
       }),
     })
     for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -1338,7 +1369,7 @@ describe('reviewers and the post-consensus gate', () => {
       if (state.status !== 'checking') break
       await new Promise(resolveTick => setImmediate(resolveTick))
     }
-    return running
+    return { ...running, store }
   }
 
   const reviewersBody = [
@@ -1380,6 +1411,103 @@ describe('reviewers and the post-consensus gate', () => {
       assert.notEqual(captured[3]?.options.persistSession, false)
       assert.ok(events.some(event =>
         event.type === 'consensus' && event.phase === 'implementing'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  // The stage nobody had: everything that opines here opines on the *plan*,
+  // before a line exists. A run measured on this project ended with 350 green
+  // tests and a broken screen — the proof was never checked against the result.
+  test('a Codex model reviews what the implementer actually wrote', async () => {
+    const captured: CapturedTurn[] = []
+    const reviewTurns: Array<{ threadId: string; prompt: string; model?: string }> = []
+    const running = await reviewerServer(captured, {
+      onReviewTurn: turn => reviewTurns.push(turn),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          implementationReviewer: 'codex-reviewer',
+        },
+        event => {
+          if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
+          // The Codex is the implementer here: the fake reports a file change,
+          // which is what makes the review worth running.
+          const options = event.options as Array<{ providerLabel: string }>
+          return { option: options.findIndex(option => option.providerLabel === 'Codex') }
+        },
+      )
+
+      const started = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'started',
+      )
+      const result = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'result',
+      )
+      assert.ok(started, 'a revisão da implementação precisa ser anunciada')
+      assert.equal(started?.modelId, 'codex-reviewer')
+      assert.ok(result, 'o parecer precisa chegar ao cliente')
+      assert.match(String(result?.parecer), /revisei/i)
+
+      // It runs on a thread of its own, never the writable implementation one.
+      assert.equal(reviewTurns.length, 1)
+      assert.equal(reviewTurns[0]?.threadId, 'thread-revisao')
+      assert.equal(reviewTurns[0]?.model, 'codex-reviewer')
+      // And it is told to look at the working tree, not at the plan's prose.
+      assert.match(String(reviewTurns[0]?.prompt), /git diff/)
+      assert.match(String(reviewTurns[0]?.prompt), /PROVA:/)
+
+      // The parecer outlives the stream, like the implementation it judges.
+      const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+      const state = await running.store.loadConversation(conversationId)
+      assert.ok(
+        state?.events.some(
+          event => (event.payload as { type?: string }).type === 'implementation_review',
+        ),
+        'o parecer precisa ser persistido',
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  // Nothing on disk is nothing to review, and a review costs a Codex turn.
+  test('skips the review when the implementation changed no file', async () => {
+    const captured: CapturedTurn[] = []
+    const reviewTurns: Array<{ threadId: string; prompt: string; model?: string }> = []
+    const running = await reviewerServer(captured, {
+      onReviewTurn: turn => reviewTurns.push(turn),
+      wrote: false,
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          implementationReviewer: 'codex-reviewer',
+        },
+        event => {
+          if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
+          const options = event.options as Array<{ providerLabel: string }>
+          return { option: options.findIndex(option => option.providerLabel === 'Codex') }
+        },
+      )
+
+      assert.equal(reviewTurns.length, 0)
+      assert.equal(events.some(event => event.type === 'implementation_review'), false)
+      assert.ok(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementation_incomplete'))
     } finally {
       await running.close()
     }
@@ -1484,6 +1612,7 @@ describe('the non-consensus draft reaches an implementer only by explicit choice
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Ainda discordo.\nCONSENSO: NÃO'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -1553,6 +1682,7 @@ describe('the Codex implements on its own runtime', () => {
         startOrResumeThread: async () => 'thread-debate',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => {
           implementationThreads += 1
           return 'thread-implementacao'
@@ -1792,6 +1922,7 @@ describe('web server startup with a broken Codex', () => {
         startOrResumeThread: async () => 'codex-thread-1',
         runTurn: async () => codexTurn(''),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -2360,6 +2491,7 @@ describe('provider switching inside one conversation', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Acordado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -2698,6 +2830,7 @@ async function withConsensusServer(
         return codexTurn(codexVerdict)
       },
       close: () => undefined,
+      startReviewThread: async () => 'thread-revisao',
       startImplementationThread: async () => 'thread-implementacao',
       runImplementationTurn: async () => codexTurn('Implementação concluída.'),
     }),
@@ -2812,6 +2945,7 @@ describe('a round capped by its own policy degrades instead of failing the turn'
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -2986,6 +3120,7 @@ describe('the agreed plan waits for a chosen implementer', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -3235,8 +3370,34 @@ describe('prompt library cards stay out of translation and out of the textbox', 
   })
 })
 
-describe('consensus rebuttals run outside the project harness', () => {
-  test('drops settings sources and the Claude Code preset for a tool-free rebuttal', async () => {
+describe('consensus rebuttals can inspect the project', () => {
+  // A seat that only reads the plan cannot tell whether the plan matches the
+  // code. Measured here: a debate closed on a `PROVA:` line that already
+  // passed, because no seat could open a file to notice. The seat keeps the
+  // bare system prompt — the preset costs ~12.300 tokens per rebuttal and the
+  // debate has no use for CLAUDE.md or skills — but it gets read-only tools.
+  test('grants read-only tools and enough turns to use them', () => {
+    assert.deepEqual(CONSENSUS_REBUTTAL_POLICY.tools, ['Read', 'Grep', 'Glob'])
+    assert.deepEqual(CONSENSUS_REBUTTAL_POLICY.disallowedTools, ['mcp__*'])
+    // Reading is not writing and is not running: the seat judges the plan, it
+    // does not carry it out.
+    for (const forbidden of ['Edit', 'Write', 'Bash']) {
+      assert.ok(
+        !CONSENSUS_REBUTTAL_POLICY.tools.includes(forbidden),
+        `a réplica não pode receber ${forbidden}`,
+      )
+    }
+    // maxTurns 1 with tools is a seat that calls Read once and is cut off
+    // before it can answer.
+    assert.ok(CONSENSUS_REBUTTAL_POLICY.maxTurns > 1)
+    assert.equal(CONSENSUS_REBUTTAL_POLICY.effort, 'low')
+    // The prompt used to tell the seat it had no tools. Left in place, the
+    // model obeys the prompt and never opens a file.
+    assert.doesNotMatch(String(CONSENSUS_REBUTTAL_POLICY.systemPrompt), /não tem ferramentas/i)
+    assert.match(String(CONSENSUS_REBUTTAL_POLICY.systemPrompt), /somente leitura/i)
+  })
+
+  test('drops settings sources and the Claude Code preset', async () => {
     const captured: CapturedTurn[] = []
     const running = await withConsensusServer(captured, 'Ainda discordo.\nCONSENSO: NÃO')
     try {
@@ -3252,7 +3413,7 @@ describe('consensus rebuttals run outside the project harness', () => {
         assert.equal(typeof rebuttal.options.systemPrompt, 'string')
         assert.match(String(rebuttal.options.systemPrompt), /português/i)
         assert.deepEqual(rebuttal.options.settingSources, [])
-        assert.deepEqual(rebuttal.options.tools, [])
+        assert.deepEqual(rebuttal.options.tools, ['Read', 'Grep', 'Glob'])
         assert.equal(rebuttal.options.persistSession, false)
       }
     } finally {
@@ -3305,15 +3466,15 @@ describe('turn consumption is measurable', () => {
       const events = await running.run()
       const turn = events.find(event => event.type === 'usage' && event.scope === 'turn')
 
-      // preparação (o backstop de US$ 10,00) plus nine rebuttals (US$ 0,35 each).
-      assert.equal(Number((turn?.limitUsd as number).toFixed(2)), 13.15)
+      // preparação (o backstop de US$ 10,00) plus nine rebuttals (US$ 0,80 each).
+      assert.equal(Number((turn?.limitUsd as number).toFixed(2)), 17.2)
       assert.equal(Number((turn?.estimatedCostUsd as number).toFixed(2)), 4)
       assert.notEqual(turn?.estimatedCostUsd, turn?.limitUsd)
-      assert.match(String(turn?.text), /teto US\$ 13,15/)
+      assert.match(String(turn?.text), /teto US\$ 17,20/)
 
       const rounds = events.filter(event => event.type === 'usage' && event.scope === 'round')
       assert.equal(rounds[0]?.limitUsd, ROUND_LIMIT_CEILING.maxBudgetUsd)
-      assert.equal(rounds[1]?.limitUsd, 0.35)
+      assert.equal(rounds[1]?.limitUsd, 0.8)
       assert.equal(rounds[0]?.priced, true)
       assert.equal(turn?.unpricedRounds, 0)
     } finally {
@@ -3594,6 +3755,7 @@ describe('spending limits on every round', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-impl',
         runImplementationTurn: async () => codexTurn('Feito.'),
       }),
@@ -3644,6 +3806,7 @@ describe('spending limits on every round', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -3844,6 +4007,7 @@ describe('the Codex implementation is part of the durable log', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Plano aprovado.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async (
           _threadId: string,
@@ -3998,6 +4162,7 @@ describe('canonical synchronisation by sequence', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('De acordo.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Feito.'),
       }),
@@ -4239,6 +4404,7 @@ describe('an isolated round still reaches the route it was pointed at', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Discordo.'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('x'),
       }),
@@ -4391,6 +4557,7 @@ describe('each debate participant carries its own effort', () => {
           return codexTurn('Concordo.\nCONSENSO: SIM')
         },
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
@@ -4494,6 +4661,7 @@ describe('each debate participant carries its own effort', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn('Concordo.\nCONSENSO: SIM'),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-impl',
         runImplementationTurn: async () => codexTurn('Feito.'),
       }),
@@ -4624,6 +4792,7 @@ describe('the picked model is the one that opens the debate', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async () => codexTurn(codexOpening),
         close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
         startImplementationThread: async () => 'thread-implementacao',
         runImplementationTurn: async () => codexTurn('Implementação concluída.'),
       }),
