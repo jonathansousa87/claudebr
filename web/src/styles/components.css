@@ -114,15 +114,17 @@
   min-width: 0;
   padding: 4px 8px;
   font-size: 12.5px;
+  text-align: center;
   color: var(--text-secondary);
   background: transparent;
   border: 0;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.tabs-trigger:hover { color: var(--text-primary); background: rgba(255, 255, 255, 0.03); }
+.tabs-trigger:hover { color: var(--text-primary); }
+/* Hover só em aba não ativa: a selecionada não muda ao passar o mouse. */
+.tabs-trigger:not([data-state='active']):hover { background: var(--bg-hover); }
 .tabs-trigger[data-state='active'] {
-  background: rgba(255, 255, 255, 0.05);
   color: var(--text-primary);
   background: var(--bg-active);
 }
@@ -136,7 +138,7 @@
   padding: 7px 10px;
   font-size: 13px;
   color: var(--text-primary);
-  background: var(--bg-active);
+
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
 }
@@ -156,7 +158,7 @@
 }
 .scroll-area-thumb {
   width: 5px;
-  background: var(--bg-active);
+
   border-radius: 3px;
 }
 
@@ -418,7 +420,7 @@
   padding: 0 16px;
   font-size: 14px;
   color: var(--text-primary);
-  background: var(--bg-active);
+
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
   cursor: pointer;
