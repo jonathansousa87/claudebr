@@ -816,12 +816,13 @@ export function App() {
         }}
       />
 
+      {leftCollapsed && (
+        <div className="app-left-reopen" onClick={() => setLeftCollapsed(false)} title="Expandir ( [ )">
+          ›
+        </div>
+      )}
       <aside className={`app-left${sidebarOpen ? ' open' : ''}`} inert={narrow && !sidebarOpen}>
-        {leftCollapsed ? (
-          <div className="app-left-reopen" onClick={() => setLeftCollapsed(false)} title="Expandir ( [ )">
-            ›
-          </div>
-        ) : (
+        {!leftCollapsed && (
           <button
             className="collapse-button collapse-button-left"
             type="button"
@@ -1034,14 +1035,15 @@ export function App() {
         </div>
       </main>
 
+      {rightCollapsed && (
+        <div className="app-right-reopen" onClick={() => setRightCollapsed(false)} title="Expandir ( ] )">
+          ‹
+        </div>
+      )}
       <aside
         className={`app-right${narrow ? (rightDrawerOpen ? ' open' : '') : rightCollapsed ? '' : ' open'}`}
       >
-        {rightCollapsed ? (
-          <div className="app-right-reopen" onClick={() => setRightCollapsed(false)} title="Expandir ( ] )">
-            ‹
-          </div>
-        ) : (
+        {!rightCollapsed && (
           <button
             className="collapse-button collapse-button-right"
             type="button"

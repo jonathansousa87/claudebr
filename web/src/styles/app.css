@@ -1556,7 +1556,7 @@ button {
 
 .composer-field > span {
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -1619,7 +1619,7 @@ button {
 }
 
 .composer-hint {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -1787,7 +1787,7 @@ button {
 .prompt-library header span {
   display: block;
   margin-top: 2px;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -1830,7 +1830,7 @@ button {
 }
 
 .prompt-template span {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
   line-height: 1.35;
 }
@@ -1854,7 +1854,7 @@ button {
 }
 
 .skills-library-header span {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 

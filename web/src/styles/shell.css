@@ -112,7 +112,7 @@
 }
 .topbar-session:hover { background: var(--bg-hover); }
 .topbar-session .indicator-label {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.1em;
   color: var(--text-muted);
   flex-shrink: 0;
@@ -194,14 +194,14 @@
   gap: 5px;
 }
 .topbar-metric .meta-label {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.1em;
 }
 .topbar-metric-value {
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 13px;
 }
 .kbd-hint {
   display: inline-flex;
@@ -245,8 +245,8 @@
   top: 50%;
   right: 0;
   transform: translateY(-50%);
-  width: 8px;
-  height: 48px;
+  width: 16px;
+  height: 64px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -257,11 +257,12 @@
   border-radius: 4px 0 0 4px;
   cursor: pointer;
   transition: background 120ms, color 120ms;
-  font-size: 11px;
+  font-size: 14px;
   opacity: 0;
 }
 .app-shell.left-collapsed .app-left-reopen {
   opacity: 1;
+  border-color: var(--line-strong);
 }
 .app-left-reopen:hover {
   color: var(--text-primary);
@@ -273,8 +274,8 @@
   top: 50%;
   left: 0;
   transform: translateY(-50%);
-  width: 8px;
-  height: 48px;
+  width: 16px;
+  height: 64px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -290,6 +291,7 @@
 }
 .app-shell.right-collapsed .app-right-reopen {
   opacity: 1;
+  border-color: var(--line-strong);
 }
 .app-right-reopen:hover {
   color: var(--text-primary);
@@ -308,7 +310,7 @@
   scrollbar-width: thin;
 }
 .left-section-label {
-  font-size: 11.5px;
+  font-size: 12.5px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--text-muted);
@@ -393,7 +395,7 @@
   grid-template-columns: auto 1fr;
   gap: 2px 12px;
   padding: 10px 0 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 .orchestration-meta dt { letter-spacing: 0.1em; }
@@ -405,7 +407,7 @@
 }
 .live-unavailable-note {
   margin-top: 10px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-muted);
 }
 

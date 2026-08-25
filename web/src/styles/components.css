@@ -308,7 +308,7 @@
 }
 .participant-card-label {
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 12.5px;
+  font-size: 13.5px;
   letter-spacing: 0.02em;
   color: var(--text-primary);
 }
