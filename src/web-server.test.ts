@@ -2714,6 +2714,81 @@ describe('provider switching inside one conversation', () => {
     }
   })
 
+  test('rotates an over-limit technical session when compact can no longer reach the model', async () => {
+    const overflow =
+      'API Error: 400 Request requires approximately 1017260 tokens, but the largest known context limit in this combo is 1000000 tokens. Reduce or compact the request context.'
+    let script: Array<Record<string, unknown>> = [
+      assistantText('sess-gateway-full', 'trabalho acumulado'),
+      successResult('sess-gateway-full'),
+    ]
+    const running = await withSwitchingServer(() => script)
+    try {
+      const first = await running
+        .turn({ prompt: 'tarefa longa', providerId: 'implementer', modelId: 'deepseek' })
+        .then(readStream)
+      const conversationId = String(first.find(event => event.type === 'done')?.conversationId)
+
+      script = [
+        {
+          type: 'system',
+          subtype: 'status',
+          session_id: 'sess-gateway-full',
+          uuid: 'compact-status',
+          status: null,
+          compact_result: 'failed',
+          compact_error: overflow,
+        },
+        {
+          type: 'result',
+          subtype: 'error_during_execution',
+          session_id: 'sess-gateway-full',
+          uuid: 'compact-result',
+          is_error: true,
+          num_turns: 1,
+          stop_reason: null,
+          total_cost_usd: 0,
+          usage: {
+            input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 0,
+          },
+          modelUsage: {},
+          permission_denials: [],
+          errors: [overflow],
+        },
+      ]
+      const compact = await running
+        .turn({ prompt: '/compact', providerId: 'implementer', modelId: 'deepseek' })
+        .then(readStream)
+
+      const afterRecovery = await running.store.loadConversation(conversationId)
+      const gateway = afterRecovery?.legs.find(leg => leg.providerId === 'implementer')
+      assert.equal(gateway?.sessionId, undefined, 'a sessão acima do limite não pode ser retomada')
+      assert.equal(gateway?.syncedThroughSeq, 0, 'a nova sessão precisa receber um handoff limitado')
+      assert.equal(compact.some(event => event.type === 'provider_failure'), false)
+      assert.ok(
+        compact.some(event => event.type === 'compaction' && event.phase === 'recovered'),
+        'a interface precisa explicar que a perna técnica foi renovada',
+      )
+
+      script = [assistantText('sess-gateway-fresh', 'continuei'), successResult('sess-gateway-fresh')]
+      await running
+        .turn({ prompt: 'continue', providerId: 'implementer', modelId: 'deepseek' })
+        .then(readStream)
+
+      assert.equal(running.captured[2]?.options.resume, undefined)
+      assert.match(await capturedPromptText(running.captured[2]), /CONTEXTO TRANSFERIDO/)
+      const finalState = await running.store.loadConversation(conversationId)
+      assert.equal(
+        finalState?.legs.find(leg => leg.providerId === 'implementer')?.sessionId,
+        'sess-gateway-fresh',
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
   test('does not advance the cursor when the target never generates tokens', async () => {
     let script: Array<Record<string, unknown>> = [
       assistantText('sess-primary', 'resposta'),

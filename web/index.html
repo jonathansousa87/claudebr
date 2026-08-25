@@ -4,79 +4,99 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>claudebr</title>
-    <link rel="stylesheet" href="/app.css?v=4" />
+    <title>Consenso · Multi-Agent Workspace</title>
+    <link rel="stylesheet" href="/app.css?v=5" />
   </head>
   <body>
     <div class="drawer-scrim" id="drawer-scrim" hidden></div>
 
     <div class="shell" id="shell">
+      <!-- Activity Rail (Technical & Compact) -->
       <aside class="sidebar" id="sidebar">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">C</div>
-          <div>
-            <strong>Claude(Kiro)</strong>
-            <span>Claude Code em português</span>
+          <div class="brand-info">
+            <strong>Consenso</strong>
+            <span>Multi-Agent Workspace</span>
           </div>
         </div>
 
+        <!-- Project Tools Rail -->
+        <section class="side-section project-tools-section">
+          <div class="section-label">Ferramentas</div>
+          <div class="tools-grid">
+            <button class="project-tool-button" id="impeccable-button" type="button" title="Impeccable Design System">
+              <span class="project-tool-icon" aria-hidden="true">✦</span>
+              <span class="tool-text">
+                <strong>Impeccable</strong>
+                <small id="impeccable-status">Verificando…</small>
+              </span>
+            </button>
+            <button class="project-tool-button" id="provider-models-button" type="button" title="Modelos do OmniRoute">
+              <span class="project-tool-icon" aria-hidden="true">⇄</span>
+              <span class="tool-text">
+                <strong>OmniRoute</strong>
+                <small id="provider-models-status">Modelos locais</small>
+              </span>
+            </button>
+            <button class="project-tool-button" id="code-graph-button" type="button" aria-controls="code-graph-panel" aria-expanded="false" title="Mapa do código (MCP)">
+              <span class="project-tool-icon graph-tool-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <circle cx="6" cy="7" r="2.25"></circle>
+                  <circle cx="18" cy="6" r="2.25"></circle>
+                  <circle cx="16" cy="18" r="2.25"></circle>
+                  <path d="M8.2 6.8 15.7 6M7.4 8.9l7.1 7.1M17.7 8.2l-1.2 7.5"></path>
+                </svg>
+              </span>
+              <span class="tool-text">
+                <strong>Mapa do código</strong>
+                <small id="code-graph-status">Análise de impacto</small>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Context Ledger -->
+        <section class="side-section context-ledger-section" id="context-ledger-section">
+          <div class="section-heading">
+            <div class="section-label">Context Ledger</div>
+          </div>
+          <div class="context-ledger-container" id="context-ledger-container">
+            <p class="context-ledger-empty" id="context-ledger-empty">Nenhum contexto registrado nesta conversa ainda.</p>
+            <div class="context-ledger-groups hidden" id="context-ledger-groups"></div>
+          </div>
+        </section>
+
+        <!-- Commands Rail Section -->
         <section class="side-section commands-section">
           <div class="section-heading">
-            <div class="section-label" id="command-section-label">Comandos do Claude</div>
+            <div class="section-label" id="command-section-label">Comandos</div>
             <span class="count" id="command-count">0</span>
           </div>
           <label class="sr-only" for="command-search">Buscar comando</label>
-          <input
-            class="command-search"
-            id="command-search"
-            type="search"
-            placeholder="Buscar /comando"
-            autocomplete="off"
-          />
+          <div class="search-wrap">
+            <input
+              class="command-search"
+              id="command-search"
+              type="search"
+              placeholder="Filtrar /comando"
+              autocomplete="off"
+            />
+          </div>
           <div class="command-list" id="command-list">
             <p class="empty-note">Os comandos aparecem ao iniciar a primeira conversa.</p>
           </div>
         </section>
 
-        <section class="side-section project-tools-section">
-          <div class="section-label">Ferramentas do projeto</div>
-          <button class="project-tool-button" id="impeccable-button" type="button">
-            <span class="project-tool-icon" aria-hidden="true">✦</span>
-            <span>
-              <strong>Impeccable</strong>
-              <small id="impeccable-status">Verificando…</small>
-            </span>
-          </button>
-          <button class="project-tool-button" id="provider-models-button" type="button">
-            <span class="project-tool-icon" aria-hidden="true">⇄</span>
-            <span>
-              <strong>Modelos do OmniRoute</strong>
-              <small id="provider-models-status">Gerenciar registro local</small>
-            </span>
-          </button>
-          <button class="project-tool-button" id="code-graph-button" type="button" aria-controls="code-graph-panel" aria-expanded="false">
-            <span class="project-tool-icon graph-tool-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none">
-                <circle cx="6" cy="7" r="2.25"></circle>
-                <circle cx="18" cy="6" r="2.25"></circle>
-                <circle cx="16" cy="18" r="2.25"></circle>
-                <path d="M8.2 6.8 15.7 6M7.4 8.9l7.1 7.1M17.7 8.2l-1.2 7.5"></path>
-              </svg>
-            </span>
-            <span>
-              <strong>Mapa do código</strong>
-              <small id="code-graph-status">Abrir análise de impacto</small>
-            </span>
-          </button>
-        </section>
-
         <div class="privacy-note">
           <span class="status-dot" aria-hidden="true"></span>
-          Servidor local · entrada PT → EN
+          <span>Local runtime · PT → EN</span>
         </div>
       </aside>
 
+      <!-- Main Workspace -->
       <main class="main">
+        <!-- Compact Context Strip (Replacing Dashboard Header) -->
         <header class="topbar">
           <button
             class="icon-button mobile-only"
@@ -86,35 +106,52 @@
             aria-controls="sidebar"
             aria-expanded="false"
           >☰</button>
-          <div class="topbar-title">
-            <h1>Conversa</h1>
-            <p><span id="session-status" role="status">Pronto para começar</span><span class="codex-inline"> · Codex: <strong id="codex-status">verificando</strong></span></p>
-          </div>
-          <div class="session-context">
-            <button class="sessions-button" id="sessions-button" type="button">
-              <span>Sessão</span>
+
+          <!-- Left: Workspace Breadcrumb & Session Anchor -->
+          <div class="context-strip-primary">
+            <div class="project-indicator" title="Diretório de trabalho">
+              <span class="indicator-label">PROJETO</span>
+              <strong id="working-directory">—</strong>
+            </div>
+            <span class="strip-sep">/</span>
+            <button class="sessions-button" id="sessions-button" type="button" title="Histórico e troca de sessões">
+              <span class="indicator-label">SESSÃO</span>
               <strong id="active-session">Nova conversa</strong>
             </button>
-            <div class="context-item model-context">
-              <span>Execução ativa</span>
-              <strong id="active-model">Inicializando…</strong>
+            <span class="strip-sep">·</span>
+            <div class="session-state-badge">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span id="session-status" role="status">Pronto para começar</span>
             </div>
-            <div class="context-item next-turn-context">
-              <span>Próximo envio</span>
-              <strong id="next-turn">Assinatura Anthropic / Padrão</strong>
-            </div>
-            <div class="context-item mode-context">
-              <span>Modo ativo</span>
+          </div>
+
+          <!-- Right: Technical Execution & Runtime Strip -->
+          <div class="session-context">
+            <div class="context-meta-item mode-context">
+              <span class="meta-label">Permissão</span>
               <strong id="active-mode">⏵ Manual</strong>
             </div>
-            <div class="context-item project-context">
-              <span>Projeto</span>
-              <strong id="working-directory">—</strong>
+            <span class="strip-sep">·</span>
+            <div class="context-meta-item model-context">
+              <span class="meta-label">Execução</span>
+              <strong id="active-model">Inicializando…</strong>
+            </div>
+            <span class="strip-sep">·</span>
+            <div class="context-meta-item next-turn-context">
+              <span class="meta-label">Próximo</span>
+              <strong id="next-turn">Assinatura Anthropic / Padrão</strong>
+            </div>
+            <span class="strip-sep">·</span>
+            <div class="context-meta-item codex-context">
+              <span class="meta-label">Codex</span>
+              <strong id="codex-status">verificando</strong>
             </div>
           </div>
         </header>
 
+        <!-- Central Workstream & Composer Container -->
         <div class="workspace" id="workspace">
+          <!-- Workstream (Timeline / Activity / Consensus) -->
           <section
             class="conversation"
             id="conversation"
@@ -124,16 +161,32 @@
             aria-relevant="additions"
           >
             <div class="welcome" id="welcome">
-              <div class="welcome-symbol" aria-hidden="true">✦</div>
-              <h2>O que vamos construir?</h2>
+              <div class="welcome-badge">MULTI-AGENT WORKSPACE</div>
+              <h2>Engenharia Colaborativa com Agentes</h2>
               <p>
-                Escreva em português. Seu prompt é traduzido para inglês e o Claude responde
-                diretamente em português do Brasil. Use <strong>Ações</strong> para combinar
-                instruções prontas antes de enviar.
+                Debata estratégias, valide com evidências de código e alcance consenso técnico entre Claude e Codex em português.
               </p>
+              <div class="welcome-hints">
+                <div class="hint-card">
+                  <span class="hint-num">01</span>
+                  <strong>Planejar &amp; Investigar</strong>
+                  <span>Analisa repositório, grafo de símbolos e impacto antes de tocar arquivos.</span>
+                </div>
+                <div class="hint-card">
+                  <span class="hint-num">02</span>
+                  <strong>Debate de Consenso</strong>
+                  <span>Claude e Codex refinam o plano em rodadas de convergência técnica.</span>
+                </div>
+                <div class="hint-card">
+                  <span class="hint-num">03</span>
+                  <strong>Implementar &amp; Provar</strong>
+                  <span>Execução econômica com validação estrita e revisão de diffs.</span>
+                </div>
+              </div>
             </div>
           </section>
 
+          <!-- Floating Jump to bottom -->
           <button
             class="new-content-button"
             id="new-content-button"
@@ -144,125 +197,149 @@
             Novas mensagens <span aria-hidden="true">↓</span>
           </button>
 
+          <!-- AI Command Surface (Redesigned Composer) -->
           <footer class="composer-wrap">
+            <aside class="task-cost-banner hidden" id="task-cost-banner" aria-label="Custo por tarefa"></aside>
             <form class="composer" id="composer">
+              <!-- Attached Instructions & Skills Drawer -->
               <section
-                class="prompt-library"
+                class="prompt-library hidden"
                 id="prompt-library"
-                aria-label="Ações preparadas"
+                aria-label="Ações preparadas e Skills"
               >
                 <header>
                   <div>
-                    <strong>Ações preparadas</strong>
-                    <span>Anexe uma instrução ao envio, sem editar o texto da mensagem.</span>
+                    <strong>Ações Preparadas &amp; Skills de Engenharia</strong>
+                    <span>Anexe instruções padronizadas ou ative skills por etapa de fluxo.</span>
                   </div>
                 </header>
                 <p class="prompt-library-status" id="prompt-library-status" role="status"></p>
               </section>
+
+              <!-- Active Chips & Attachments -->
               <div class="instruction-list hidden" id="instruction-list"></div>
               <div class="attachment-list hidden" id="attachment-list"></div>
-              <label class="sr-only" for="prompt">Mensagem para o Claude</label>
-              <textarea
-                id="prompt"
-                rows="1"
-                placeholder="Envie uma mensagem ou digite / para ver comandos…"
-                autocomplete="off"
-              ></textarea>
-              <div class="composer-controls">
-                <label class="composer-field composer-model">
-                  <span>Modelo</span>
-                  <select id="model-select">
-                    <option value="">Padrão do settings.json</option>
-                  </select>
-                </label>
-                <label class="composer-field composer-mode">
-                  <span>Modo</span>
-                  <select id="permission-mode-select">
-                    <option value="default">⏵ Manual</option>
-                    <option value="acceptEdits">⏵⏵ Aceitar edições</option>
-                    <option value="plan">⏸ Planejamento</option>
-                    <option value="auto">⏵⏵ Automático</option>
-                  </select>
-                </label>
-                <label class="composer-field composer-effort">
-                  <span>Esforço</span>
-                  <select id="effort-select"></select>
-                </label>
-                <label class="composer-field composer-consensus">
-                  <span>Agentes</span>
-                  <select id="consensus-select">
-                    <option value="on">Claude + Codex</option>
-                    <option value="off">Somente Claude</option>
-                  </select>
-                </label>
-                <label class="composer-field composer-consensus">
-                  <span>Prova do plano</span>
-                  <select id="ground-proof-select">
-                    <option value="off">Não executar</option>
-                    <option value="on">Executar antes de fechar</option>
-                  </select>
-                </label>
+
+              <!-- Main Textarea -->
+              <div class="composer-input-row">
+                <label class="sr-only" for="prompt">Mensagem ou instrução técnica</label>
+                <textarea
+                  id="prompt"
+                  rows="1"
+                  placeholder="Instrua o Consenso ou digite / para ver comandos…"
+                  autocomplete="off"
+                ></textarea>
               </div>
+
+              <!-- Primary Inline Controls Bar -->
+              <div class="composer-controls-bar">
+                <div class="composer-controls">
+                  <!-- Model Selector -->
+                  <label class="composer-field composer-model">
+                    <span>Modelo</span>
+                    <select id="model-select">
+                      <option value="">Padrão do settings.json</option>
+                    </select>
+                  </label>
+
+                  <!-- Permission Mode -->
+                  <label class="composer-field composer-mode">
+                    <span>Permissão</span>
+                    <select id="permission-mode-select">
+                      <option value="default">⏵ Manual</option>
+                      <option value="acceptEdits">⏵⏵ Aceitar edições</option>
+                      <option value="plan">⏸ Só planejar (SDK)</option>
+                      <option value="auto">⏵⏵ Automático</option>
+                    </select>
+                  </label>
+
+                  <!-- Effort Selector -->
+                  <label class="composer-field composer-effort">
+                    <span>Esforço</span>
+                    <select id="effort-select"></select>
+                  </label>
+
+                  <!-- Mode Selector -->
+                  <label class="composer-field composer-mode-select">
+                    <span>Modo</span>
+                    <select id="mode-select">
+                      <option value="chat">Chat</option>
+                      <option value="planning">Planejamento</option>
+                      <option value="consensus">Consenso</option>
+                    </select>
+                  </label>
+
+                  <!-- Ground Plan Proof -->
+                  <label class="composer-field composer-consensus">
+                    <span>Prova do plano</span>
+                    <select id="ground-proof-select">
+                      <option value="off">Não executar</option>
+                      <option value="on">Executar antes de fechar</option>
+                    </select>
+                  </label>
+                </div>
+
+                <!-- Secondary Toggles & Action Bar -->
+                <div class="composer-actions">
+                  <button
+                    class="attach-button prompt-library-button"
+                    id="prompt-library-button"
+                    type="button"
+                    aria-controls="prompt-library"
+                    aria-expanded="false"
+                    title="Ações e Skills por etapa"
+                  >
+                    <span class="btn-icon">✦</span>
+                    <span>Ações</span>
+                  </button>
+
+                  <button class="attach-button" id="attach-button" type="button" title="Anexar arquivos">
+                    <span aria-hidden="true" class="btn-icon">＋</span><span class="attach-label">Arquivo</span>
+                  </button>
+                  <input
+                    class="hidden"
+                    id="file-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.markdown,.json,.jsonl,.yaml,.yml,.xml,.csv,.tsv,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.kt,.kts,.go,.rs,.c,.h,.cpp,.hpp,.cs,.php,.rb,.swift,.scala,.sh,.bash,.zsh,.ps1,.bat,.cmd,.sql,.html,.htm,.css,.scss,.less,.vue,.svelte,.toml,.ini,.cfg,.conf,.properties,.gradle,.graphql,.gql,.proto,.log,.diff,.patch,.env"
+                    multiple
+                  />
+
+                  <span class="composer-hint">
+                    Enter envia · Shift+Enter quebra linha ·
+                    <strong id="billing-hint">Cobrança: Assinatura Anthropic</strong>
+                  </span>
+
+                  <button class="send-button" id="send-button" type="submit" aria-label="Enviar">
+                    <span>Enviar</span><span aria-hidden="true" class="send-icon">↑</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Contextual Participants & Reviewers Drawer -->
               <fieldset class="composer-controls composer-review" id="participants-section">
                 <legend>Quem debate o plano</legend>
-                <label class="composer-field composer-reviewer">
-                  <span>Participante 1</span>
-                  <select id="reviewer-1-select">
-                    <option value="">Nenhum</option>
-                  </select>
-                </label>
-                <label class="composer-field composer-effort">
-                  <span>Esforço 1</span>
-                  <select id="participant-1-effort"></select>
-                </label>
-                <label class="composer-field composer-reviewer">
-                  <span>Participante 2</span>
-                  <select id="reviewer-2-select">
-                    <option value="">Nenhum</option>
-                  </select>
-                </label>
-                <label class="composer-field composer-effort">
-                  <span>Esforço 2</span>
-                  <select id="participant-2-effort"></select>
-                </label>
-                <label class="composer-field composer-reviewer">
-                  <span>Revisa o que foi implementado</span>
-                  <select id="implementation-reviewer-select">
-                    <option value="">Nenhum</option>
-                  </select>
-                </label>
+                <div class="participant-list-container">
+                  <div class="participant-list" id="participant-list"></div>
+                  <div class="participant-footer-bar">
+                    <button class="participant-add-button" id="add-participant-button" type="button">
+                      <span>＋ Adicionar participante</span>
+                    </button>
+                    <p class="participant-role-hint">Quem <strong>opina</strong> julga pelo texto que recebeu. Quem <strong>lê o código</strong> abre o projeto — traz evidência melhor e custa mais.</p>
+                  </div>
+                </div>
+                <div class="implementation-reviewer-row">
+                  <label class="composer-field composer-reviewer">
+                    <span>Revisa o que foi implementado</span>
+                    <select id="implementation-reviewer-select">
+                      <option value="">Nenhum</option>
+                    </select>
+                  </label>
+                </div>
               </fieldset>
-              <div class="composer-actions">
-                <button
-                  class="attach-button prompt-library-button"
-                  id="prompt-library-button"
-                  type="button"
-                  aria-controls="prompt-library"
-                  aria-expanded="true"
-                >
-                  <span>Ações</span>
-                </button>
-                <button class="attach-button" id="attach-button" type="button" title="Anexar arquivos">
-                  <span aria-hidden="true">＋</span><span class="attach-label">Arquivo</span>
-                </button>
-                <input
-                  class="hidden"
-                  id="file-input"
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.markdown,.json,.jsonl,.yaml,.yml,.xml,.csv,.tsv,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.kt,.kts,.go,.rs,.c,.h,.cpp,.hpp,.cs,.php,.rb,.swift,.scala,.sh,.bash,.zsh,.ps1,.bat,.cmd,.sql,.html,.htm,.css,.scss,.less,.vue,.svelte,.toml,.ini,.cfg,.conf,.properties,.gradle,.graphql,.gql,.proto,.log,.diff,.patch,.env"
-                  multiple
-                />
-                <span class="composer-hint">
-                  Enter envia · Shift+Enter quebra linha ·
-                  <strong id="billing-hint">Cobrança: Assinatura Anthropic</strong>
-                </span>
-                <button class="send-button" id="send-button" type="submit" aria-label="Enviar">
-                  <span>Enviar</span><span aria-hidden="true">↑</span>
-                </button>
-              </div>
             </form>
           </footer>
 
+          <!-- Code Review Graph Side Panel -->
           <aside class="code-graph-panel" id="code-graph-panel" aria-label="Mapa do código" aria-hidden="true">
             <header class="graph-panel-heading">
               <div>
@@ -283,10 +360,12 @@
       </main>
     </div>
 
+    <!-- Modal System -->
     <div class="modal-backdrop hidden" id="modal-backdrop">
       <section class="modal" id="modal" role="dialog" aria-modal="true"></section>
     </div>
 
+    <!-- Typing Indicator Template -->
     <template id="typing-template">
       <div class="message-row assistant-row typing-row">
         <div class="avatar" aria-hidden="true">C</div>
@@ -294,6 +373,6 @@
       </div>
     </template>
 
-    <script type="module" src="/app.js?v=4"></script>
+    <script type="module" src="/app.js?v=5"></script>
   </body>
 </html>

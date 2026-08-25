@@ -66,12 +66,8 @@ describe('assets web', () => {
     for (const id of [
       'model-select',
       'permission-mode-select',
-      'consensus-select',
+      'mode-select',
       'effort-select',
-      'reviewer-1-select',
-      'reviewer-2-select',
-      'participant-1-effort',
-      'participant-2-effort',
       'implementation-reviewer-select',
       'ground-proof-select',
     ]) {
@@ -82,6 +78,10 @@ describe('assets web', () => {
         `o seletor #${id} precisa de um rótulo textual`,
       )
     }
+    // Os campos dinâmicos de participante mantêm rótulos acessíveis ao serem criados
+    assert.match(script, /modelSpan\.textContent = 'Modelo'/)
+    assert.match(script, /effortSpan\.textContent = 'Esforço'/)
+    assert.match(script, /roleSpan\.textContent = 'Papel'/)
     // `display: none` remove o rótulo da árvore de acessibilidade; no mobile ele
     // deve sair da tela sem sair da semântica.
     assert.doesNotMatch(
@@ -91,12 +91,11 @@ describe('assets web', () => {
     )
   })
 
-  // Effort belongs to the model, and each seat holds a different one. With a
-  // single control the participants ran at whatever the opening model was set
-  // to — there was no way to say "debate at low, implement at high".
-  test('cada participante do debate escolhe o próprio esforço', () => {
-    assert.match(html, /id="participant-1-effort"/)
-    assert.match(html, /id="participant-2-effort"/)
+  // Effort belongs to the model, and each participant holds a different one.
+  test('cada participante do debate escolhe o próprio esforço e papel dinamicamente', () => {
+    assert.match(script, /participant-model-select/)
+    assert.match(script, /participant-effort-select/)
+    assert.match(script, /participant-role-select/)
   })
 
   test('a permissão destaca a concessão de menor alcance', () => {
@@ -286,8 +285,14 @@ describe('seletor agrupado de provedor e modelo', () => {
   test('a implementação automática atualiza modelo e desliga o consenso na interface', () => {
     const handler = script.slice(script.indexOf("else if (event.type === 'consensus')"), script.indexOf("else if (event.type === 'compaction')"))
     assert.match(handler, /event\.phase === 'implementing'/)
-    assert.match(handler, /elements\.consensus\.value = 'off'/)
+    assert.match(handler, /elements\.mode\.value = 'chat'/)
     assert.match(handler, /modelValue\(event\.providerId, event\.modelId\)/)
+  })
+
+  test('explica quando a compactação recupera a conversa renovando a sessão técnica', () => {
+    assert.match(script, /event\.phase === 'recovered'/)
+    assert.match(script, /Contexto renovado/)
+    assert.match(script, /Envie a próxima mensagem para continuar/)
   })
 
   test('o evento de transferência é renderizado também ao retomar o histórico', () => {
@@ -347,6 +352,19 @@ describe('Codex activity cards', () => {
 })
 
 describe('composer wording and grouping', () => {
+  test('o seletor de modo substitui o consenso e mantém o valor plan do modo de permissão', () => {
+    assert.match(html, /id="mode-select"/)
+    const modeSelect = html.slice(html.indexOf('id="mode-select"'), html.indexOf('</select>', html.indexOf('id="mode-select"')))
+    assert.match(modeSelect, /value="chat"/)
+    assert.match(modeSelect, /value="planning"/)
+    assert.match(modeSelect, /value="consensus"/)
+    assert.equal(html.includes('id="consensus-select"'), false, '#consensus-select não pode mais existir')
+    const permSelect = html.slice(html.indexOf('id="permission-mode-select"'), html.indexOf('</select>', html.indexOf('id="permission-mode-select"')))
+    assert.match(permSelect, /value="plan">[^<]*Só planejar \(SDK\)/, 'o rótulo do plan deve ser renomeado mantendo value="plan"')
+    assert.match(script, /mode:\s*elements\.mode\.value/)
+    assert.match(script, /consensus:\s*elements\.mode\.value\s*!==\s*'chat'/)
+  })
+
   // The model selector already names the participant that opens, so a separate
   // "who starts" control carried the same bit and could contradict it.
   test('there is no second control for a decision the model list already makes', () => {
@@ -375,21 +393,35 @@ describe('composer wording and grouping', () => {
     assert.equal(script.includes('elements.codexEffort'), false)
   })
 
-  test('the participants are picked in their own section, from the same list', () => {
+  test('a lista de participantes gerencia de 0 a 4 participantes com papel e esforço', () => {
     assert.match(html, /<legend>Quem debate o plano<\/legend>/)
     const section = html.slice(html.indexOf('Quem debate o plano'))
     const end = section.indexOf('</fieldset>')
     assert.ok(end > 0, 'a seção precisa ser um fieldset fechado')
     const body = section.slice(0, end)
-    assert.match(body, /id="reviewer-1-select"/)
-    assert.match(body, /id="reviewer-2-select"/)
+    assert.match(body, /id="participant-list"/)
+    assert.match(body, /id="add-participant-button"/)
+    assert.match(body, /Quem <strong>opina<\/strong> julga pelo texto que recebeu\. Quem <strong>lê o código<\/strong> abre o projeto/)
 
-    const start = script.indexOf('function renderReviewerOptions')
-    assert.ok(start > 0, 'renderReviewerOptions precisa existir')
-    assert.match(script.slice(start, start + 2_000), /modelValue\('codex'/)
-    // Each slot sends the model it holds together with the level picked for it.
-    assert.match(script, /participants: participantSlots\(\)/)
-    assert.match(script, /slot\.effort\.value \? \{ effort: slot\.effort\.value \}/)
+    // Prova U2:
+    // 1. A lista começa com zero participantes
+    assert.match(html, /<div class="participant-list" id="participant-list"><\/div>/)
+
+    // 2. O botão de adicionar cria uma linha com os três seletores (modelo, esforço, papel)
+    assert.match(script, /createParticipantRow/)
+    assert.match(script, /participant-model-select/)
+    assert.match(script, /participant-effort-select/)
+    assert.match(script, /participant-role-select/)
+
+    // 3. O primeiro nasce repo e o segundo opinion
+    assert.match(script, /currentCount === 0 \? 'repo' : 'opinion'/)
+
+    // 4. O quinto botão de adicionar fica desabilitado (MAX_PARTICIPANTS = 4)
+    assert.match(script, /MAX_PARTICIPANTS = 4/)
+    assert.match(script, /elements\.addParticipantButton\.disabled = !enabled \|\| \(elements\.participantList\?\.children\.length \?\? 0\) >= MAX_PARTICIPANTS/)
+
+    // 5. Payload do turno inclui access
+    assert.match(script, /access: slot\.role\.value \|\| 'opinion'/)
   })
 
   // Every other opinion this composer collects is about the plan. This one is
@@ -405,17 +437,12 @@ describe('composer wording and grouping', () => {
     assert.match(script.slice(start, start + 1_200), /codexModels/)
   })
 
-  // "Quem debate" e "quem revisa" são escolhas de configuração, não de mensagem:
-  // reescolher os três a cada recarga é como perdê-los. O esforço já era
-  // lembrado; o modelo a que ele pertence, não.
   test('os assentos escolhidos sobrevivem a uma recarga', () => {
-    assert.match(script, /claudebr:participant-1/)
-    assert.match(script, /claudebr:participant-2/)
+    assert.match(script, /claudebr:participants/)
     assert.match(script, /claudebr:implementation-reviewer/)
     const start = script.indexOf('function restoreSeatChoices')
     assert.ok(start > 0, 'restoreSeatChoices precisa existir')
     assert.match(script.slice(start, start + 900), /localStorage\.getItem/)
-    assert.match(script, /rememberSeatChoice\(/)
   })
 })
 
@@ -507,3 +534,73 @@ describe('consumption card', () => {
     assert.equal(body.includes('event.costUsd'), false)
   })
 })
+
+describe('painel de contexto da conversa (U3)', () => {
+  test('a seção de contexto da conversa existe na barra lateral', () => {
+    assert.match(html, /id="context-ledger-section"/)
+    assert.match(html, /id="context-ledger-container"/)
+    assert.match(html, /id="context-ledger-empty"/)
+    assert.match(html, /id="context-ledger-groups"/)
+  })
+
+  test('o estado vazio aparece sem nenhum evento', () => {
+    assert.match(html, /Nenhum contexto registrado nesta conversa ainda\./)
+  })
+
+  test('um context_ledger com uma entrada de cada kind renderiza os cinco grupos na ordem correta', () => {
+    const start = script.indexOf('const CONTEXT_LEDGER_KINDS =')
+    assert.ok(start > 0, 'CONTEXT_LEDGER_KINDS precisa existir')
+    const body = script.slice(start, start + 800)
+
+    // Agrupada por kind, nesta ordem, com estes rótulos:
+    // invariant -> Invariantes
+    // decision -> Decisões vigentes
+    // frozen -> Partes congeladas
+    // refuted -> Já refutado
+    // next-step -> Próximos passos
+    assert.match(body, /kind:\s*'invariant',\s*label:\s*'Invariantes'/)
+    assert.match(body, /kind:\s*'decision',\s*label:\s*'Decisões vigentes'/)
+    assert.match(body, /kind:\s*'frozen',\s*label:\s*'Partes congeladas'/)
+    assert.match(body, /kind:\s*'refuted',\s*label:\s*'Já refutado'/)
+    assert.match(body, /kind:\s*'next-step',\s*label:\s*'Próximos passos'/)
+
+    assert.match(script, /updateContextLedger/)
+    assert.match(script, /a\.superseded \? 1 : -1/)
+  })
+})
+
+describe('custo por tarefa (U4)', () => {
+  test('a faixa de fechamento de custo por tarefa existe no DOM', () => {
+    assert.match(html, /id="task-cost-banner"/)
+  })
+
+  test('um turno sem task_cost mostra o texto de indisponibilidade', () => {
+    assert.match(script, /Custo por tarefa disponível a partir da próxima versão do servidor\./)
+    assert.match(script, /showTaskCostUnavailable/)
+  })
+
+  test('um task_cost com unpricedRounds diz quantas rodadas ficaram sem custo estimável', () => {
+    const start = script.indexOf('function renderTaskCost')
+    assert.ok(start > 0, 'renderTaskCost precisa existir')
+    const body = script.slice(start, start + 2_500)
+
+    assert.match(body, /unpricedRounds/)
+    assert.match(body, /sem custo estimável/)
+  })
+})
+
+describe('skills selecionáveis (U5)', () => {
+  test('as skills declaram agrupamento por etapa com os 5 rótulos', () => {
+    assert.match(promptLibrarySource, /Pesquisa/)
+    assert.match(promptLibrarySource, /Planejamento/)
+    assert.match(promptLibrarySource, /Implementação/)
+    assert.match(promptLibrarySource, /Revisão/)
+    assert.match(promptLibrarySource, /Investigação/)
+  })
+
+  test('ligar uma skill inclui seu id em skills no corpo do envio', () => {
+    assert.match(promptLibrarySource, /selectedSkillIds/)
+    assert.match(script, /skills:\s*sentSkills/)
+  })
+})
+

@@ -33,13 +33,17 @@ const elements = {
   providerModelsStatus: document.querySelector('#provider-models-status'),
   permissionMode: document.querySelector('#permission-mode-select'),
   effort: document.querySelector('#effort-select'),
-  consensus: document.querySelector('#consensus-select'),
+  mode: document.querySelector('#mode-select'),
   groundProof: document.querySelector('#ground-proof-select'),
-  reviewer1: document.querySelector('#reviewer-1-select'),
-  reviewer2: document.querySelector('#reviewer-2-select'),
+  groundProofLabel: document.querySelector('#ground-proof-select')?.closest('label'),
+  participantsSection: document.querySelector('#participants-section'),
+  participantList: document.querySelector('#participant-list'),
+  addParticipantButton: document.querySelector('#add-participant-button'),
   implementationReviewer: document.querySelector('#implementation-reviewer-select'),
-  participant1Effort: document.querySelector('#participant-1-effort'),
-  participant2Effort: document.querySelector('#participant-2-effort'),
+  contextLedgerContainer: document.querySelector('#context-ledger-container'),
+  contextLedgerEmpty: document.querySelector('#context-ledger-empty'),
+  contextLedgerGroups: document.querySelector('#context-ledger-groups'),
+  taskCostBanner: document.querySelector('#task-cost-banner'),
   commandList: document.querySelector('#command-list'),
   commandSearch: document.querySelector('#command-search'),
   commandCount: document.querySelector('#command-count'),
@@ -152,6 +156,40 @@ const promptLibrary = createPromptLibrary({
   escapeHtml,
 })
 
+function syncModeControls() {
+  const mode = elements.mode?.value || 'consensus'
+  const available = elements.mode?.dataset.available === 'true'
+  const isChat = mode === 'chat'
+  const isPlanning = mode === 'planning'
+  const isConsensus = mode === 'consensus'
+
+  if (elements.participantsSection) {
+    elements.participantsSection.hidden = isChat
+  }
+  if (elements.groundProofLabel) {
+    elements.groundProofLabel.hidden = isChat
+  }
+  if (elements.implementationReviewer) {
+    const reviewerLabel = elements.implementationReviewer.closest('label')
+    if (reviewerLabel) reviewerLabel.hidden = isChat || isPlanning
+  }
+
+  const enabled = !busy && available && !isChat
+  if (elements.addParticipantButton) {
+    elements.addParticipantButton.disabled = !enabled || (elements.participantList?.children.length ?? 0) >= MAX_PARTICIPANTS
+  }
+  for (const slot of participantSlots()) {
+    slot.model.disabled = !enabled
+    slot.role.disabled = !enabled
+    if (slot.remove) slot.remove.disabled = !enabled
+  }
+  elements.implementationReviewer.disabled = !enabled || isPlanning
+  elements.groundProof.disabled = busy || isChat
+  syncParticipantEffortState()
+
+  if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
+}
+
 function setBusy(value) {
   busy = value
   elements.send.disabled = false
@@ -161,12 +199,8 @@ function setBusy(value) {
     ? '<span>Parar</span><span aria-hidden="true">■</span>'
     : '<span>Enviar</span><span aria-hidden="true">↑</span>'
   elements.model.disabled = value
-  elements.consensus.disabled = value || elements.consensus.dataset.available !== 'true'
-  elements.groundProof.disabled = value || elements.consensus.value !== 'on'
-  elements.reviewer1.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
-  elements.reviewer2.disabled = value || elements.consensus.value !== 'on' || elements.consensus.dataset.available !== 'true'
-  elements.implementationReviewer.disabled = elements.reviewer1.disabled
-  syncParticipantEffortState()
+  elements.mode.disabled = value || elements.mode.dataset.available !== 'true'
+  syncModeControls()
   elements.attach.disabled = value
   elements.sessions.disabled = value
   syncImpeccableControl()
@@ -684,6 +718,126 @@ function addUsage(event) {
   scrollToBottom()
 }
 
+const CONTEXT_LEDGER_KINDS = [
+  { kind: 'invariant', label: 'Invariantes' },
+  { kind: 'decision', label: 'Decisões vigentes' },
+  { kind: 'frozen', label: 'Partes congeladas' },
+  { kind: 'refuted', label: 'Já refutado' },
+  { kind: 'next-step', label: 'Próximos passos' },
+]
+
+function updateContextLedger(event) {
+  const container = elements.contextLedgerContainer
+  const empty = elements.contextLedgerEmpty
+  const groupsEl = elements.contextLedgerGroups
+  if (!container || !empty || !groupsEl) return
+
+  const entries = event?.entries ?? []
+  if (!entries.length) {
+    empty.classList.remove('hidden')
+    groupsEl.classList.add('hidden')
+    groupsEl.replaceChildren()
+    return
+  }
+
+  empty.classList.add('hidden')
+  groupsEl.classList.remove('hidden')
+  groupsEl.replaceChildren()
+
+  for (const { kind, label } of CONTEXT_LEDGER_KINDS) {
+    const matching = entries.filter(entry => entry.kind === kind)
+    if (!matching.length) continue
+
+    // Ordenar: ativas primeiro, superseded (aposentadas) no fim
+    matching.sort((a, b) => {
+      if (Boolean(a.superseded) === Boolean(b.superseded)) return 0
+      return a.superseded ? 1 : -1
+    })
+
+    const allSuperseded = matching.every(e => Boolean(e.superseded))
+    const details = document.createElement('details')
+    details.className = `context-ledger-group context-ledger-${kind}`
+    details.open = !allSuperseded
+
+    const summary = document.createElement('summary')
+    summary.textContent = `${label} (${matching.length})`
+    details.append(summary)
+
+    const ul = document.createElement('ul')
+    ul.className = 'context-ledger-items'
+    for (const item of matching) {
+      const li = document.createElement('li')
+      li.className = `context-ledger-item ${item.superseded ? 'superseded' : 'active'}`
+      li.textContent = item.text
+      ul.append(li)
+    }
+    details.append(ul)
+    groupsEl.append(details)
+  }
+}
+
+function formatDurationMs(ms) {
+  if (!ms || ms < 0) return '0s'
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const remainingSecs = seconds % 60
+  return `${minutes}m ${remainingSecs}s`
+}
+
+const OUTCOME_LABELS = {
+  reached: 'Consenso atingido',
+  impasse: 'Sem consenso',
+  chat: 'Chat concluído',
+  planned: 'Plano proposto',
+}
+
+function renderTaskCost(event) {
+  const banner = elements.taskCostBanner
+  if (!banner) return
+  banner.classList.remove('hidden', 'unavailable')
+  banner.replaceChildren()
+
+  const costMetric = document.createElement('span')
+  costMetric.className = 'task-cost-metric'
+  costMetric.innerHTML = `Custo: <strong>${formatUsd(event.estimatedCostUsd)}</strong>`
+
+  const tokensCount = (event.inputTokens ?? 0) + (event.outputTokens ?? 0)
+  const tokensMetric = document.createElement('span')
+  tokensMetric.className = 'task-cost-metric'
+  tokensMetric.innerHTML = `Tokens: <strong>${tokensCount.toLocaleString('pt-BR')}</strong>`
+
+  const timeMetric = document.createElement('span')
+  timeMetric.className = 'task-cost-metric'
+  timeMetric.innerHTML = `Tempo: <strong>${formatDurationMs(event.wallMs)}</strong>`
+
+  const roundsMetric = document.createElement('span')
+  roundsMetric.className = 'task-cost-metric'
+  roundsMetric.innerHTML = `Rodadas: <strong>${event.rounds ?? 1}</strong>`
+
+  const outcomeLabel = OUTCOME_LABELS[event.outcome] || event.outcome || 'Concluído'
+  const outcomeMetric = document.createElement('span')
+  outcomeMetric.className = 'task-cost-metric'
+  outcomeMetric.innerHTML = `Desfecho: <strong>${outcomeLabel}</strong>`
+
+  banner.append(costMetric, tokensMetric, timeMetric, roundsMetric, outcomeMetric)
+
+  if (event.unpricedRounds && event.unpricedRounds > 0) {
+    const unpricedSpan = document.createElement('span')
+    unpricedSpan.className = 'task-cost-unpriced'
+    unpricedSpan.textContent = `(${event.unpricedRounds === 1 ? '1 rodada ficou' : `${event.unpricedRounds} rodadas ficaram`} sem custo estimável)`
+    banner.append(unpricedSpan)
+  }
+}
+
+function showTaskCostUnavailable() {
+  const banner = elements.taskCostBanner
+  if (!banner) return
+  banner.classList.remove('hidden')
+  banner.classList.add('unavailable')
+  banner.textContent = 'Custo por tarefa disponível a partir da próxima versão do servidor.'
+}
+
 function activityCard(event) {
   const details = document.createElement('details')
   details.className = 'activity-card'
@@ -777,6 +931,15 @@ function updateCompaction(event) {
         ? `${event.preTokens.toLocaleString('pt-BR')} → ${event.postTokens.toLocaleString('pt-BR')} tokens`
         : 'Compactação concluída'
     compactionNode.querySelector('.compaction-meta').textContent = tokenSummary
+  } else if (event.phase === 'recovered') {
+    compactionInProgress = false
+    compactionNode.className = 'compaction-card completed'
+    compactionNode.querySelector('strong').textContent = 'Contexto renovado'
+    compactionNode.querySelector('p').textContent =
+      event.message || 'A sessão técnica foi renovada para liberar espaço.'
+    compactionNode.querySelector('.compaction-meta').textContent =
+      'Envie a próxima mensagem para continuar'
+    elements.status.textContent = 'Contexto renovado · pronto para continuar'
   } else if (event.phase === 'failed') {
     compactionInProgress = false
     compactionNode.className = 'compaction-card failed'
@@ -865,7 +1028,16 @@ function renderModels() {
   defaultOption.value = ''
   defaultOption.textContent = 'Padrão do settings.json'
   elements.model.append(defaultOption)
+  elements.model.append(buildModelOptgroups())
 
+  if ([...elements.model.querySelectorAll('option')].some(option => option.value === selected)) {
+    elements.model.value = selected
+  }
+  syncSelectedModel()
+}
+
+function buildModelOptgroups() {
+  const fragment = document.createDocumentFragment()
   const groups = providerCatalog.groups?.length
     ? providerCatalog.groups
     : [{
@@ -893,7 +1065,7 @@ function renderModels() {
       element.title = `${group.providerLabel} · ${option.modelId}${option.resolvedModel ? ` → ${option.resolvedModel}` : ''}`
       optgroup.append(element)
     }
-    elements.model.append(optgroup)
+    fragment.append(optgroup)
   }
 
   // The Codex belongs in the same list: it is a participant like any other, and
@@ -909,13 +1081,9 @@ function renderModels() {
       element.title = `Codex · ${model.id}`
       optgroup.append(element)
     }
-    elements.model.append(optgroup)
+    fragment.append(optgroup)
   }
-
-  if ([...elements.model.querySelectorAll('option')].some(option => option.value === selected)) {
-    elements.model.value = selected
-  }
-  syncSelectedModel()
+  return fragment
 }
 
 function addSystemNotice(text, variant = 'transfer') {
@@ -966,23 +1134,13 @@ function selectedCodexModelLabel() {
   return defaultModel?.displayName ? `${defaultModel.displayName} · padrão` : 'padrão'
 }
 
-function syncCodexControls() {
-  const available = elements.consensus.dataset.available === 'true'
-  const enabled = !busy && available && elements.consensus.value === 'on'
-  elements.reviewer1.disabled = !enabled
-  elements.reviewer2.disabled = !enabled
-  elements.implementationReviewer.disabled = !enabled
-  syncParticipantEffortState()
-  if (available) elements.codexStatus.textContent = `Disponível · ${selectedCodexModelLabel()} · somente leitura`
-}
-
 // Single place that turns a Codex discovery snapshot into interface state, so
 // "checking", "available" and "unavailable" can never disagree with each other.
 function applyCodexState(codex) {
   const status = codex?.status || (codex?.available === true ? 'available' : 'unavailable')
   const available = status === 'available'
   codexModels = codex?.models ?? []
-  elements.consensus.dataset.available = String(available)
+  elements.mode.dataset.available = String(available)
   elements.codexStatus.classList.toggle('unavailable', !available)
   elements.codexStatus.textContent = available
     ? 'Disponível · padrão · somente leitura'
@@ -997,10 +1155,10 @@ function applyCodexState(codex) {
   // While checking, the selector stays disabled, so the saved preference is
   // only applied once discovery settles and cannot overwrite a user choice.
   if (status !== 'checking') {
-    const savedConsensus = localStorage.getItem('claudebr:consensus')
-    elements.consensus.value = available && savedConsensus !== 'off' ? 'on' : 'off'
+    const savedMode = localStorage.getItem('claudebr:mode') || (localStorage.getItem('claudebr:consensus') === 'off' ? 'chat' : 'consensus')
+    elements.mode.value = available && savedMode !== 'chat' ? savedMode : 'chat'
   }
-  elements.consensus.disabled = !available
+  elements.mode.disabled = !available
   renderCodexModels()
   return status
 }
@@ -1028,7 +1186,7 @@ function renderCodexModels() {
   // Depois de ambos: um assento guardado só é restaurável quando a sua opção
   // já existe, e a lista do Codex é a última a chegar.
   restoreSeatChoices()
-  syncCodexControls()
+  syncModeControls()
 }
 
 // Quem revisa a implementação depois de pronta, e não o plano antes de existir.
@@ -1057,53 +1215,165 @@ function renderImplementationReviewerOptions() {
 // Reviewers (0–2, optional) come from the same combined Claude/OmniRoute
 // catalog as the main selector — never from the Codex list, which belongs to
 // the debate, not to review. An empty value is the deliberate "no review".
+const MAX_PARTICIPANTS = 4
+
+function participantSlots() {
+  const container = elements.participantList
+  if (!container) return []
+  return [...container.querySelectorAll('.participant-row')].map(row => ({
+    row,
+    model: row.querySelector('.participant-model-select'),
+    effort: row.querySelector('.participant-effort-select'),
+    role: row.querySelector('.participant-role-select'),
+    remove: row.querySelector('.participant-remove-button'),
+  })).filter(slot => slot.model && slot.effort && slot.role)
+}
+
+function renderParticipantModels(select) {
+  const saved = select.value
+  select.replaceChildren()
+  const none = document.createElement('option')
+  none.value = ''
+  none.textContent = 'Nenhum'
+  select.append(none)
+  select.append(buildModelOptgroups())
+  if ([...select.querySelectorAll('option')].some(option => option.value === saved)) {
+    select.value = saved
+  }
+}
+
 function renderReviewerOptions() {
-  for (const select of [elements.reviewer1, elements.reviewer2]) {
-    const saved = select.value
-    select.replaceChildren()
-    const none = document.createElement('option')
-    none.value = ''
-    none.textContent = 'Nenhum'
-    select.append(none)
-    for (const group of providerCatalog.groups ?? []) {
-      const options = group.options ?? []
-      if (!options.length || group.ready === false) continue
-      const optgroup = document.createElement('optgroup')
-      optgroup.label = group.ready === false
-        ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
-        : group.providerLabel
-      if (group.ready === false) optgroup.disabled = true
-      for (const option of options) {
-        if (group.providerId === 'primary' && option.modelId === 'default') continue
-        const element = document.createElement('option')
-        element.value = modelValue(option.providerId, option.modelId)
-        element.textContent = option.label || option.modelId
-        optgroup.append(element)
-      }
-      select.append(optgroup)
+  for (const slot of participantSlots()) {
+    renderParticipantModels(slot.model)
+  }
+  restoreSeatChoices()
+  syncParticipantEfforts()
+}
+
+function createParticipantRow(initialData = {}) {
+  const currentCount = elements.participantList?.children.length ?? 0
+  if (currentCount >= MAX_PARTICIPANTS) return null
+
+  const row = document.createElement('div')
+  row.className = 'participant-row'
+
+  const modelLabel = document.createElement('label')
+  modelLabel.className = 'composer-field composer-reviewer'
+  const modelSpan = document.createElement('span')
+  modelSpan.textContent = 'Modelo'
+  const modelSelect = document.createElement('select')
+  modelSelect.className = 'participant-model-select'
+  modelLabel.append(modelSpan, modelSelect)
+
+  const effortLabel = document.createElement('label')
+  effortLabel.className = 'composer-field composer-effort'
+  const effortSpan = document.createElement('span')
+  effortSpan.textContent = 'Esforço'
+  const effortSelect = document.createElement('select')
+  effortSelect.className = 'participant-effort-select'
+  effortLabel.append(effortSpan, effortSelect)
+
+  const roleLabel = document.createElement('label')
+  roleLabel.className = 'composer-field composer-role'
+  const roleSpan = document.createElement('span')
+  roleSpan.textContent = 'Papel'
+  const roleSelect = document.createElement('select')
+  roleSelect.className = 'participant-role-select'
+  const repoOption = document.createElement('option')
+  repoOption.value = 'repo'
+  repoOption.textContent = 'Lê o código'
+  const opinionOption = document.createElement('option')
+  opinionOption.value = 'opinion'
+  opinionOption.textContent = 'Opina'
+  roleSelect.append(repoOption, opinionOption)
+  roleSelect.value = initialData.access || (currentCount === 0 ? 'repo' : 'opinion')
+  roleLabel.append(roleSpan, roleSelect)
+
+  const removeBtn = document.createElement('button')
+  removeBtn.type = 'button'
+  removeBtn.className = 'participant-remove-button'
+  removeBtn.title = 'Remover participante'
+  removeBtn.setAttribute('aria-label', 'Remover participante')
+  removeBtn.innerHTML = '<span aria-hidden="true">✕</span>'
+
+  row.append(modelLabel, effortLabel, roleLabel, removeBtn)
+
+  renderParticipantModels(modelSelect)
+  if (initialData.model && [...modelSelect.querySelectorAll('option')].some(o => o.value === initialData.model)) {
+    modelSelect.value = initialData.model
+  }
+
+  const identity = reviewerIdentity(modelSelect.value)
+  renderEffortOptions(effortSelect, identity.modelId, modelSelect.value ? supportedEfforts(identity) : [])
+  if (initialData.effort && [...effortSelect.querySelectorAll('option')].some(o => o.value === initialData.effort)) {
+    effortSelect.value = initialData.effort
+  }
+
+  modelSelect.addEventListener('change', () => {
+    const ident = reviewerIdentity(modelSelect.value)
+    renderEffortOptions(effortSelect, ident.modelId, modelSelect.value ? supportedEfforts(ident) : [])
+    saveParticipantsState()
+  })
+
+  effortSelect.addEventListener('change', () => {
+    if (modelSelect.value) {
+      rememberEffort(effortSelect, reviewerIdentity(modelSelect.value).modelId)
     }
-    // The Codex is a participant like any other, so it belongs in the same
-    // list here as in the main selector — it no longer has a slot of its own.
-    if (codexModels.length) {
-      const optgroup = document.createElement('optgroup')
-      optgroup.label = 'Codex'
-      for (const model of codexModels) {
-        const element = document.createElement('option')
-        element.value = modelValue('codex', model.id)
-        element.textContent = `${model.displayName || model.id}${model.isDefault ? ' · padrão' : ''}`
-        optgroup.append(element)
+    saveParticipantsState()
+  })
+
+  roleSelect.addEventListener('change', () => {
+    saveParticipantsState()
+  })
+
+  removeBtn.addEventListener('click', () => {
+    row.remove()
+    saveParticipantsState()
+    syncModeControls()
+  })
+
+  elements.participantList.append(row)
+  syncModeControls()
+  return { row, model: modelSelect, effort: effortSelect, role: roleSelect, remove: removeBtn }
+}
+
+function addParticipant(initialData = {}) {
+  const slot = createParticipantRow(initialData)
+  saveParticipantsState()
+  return slot
+}
+
+function saveParticipantsState() {
+  const slots = participantSlots()
+  const data = slots.map(slot => ({
+    model: slot.model.value,
+    effort: slot.effort.value,
+    access: slot.role.value,
+  }))
+  localStorage.setItem('claudebr:participants', JSON.stringify(data))
+}
+
+function restoreSeatChoices() {
+  const savedParticipantsJson = localStorage.getItem('claudebr:participants')
+  if (savedParticipantsJson && elements.participantList && elements.participantList.children.length === 0) {
+    try {
+      const list = JSON.parse(savedParticipantsJson)
+      if (Array.isArray(list)) {
+        for (const item of list.slice(0, MAX_PARTICIPANTS)) {
+          createParticipantRow(item)
+        }
       }
-      select.append(optgroup)
-    }
+    } catch {}
+  }
+  const apply = (select, key) => {
+    if (select.value) return
+    const saved = localStorage.getItem(key)
+    if (!saved) return
     if ([...select.querySelectorAll('option')].some(option => option.value === saved)) {
       select.value = saved
     }
   }
-  // The levels belong to the models just drawn, so they are redrawn with them —
-  // and a seat saved from an earlier session is only restorable once its option
-  // exists, which is here.
-  restoreSeatChoices()
-  syncParticipantEfforts()
+  apply(elements.implementationReviewer, IMPLEMENTATION_REVIEWER_KEY)
 }
 
 function reviewerIdentity(raw) {
@@ -1156,30 +1426,11 @@ const EFFORT_LABELS = {
  */
 const effortKey = modelId => `claudebr:effort:${modelId || '(padrão)'}`
 
-// Quem senta em cada cadeira é configuração, não conteúdo de uma mensagem: o
-// esforço já sobrevivia à recarga e o modelo a que ele pertence não, então na
-// prática a escolha se perdia. Guardado por chave própria, e restaurado só
-// quando o catálogo já desenhou a opção — um valor que não existe mais na lista
-// é descartado sem apagar o que o usuário guardou.
-const SEAT_KEYS = ['claudebr:participant-1', 'claudebr:participant-2']
 const IMPLEMENTATION_REVIEWER_KEY = 'claudebr:implementation-reviewer'
 
 function rememberSeatChoice(key, value) {
   if (value) localStorage.setItem(key, value)
   else localStorage.removeItem(key)
-}
-
-function restoreSeatChoices() {
-  const apply = (select, key) => {
-    if (select.value) return
-    const saved = localStorage.getItem(key)
-    if (!saved) return
-    if ([...select.querySelectorAll('option')].some(option => option.value === saved)) {
-      select.value = saved
-    }
-  }
-  for (const [index, slot] of participantSlots().entries()) apply(slot.model, SEAT_KEYS[index])
-  apply(elements.implementationReviewer, IMPLEMENTATION_REVIEWER_KEY)
 }
 
 function rememberEffort(select, modelId) {
@@ -1231,18 +1482,6 @@ function supportedEfforts(identity) {
 function syncSelectedEffort() {
   const identity = selectedIdentity()
   renderEffortOptions(elements.effort, identity.modelId, supportedEfforts(identity))
-}
-
-/**
- * The participants hold their own models, so they hold their own levels. An
- * empty slot has nothing to configure; a filled one offers only what the model
- * it holds declared, exactly like the control for the model that opens.
- */
-function participantSlots() {
-  return [
-    { model: elements.reviewer1, effort: elements.participant1Effort },
-    { model: elements.reviewer2, effort: elements.participant2Effort },
-  ]
 }
 
 function syncParticipantEfforts() {
@@ -1625,9 +1864,12 @@ function handleEvent(event) {
           syncSelectedModel()
         }
       }
-      elements.consensus.value = 'off'
-      localStorage.setItem('claudebr:consensus', 'off')
-      syncCodexControls()
+      if (elements.mode) {
+        elements.mode.value = 'chat'
+        localStorage.setItem('claudebr:mode', 'chat')
+        localStorage.setItem('claudebr:consensus', 'off')
+        syncModeControls()
+      }
       updateAgentActivity('claude', `Implementando com ${event.modelLabel || event.providerLabel || 'Codex'}`)
       updateAgentActivity('codex', event.runtime === 'codex' ? 'Implementando' : 'Consenso concluído')
     }
@@ -1659,7 +1901,15 @@ function handleEvent(event) {
     addSystemNotice(`Transferência não concluída: ${event.message}`, 'failure')
   }
   else if (event.type === 'provider_failure') addProviderFailure(event)
+  else if (event.type === 'context_ledger') updateContextLedger(event)
+  else if (event.type === 'task_cost') {
+    receivedTaskCost = true
+    renderTaskCost(event)
+  }
   else if (event.type === 'done') {
+    if (!receivedTaskCost) {
+      showTaskCostUnavailable()
+    }
     if (event.conversationId) currentConversationId = event.conversationId
     if (event.providerId) {
       activeProviderId = event.providerId
@@ -1723,6 +1973,8 @@ async function steerPrompt(text) {
   }
 }
 
+let receivedTaskCost = false
+
 async function sendPrompt(text) {
   if (busy) {
     await steerPrompt(text)
@@ -1732,6 +1984,7 @@ async function sendPrompt(text) {
   if (!text.trim() && !sentAttachments.length) return
   const prompt = text.trim()
   const sentInstructions = promptLibrary.selected()
+  const sentSkills = promptLibrary.selectedSkillIds ? promptLibrary.selectedSkillIds() : []
   const isCompaction = /^\/compact(?:\s|$)/i.test(prompt)
   attachments = []
   renderAttachments()
@@ -1739,6 +1992,8 @@ async function sendPrompt(text) {
   elements.prompt.style.height = 'auto'
   addUserMessage(prompt, sentAttachments, undefined, sentInstructions.map(instruction => instruction.title))
   setBusy(true)
+  receivedTaskCost = false
+  if (elements.taskCostBanner) elements.taskCostBanner.classList.add('hidden')
   if (isCompaction) updateCompaction({ phase: 'started' })
   else showTyping()
 
@@ -1756,10 +2011,12 @@ async function sendPrompt(text) {
       body: JSON.stringify({
         prompt,
         instructions: sentInstructions,
+        skills: sentSkills,
         providerId: selectedIdentity().providerId,
         modelId: selectedIdentity().modelId,
         permissionMode: elements.permissionMode.value,
-        consensus: elements.consensus.value === 'on',
+        mode: elements.mode.value,
+        consensus: elements.mode.value !== 'chat',
         // Consent for the whole turn: the plan's PROVA line runs in a shell, so
         // it never happens unless this was chosen here.
         groundPlanProof: elements.groundProof.value === 'on',
@@ -1777,6 +2034,7 @@ async function sendPrompt(text) {
               ? {
                   ...reviewerIdentity(slot.model.value),
                   ...(slot.effort.value ? { effort: slot.effort.value } : {}),
+                  access: slot.role.value || 'opinion',
                 }
               : null,
           )
@@ -1858,19 +2116,16 @@ elements.composer.addEventListener('drop', event => {
 })
 elements.commandSearch.addEventListener('input', () => renderCommands(elements.commandSearch.value))
 elements.model.addEventListener('change', syncSelectedModel)
-elements.consensus.addEventListener('change', () => {
-  localStorage.setItem('claudebr:consensus', elements.consensus.value)
-  syncCodexControls()
+elements.mode.addEventListener('change', () => {
+  localStorage.setItem('claudebr:mode', elements.mode.value)
+  localStorage.setItem('claudebr:consensus', elements.mode.value === 'chat' ? 'off' : 'on')
+  syncModeControls()
 })
 
 elements.effort.addEventListener('change', () => rememberEffort(elements.effort, selectedIdentity().modelId))
-for (const [index, slot] of participantSlots().entries()) {
-  slot.model.addEventListener('change', () => {
-    rememberSeatChoice(SEAT_KEYS[index], slot.model.value)
-    syncParticipantEfforts()
-  })
-  slot.effort.addEventListener('change', () => {
-    if (slot.model.value) rememberEffort(slot.effort, reviewerIdentity(slot.model.value).modelId)
+if (elements.addParticipantButton) {
+  elements.addParticipantButton.addEventListener('click', () => {
+    addParticipant()
   })
 }
 elements.implementationReviewer.addEventListener('change', () => {

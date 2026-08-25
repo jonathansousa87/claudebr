@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "web/app.css"
+        ],
+        "createdAt": "2026-08-17T20:29:36.457Z",
+        "reason": "blockquote (L310) é renderização Markdown padrão; interaction-card.*-interaction (L392-395) é sistema de cor por tipo de interação, 3/4 pré-existentes, contido só a essa família de cards, não disperso pela UI"
+      }
+    ]
+  }
+}

@@ -1,3 +1,5 @@
+import { MOCK_SKILLS } from './skills-catalog.js'
+
 const PROMPT_TEMPLATES = [
   {
     title: 'Planejar com consenso',
@@ -26,6 +28,14 @@ const PROMPT_TEMPLATES = [
   },
 ]
 
+const SKILL_STAGES = [
+  { id: 'research', label: 'Pesquisa' },
+  { id: 'planning', label: 'Planejamento' },
+  { id: 'implementation', label: 'Implementação' },
+  { id: 'review', label: 'Revisão' },
+  { id: 'investigation', label: 'Investigação' },
+]
+
 /**
  * Cards are instructions in English for the model, not text for the user to
  * edit. Inserting them into the textarea used to send them through the
@@ -35,7 +45,9 @@ const PROMPT_TEMPLATES = [
  */
 export function createPromptLibrary({ button, panel, prompt, status, chipList, escapeHtml }) {
   const selected = new Map()
+  const selectedSkills = new Map()
   const actions = new Map()
+  const skillActions = new Map()
 
   function setOpen(open) {
     panel.hidden = !open
@@ -49,9 +61,14 @@ export function createPromptLibrary({ button, panel, prompt, status, chipList, e
     actions.get(title)?.classList.remove('selected')
   }
 
+  function deselectSkill(id) {
+    selectedSkills.delete(id)
+    skillActions.get(id)?.classList.remove('selected')
+  }
+
   function renderChips() {
     chipList.replaceChildren()
-    chipList.classList.toggle('hidden', selected.size === 0)
+    chipList.classList.toggle('hidden', selected.size === 0 && selectedSkills.size === 0)
     for (const template of selected.values()) {
       const chip = document.createElement('div')
       chip.className = 'instruction-chip'
@@ -69,6 +86,24 @@ export function createPromptLibrary({ button, panel, prompt, status, chipList, e
       chip.append(label, remove)
       chipList.append(chip)
     }
+
+    for (const skill of selectedSkills.values()) {
+      const chip = document.createElement('div')
+      chip.className = 'instruction-chip skill-chip'
+      const label = document.createElement('span')
+      label.innerHTML = `<small>${escapeHtml(skill.stageLabel)}</small> <strong>${escapeHtml(skill.title)}</strong>`
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.setAttribute('aria-label', `Remover skill ${skill.title}`)
+      remove.textContent = '×'
+      remove.addEventListener('click', () => {
+        deselectSkill(skill.id)
+        renderChips()
+        status.textContent = 'Skill removida do envio.'
+      })
+      chip.append(label, remove)
+      chipList.append(chip)
+    }
   }
 
   function toggleTemplate(template) {
@@ -80,6 +115,20 @@ export function createPromptLibrary({ button, panel, prompt, status, chipList, e
       selected.set(template.title, template)
       action?.classList.add('selected')
       status.textContent = 'Instrução anexada ao envio.'
+    }
+    renderChips()
+    prompt.focus()
+  }
+
+  function toggleSkill(skill) {
+    const action = skillActions.get(skill.id)
+    if (selectedSkills.has(skill.id)) {
+      deselectSkill(skill.id)
+      status.textContent = 'Skill removida do envio.'
+    } else {
+      selectedSkills.set(skill.id, skill)
+      action?.classList.add('selected')
+      status.textContent = 'Skill anexada ao envio.'
     }
     renderChips()
     prompt.focus()
@@ -102,6 +151,51 @@ export function createPromptLibrary({ button, panel, prompt, status, chipList, e
   }
   panel.append(list)
 
+  // Seção de Skills agrupadas por etapa
+  const skillsContainer = document.createElement('div')
+  skillsContainer.className = 'skills-library-container'
+  const skillsHeader = document.createElement('header')
+  skillsHeader.className = 'skills-library-header'
+  const skillsHeaderDiv = document.createElement('div')
+  const skillsHeaderTitle = document.createElement('strong')
+  skillsHeaderTitle.textContent = 'Skills por etapa'
+  const skillsHeaderDesc = document.createElement('span')
+  skillsHeaderDesc.textContent = 'Ative habilidades especializadas para cada etapa do fluxo.'
+  skillsHeaderDiv.append(skillsHeaderTitle, skillsHeaderDesc)
+  skillsHeader.append(skillsHeaderDiv)
+  skillsContainer.append(skillsHeader)
+
+  const stagesNav = document.createElement('div')
+  stagesNav.className = 'skills-stages-grid'
+  for (const stage of SKILL_STAGES) {
+    const stageBox = document.createElement('div')
+    stageBox.className = 'skills-stage-group'
+    const stageTitle = document.createElement('div')
+    stageTitle.className = 'skills-stage-title'
+    stageTitle.textContent = stage.label
+    stageBox.append(stageTitle)
+
+    const stageSkills = MOCK_SKILLS.filter(s => s.stage === stage.id)
+    for (const skill of stageSkills) {
+      const action = document.createElement('button')
+      action.type = 'button'
+      action.className = 'prompt-template skill-template'
+      action.dataset.skillId = skill.id
+      action.dataset.stage = stage.id
+      const title = document.createElement('strong')
+      title.textContent = skill.title
+      const description = document.createElement('span')
+      description.textContent = skill.description
+      action.append(title, description)
+      action.addEventListener('click', () => toggleSkill(skill))
+      skillActions.set(skill.id, action)
+      stageBox.append(action)
+    }
+    stagesNav.append(stageBox)
+  }
+  skillsContainer.append(stagesNav)
+  panel.append(skillsContainer)
+
   button.addEventListener('click', () => setOpen(panel.hidden))
   panel.addEventListener('keydown', event => {
     if (event.key === 'Escape') setOpen(false)
@@ -112,9 +206,14 @@ export function createPromptLibrary({ button, panel, prompt, status, chipList, e
     isOpen: () => !panel.hidden,
     /** `{ title, prompt }` pairs, in the order the user selected them. */
     selected: () => [...selected.values()],
+    /** Array of selected skill IDs. */
+    selectedSkillIds: () => [...selectedSkills.keys()],
     clear: () => {
-      if (!selected.size) return
+      if (!selected.size && !selectedSkills.size) return
       selected.clear()
+      selectedSkills.clear()
+      for (const btn of actions.values()) btn.classList.remove('selected')
+      for (const btn of skillActions.values()) btn.classList.remove('selected')
       renderChips()
     },
   }

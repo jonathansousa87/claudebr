@@ -316,6 +316,15 @@ type PendingInteraction = {
 
 type StreamEvent = Record<string, unknown> & { type: string }
 
+function compactFailedBeyondContextLimit(prompt: string, message: string): boolean {
+  if (!/^\s*\/compact(?:\s|$)/i.test(prompt)) return false
+  return (
+    /requires approximately \d+ tokens/i.test(message) &&
+    /context limit/i.test(message) &&
+    /reduce or compact/i.test(message)
+  )
+}
+
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
@@ -2658,29 +2667,62 @@ export function createWebServer(config: WebConfig) {
           // The conversation survives: the error becomes a persisted event so it
           // is still there after a reload, sanitised of hosts and credentials.
           const text = redactSecrets(error instanceof Error ? error.message : String(error))
-          const implementerReady =
-            providerState.profiles.find(profile => profile.id === 'implementer')?.ready === true
-          const blamed = failingRound ?? {
-            providerId: selection.providerId,
-            modelId: selection.modelId,
-          }
-          const failure = {
-            type: 'provider_failure',
-            providerId: blamed.providerId,
-            modelId: blamed.modelId,
-            category: lastFailure?.category,
-            message: text,
-            canContinueWithImplementer: blamed.providerId === 'primary' && implementerReady,
-          }
-          emit({ type: 'error', message: text })
-          emit(failure)
-          await appendHistory(failure, text).catch(() => undefined)
-          if (switchingProvider && !transferSettled) {
-            // Nothing reached the model: the leg, the cursor and the active
-            // provider stay exactly where they were.
-            const aborted = { type: 'provider_transfer_failed', to: selection.label, message: text }
-            emit(aborted)
-            await appendHistory(aborted, `Transferência não concluída: ${text}`).catch(() => undefined)
+          if (compactFailedBeyondContextLimit(rawPrompt, text)) {
+            // The provider rejected the transcript before Claude Code could
+            // summarize it. Retrying the same technical session can never
+            // succeed, so rotate only that projection. The durable logical
+            // conversation remains intact and the next turn receives its
+            // bounded, redacted handoff instead of the oversized transcript.
+            const stale = legFor(selection.providerId)
+            await saveLeg({
+              providerId: selection.providerId,
+              ...(selection.modelId ? { modelId: selection.modelId } : {}),
+              createdAt: stale?.createdAt ?? Date.now(),
+              lastUsedAt: Date.now(),
+              syncedThroughSeq: 0,
+            })
+            if (selection.providerId === 'primary') sessionId = undefined
+            const recovery = {
+              type: 'compaction',
+              phase: 'recovered',
+              message:
+                'A sessão técnica excedeu o limite do modelo. Ela foi renovada; a próxima mensagem continuará com um contexto reduzido.',
+            }
+            emit(recovery)
+            await appendHistory(recovery, recovery.message).catch(() => undefined)
+            emit({
+              type: 'done',
+              sessionId,
+              conversationId: active.record.conversationId,
+              providerId: active.record.activeProviderId,
+              modelId: active.record.activeModelId,
+              permissionMode: activePermissionMode,
+            })
+          } else {
+            const implementerReady =
+              providerState.profiles.find(profile => profile.id === 'implementer')?.ready === true
+            const blamed = failingRound ?? {
+              providerId: selection.providerId,
+              modelId: selection.modelId,
+            }
+            const failure = {
+              type: 'provider_failure',
+              providerId: blamed.providerId,
+              modelId: blamed.modelId,
+              category: lastFailure?.category,
+              message: text,
+              canContinueWithImplementer: blamed.providerId === 'primary' && implementerReady,
+            }
+            emit({ type: 'error', message: text })
+            emit(failure)
+            await appendHistory(failure, text).catch(() => undefined)
+            if (switchingProvider && !transferSettled) {
+              // Nothing reached the model: the leg, the cursor and the active
+              // provider stay exactly where they were.
+              const aborted = { type: 'provider_transfer_failed', to: selection.label, message: text }
+              emit(aborted)
+              await appendHistory(aborted, `Transferência não concluída: ${text}`).catch(() => undefined)
+            }
           }
         } finally {
           await reportTurnUsage()
