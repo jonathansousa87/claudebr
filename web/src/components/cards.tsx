@@ -1,5 +1,5 @@
 import { formatDurationMs, formatUsd } from '@/lib/format'
-import type { ConversationItem, UsageTotalData } from '@/state/conversation'
+import type { ConversationItem, DebateMainItem, UsageTotalData } from '@/state/conversation'
 import { DiffPreview } from './DiffPreview'
 
 /**
@@ -354,5 +354,20 @@ export function TaskCostBanner({
         </span>
       )}
     </aside>
+  )
+}
+
+/** U4 — fila de debate: as posições da mesma rodada, lado a lado. */
+export function DebateRoundRow({ main }: { main: DebateMainItem[] }) {
+  return (
+    <div className="debate-round-row" role="list" aria-label={`Debate com ${main.length} participantes`}>
+      {main.map(item =>
+        item.kind === 'assistant' ? (
+          <AssistantCard key={item.id} item={item} />
+        ) : (
+          <CodexMessageCard key={item.id} item={item} />
+        ),
+      )}
+    </div>
   )
 }

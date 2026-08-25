@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import {
   applyConversationEvent,
@@ -9,6 +9,7 @@ import {
   resetConversation,
   resolveInteraction,
   expireInteractions,
+  groupDebateItems,
   type ConversationState,
   type InteractionStatus,
   type StreamEvent,
@@ -43,7 +44,9 @@ import {
   TranslationWarning,
   UsageCard,
   UserCard,
+  DebateRoundRow,
 } from '@/components/cards'
+import { RoundSeparator } from '@/components/product/ParticipantCard'
 import { Composer, type Mode, type ParticipantSeat, type TurnPayload, type TaskCostState } from '@/components/Composer'
 import { TopBar } from '@/components/shell/TopBar'
 import { LeftSidebar } from '@/components/shell/LeftSidebar'
@@ -912,16 +915,16 @@ export function App() {
               </div>
             )}
 
-            {conversation.items.map(item => {
-              switch (item.kind) {
+            {groupDebateItems(conversation.items).map(group => {
+              if (group.kind === 'single') {
+                const item = group.item
+                switch (item.kind) {
                 case 'user':
                   return <UserCard key={item.id} item={item} />
                 case 'assistant':
                   return <AssistantCard key={item.id} item={item} />
                 case 'codex-message':
                   return <CodexMessageCard key={item.id} item={item} />
-                case 'codex-reasoning':
-                  return <CodexReasoningCard key={item.key} item={item} />
                 case 'activity':
                   return <ActivityCard key={item.id} item={item} />
                 case 'consensus-status':
@@ -956,7 +959,19 @@ export function App() {
                   )
                 default:
                   return null
+                }
               }
+              // Fila de debate: separador de rodada + posições lado a lado.
+              const key = `debate:${group.main[0]!.id}`
+              return (
+                <Fragment key={key}>
+                  {group.round !== null && <RoundSeparator round={group.round} />}
+                  <DebateRoundRow main={group.main} />
+                  {group.aside.map(entry => (
+                    <CodexReasoningCard key={entry.key} item={entry} />
+                  ))}
+                </Fragment>
+              )
             })}
           </section>
 

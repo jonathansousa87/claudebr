@@ -601,3 +601,59 @@ export function expireInteractions(
   })
   return changed ? { ...state, items } : state
 }
+
+/* ─── U4: agrupamento dos debatedores de uma rodada ──────────────────────
+   Os participantes da mesma rodada aparecem lado a lado, não empilhados
+   como mensagens. Função pura para ser testável sem renderizar a App. */
+
+export type DebateMainItem = Extract<ConversationItem, { kind: 'assistant' | 'codex-message' }>
+
+export type DebateGroup =
+  | { kind: 'single'; item: ConversationItem }
+  | {
+      kind: 'debate'
+      /** Rodada conhecida a partir de `codex-message.round`; null se desconhecida. */
+      round: number | null
+      /** Posições dos debatedores — renderizadas lado a lado. */
+      main: DebateMainItem[]
+      /** Raciocínios intermediários — renderizados após a fila, recolhíveis. */
+      aside: ConversationItem[]
+    }
+
+/**
+ * Agrupa sequências de posições (assistant + codex-message) em filas de
+ * debate. Itens auxiliares (codex-reasoning) não quebram a fila: vão para
+ * `aside` e aparecem depois. Qualquer outro item encerra a fila corrente.
+ */
+export function groupDebateItems(items: ConversationItem[]): DebateGroup[] {
+  const groups: DebateGroup[] = []
+  let main: DebateMainItem[] = []
+  let aside: ConversationItem[] = []
+  let round: number | null = null
+
+  function flush() {
+    if (main.length === 0) return
+    if (main.length === 1 && aside.length === 0) {
+      groups.push({ kind: 'single', item: main[0]! })
+    } else {
+      groups.push({ kind: 'debate', round, main, aside })
+    }
+    main = []
+    aside = []
+    round = null
+  }
+
+  for (const item of items) {
+    if (item.kind === 'assistant' || item.kind === 'codex-message') {
+      if (item.kind === 'codex-message' && typeof item.round === 'number') round = item.round
+      main.push(item)
+    } else if (item.kind === 'codex-reasoning' && main.length > 0) {
+      aside.push(item)
+    } else {
+      flush()
+      groups.push({ kind: 'single', item })
+    }
+  }
+  flush()
+  return groups
+}
