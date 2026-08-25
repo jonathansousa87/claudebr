@@ -243,12 +243,13 @@
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  /* Mesma guia do botão de expandir: 16×56, totalmente visível na
+  padding: 0; /* o padding padrão de button infla a guia */
+  /* Mesma guia do botão de expandir: fina, totalmente visível na
      borda interna da sidebar — offset negativo seria cortado pelo
      overflow: hidden da coluna, escondendo a seta. */
-  width: 16px;
+  width: 10px;
   height: 56px;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
   color: var(--text-primary);
   background: var(--bg-surface);
@@ -268,7 +269,7 @@
   top: calc(50vh + (var(--topbar-h) / 2));
   left: 0;
   transform: translateY(-50%);
-  width: 16px;
+  width: 10px;
   height: 56px;
   display: flex;
   align-items: center;
@@ -292,7 +293,7 @@
   top: calc(50vh + (var(--topbar-h) / 2));
   right: 0;
   transform: translateY(-50%);
-  width: 16px;
+  width: 10px;
   height: 56px;
   display: flex;
   align-items: center;
