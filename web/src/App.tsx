@@ -817,7 +817,11 @@ export function App() {
       />
 
       <aside className={`app-left${sidebarOpen ? ' open' : ''}`} inert={narrow && !sidebarOpen}>
-        {!leftCollapsed && (
+        {leftCollapsed ? (
+          <div className="app-left-reopen" onClick={() => setLeftCollapsed(false)} title="Expandir ( [ )">
+            ›
+          </div>
+        ) : (
           <button
             className="collapse-button collapse-button-left"
             type="button"
@@ -1033,7 +1037,11 @@ export function App() {
       <aside
         className={`app-right${narrow ? (rightDrawerOpen ? ' open' : '') : rightCollapsed ? '' : ' open'}`}
       >
-        {!rightCollapsed && (
+        {rightCollapsed ? (
+          <div className="app-right-reopen" onClick={() => setRightCollapsed(false)} title="Expandir ( ] )">
+            ‹
+          </div>
+        ) : (
           <button
             className="collapse-button collapse-button-right"
             type="button"
