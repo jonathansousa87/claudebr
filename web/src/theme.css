@@ -1,0 +1,46 @@
+/*
+ * Tema Tailwind do Consenso.
+ *
+ * Os nomes semânticos vêm de `web/app.css` e são significado, não gosto:
+ * claude/codex são runtimes, consensus é acordo fechado, warning é limite
+ * atingido, danger é falha. Preservados na migração da stack (U0).
+ *
+ * O preflight do Tailwind fica fora: a U0 porta a tela exatamente como ela é,
+ * e o `app.css` legado continua mandando na feição até o redesenho (U1+).
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme {
+  /* Canvas & superfícies elevadas */
+  --color-canvas: #090a0d;
+  --color-surface-subtle: #0f1117;
+  --color-surface: #141720;
+  --color-surface-elevated: #1a1e29;
+  --color-surface-active: #222736;
+  --color-surface-hover: #1c202b;
+
+  /* Tipografia */
+  --color-ink-primary: #f3f4f6;
+  --color-ink-secondary: #9ca3af;
+  --color-ink-muted: #6b7280;
+  --color-ink-subtle: #4b5563;
+
+  /* Linhas */
+  --color-line: rgba(255, 255, 255, 0.07);
+  --color-line-strong: rgba(255, 255, 255, 0.13);
+  --color-line-focus: #3b82f6;
+
+  /* Acentos semânticos e de agente */
+  --color-claude: #e07a5f;
+  --color-claude-soft: rgba(224, 122, 95, 0.12);
+  --color-codex: #818cf8;
+  --color-codex-soft: rgba(129, 140, 248, 0.12);
+  --color-consensus: #10b981;
+  --color-consensus-soft: rgba(16, 185, 129, 0.12);
+  --color-warning: #f59e0b;
+  --color-warning-soft: rgba(245, 158, 11, 0.12);
+  --color-danger: #f43f5e;
+  --color-danger-soft: rgba(244, 63, 94, 0.12);
+}

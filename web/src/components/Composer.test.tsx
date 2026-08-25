@@ -1,0 +1,115 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import { Composer, MAX_PARTICIPANTS, type TurnPayload } from './Composer'
+import { EMPTY_SELECTION, type LibrarySelection } from './PromptLibrary'
+import { EMPTY_CATALOG, type ProviderCatalog } from '@/lib/models'
+
+const baseProps = {
+  busy: false,
+  codexAvailable: true,
+  catalog: EMPTY_CATALOG,
+  models: [],
+  codexModels: [{ id: 'gpt-5', displayName: 'GPT-5', isDefault: true, supportedEfforts: ['low', 'medium', 'high'] }],
+  selectedModelValue: '',
+  effort: '',
+  permissionMode: 'default',
+  mode: 'consensus' as const,
+  groundProof: 'off' as const,
+  libraryOpen: false,
+  librarySelection: EMPTY_SELECTION as LibrarySelection,
+  taskCost: { kind: 'hidden' } as const,
+  onToggleLibrary: () => {},
+  onLibrarySelectionChange: () => {},
+  onModelChange: () => {},
+  onEffortChange: () => {},
+  onPermissionModeChange: () => {},
+  onModeChange: () => {},
+  onGroundProofChange: () => {},
+  onSubmit: async (_payload: TurnPayload) => {},
+  onStop: async () => {},
+  onError: () => {},
+}
+
+describe('composer — participantes', () => {
+  it('o primeiro assento nasce "Lê o código" e o segundo "Opina"', async () => {
+    const user = userEvent.setup()
+    const { getAllByLabelText } = render(<Composer {...baseProps} />)
+    await user.click(screen.getByText('＋ Adicionar participante'))
+    await user.click(screen.getByText('＋ Adicionar participante'))
+    const roles = getAllByLabelText('Papel') as HTMLSelectElement[]
+    expect(roles[0]!.value).toBe('repo')
+    expect(roles[1]!.value).toBe('opinion')
+  })
+
+  it(`o quinto botão de adicionar fica desabilitado (máximo ${MAX_PARTICIPANTS})`, async () => {
+    const user = userEvent.setup()
+    const { getByText } = render(<Composer {...baseProps} />)
+    const add = getByText('＋ Adicionar participante')
+    for (let index = 0; index < MAX_PARTICIPANTS; index += 1) {
+      await user.click(add)
+    }
+    expect((add.closest('button') ?? add)).toBeDisabled()
+  })
+
+  it('em Chat o bloco de participantes e a prova do plano desaparecem', () => {
+    const { queryByText, container } = render(<Composer {...baseProps} mode="chat" />)
+    expect(queryByText('Quem debate o plano')).toBeNull()
+    expect(container.querySelector('#ground-proof-select')).toBeNull()
+    expect(container.querySelector('#implementation-reviewer-select')).toBeNull()
+  })
+
+  it('em Planejamento o revisor da implementação não aparece, mas os participantes sim', () => {
+    const { queryByText, container } = render(<Composer {...baseProps} mode="planning" />)
+    expect(queryByText('Quem debate o plano')).not.toBeNull()
+    expect(container.querySelector('#implementation-reviewer-select')).toBeNull()
+  })
+
+  it('o corpo do turno leva identidade composta, modo e consenso coerentes', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    const catalog: ProviderCatalog = {
+      groups: [
+        {
+          providerId: 'primary',
+          providerLabel: 'Assinatura Anthropic',
+          ready: true,
+          options: [
+            { providerId: 'primary', modelId: 'claude-opus-4', label: 'Opus 4', supportedEfforts: ['medium', 'high'] },
+          ],
+        },
+      ],
+    }
+    render(
+      <Composer
+        {...baseProps}
+        catalog={catalog}
+        selectedModelValue={`primary\u001fclaude-opus-4`}
+        effort="high"
+        onSubmit={onSubmit}
+      />,
+    )
+    const textarea = screen.getByLabelText('Mensagem ou instrução técnica')
+    await user.type(textarea, 'debata o plano')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    const payload = onSubmit.mock.calls[0]![0]!
+    expect(payload.providerId).toBe('primary')
+    // Identidade composta: nunca só o modelId.
+    expect(payload.modelId).toBe('claude-opus-4')
+    expect(payload.mode).toBe('consensus')
+    expect(payload.consensus).toBe(true)
+  })
+
+  it('modo chat envia consensus=false pela regra de compatibilidade do contrato', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    render(<Composer {...baseProps} mode="chat" onSubmit={onSubmit} />)
+    await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'olá')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+    const payload = onSubmit.mock.calls[0]![0]!
+    expect(payload.mode).toBe('chat')
+    expect(payload.consensus).toBe(false)
+  })
+})

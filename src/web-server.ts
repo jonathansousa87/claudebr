@@ -183,16 +183,22 @@ export type {
   SessionHistoryBlock,
 } from './web-protocol.js'
 
-const WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url))
-const WEB_JAVASCRIPT_MODULES = new Map([
-  ['/app.js', 'app.js'],
-  ['/conversation-scroll.js', 'conversation-scroll.js'],
-  ['/code-graph-panel.js', 'code-graph-panel.js'],
-  ['/impeccable-controller.js', 'impeccable-controller.js'],
-  ['/interactions.js', 'interactions.js'],
-  ['/provider-model-manager.js', 'provider-model-manager.js'],
-  ['/prompt-library.js', 'prompt-library.js'],
-])
+const WEB_ROOT = fileURLToPath(new URL('../web/dist/', import.meta.url))
+
+const STATIC_CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+}
 const MAX_BODY_BYTES = 25 * 1024 * 1024 * 1.4 + 1_000_000
 
 /** The part of CodexAppServer the web server actually depends on. */
@@ -696,7 +702,7 @@ export function createWebServer(config: WebConfig) {
     const url = new URL(request.url ?? '/', 'http://localhost')
 
     try {
-      if (request.method === 'GET' && url.pathname === '/') {
+      if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
         const page = await readFile(`${WEB_ROOT}index.html`)
         response.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
@@ -705,23 +711,25 @@ export function createWebServer(config: WebConfig) {
         response.end(page)
         return
       }
-      if (request.method === 'GET' && url.pathname === '/app.css') {
-        const css = await readFile(`${WEB_ROOT}app.css`)
-        response.writeHead(200, {
-          'content-type': 'text/css; charset=utf-8',
-          'cache-control': 'no-store',
-        })
-        response.end(css)
-        return
-      }
-      const webModule = WEB_JAVASCRIPT_MODULES.get(url.pathname)
-      if (request.method === 'GET' && webModule) {
-        const script = await readFile(`${WEB_ROOT}${webModule}`)
-        response.writeHead(200, {
-          'content-type': 'text/javascript; charset=utf-8',
-          'cache-control': 'no-store',
-        })
-        response.end(script)
+      // Build do Vite: `web/dist/index.html` mais os módulos em `web/dist/assets`.
+      if (request.method === 'GET' && url.pathname.startsWith('/assets/')) {
+        // O caminho é resolvido contra o dist e confinado a ele: `..` nunca sobe.
+        const resolved = join(WEB_ROOT, url.pathname)
+        if (!resolved.startsWith(WEB_ROOT)) {
+          sendJson(response, 404, { error: 'Não encontrado.' })
+          return
+        }
+        try {
+          const asset = await readFile(resolved)
+          const extension = resolved.slice(resolved.lastIndexOf('.'))
+          response.writeHead(200, {
+            'content-type': STATIC_CONTENT_TYPES[extension] ?? 'application/octet-stream',
+            'cache-control': 'no-store',
+          })
+          response.end(asset)
+        } catch {
+          sendJson(response, 404, { error: 'Não encontrado.' })
+        }
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/state') {

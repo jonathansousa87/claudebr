@@ -548,25 +548,26 @@ function planoDe(text: string): string {
   return `${text}\n${PROVA_FIXA}`
 }
 
-describe('browser module allowlist', () => {
-  test('serves every imported module and refuses an unknown JavaScript path', async () => {
+describe('static assets of the built front', () => {
+  test('serves the Vite page and its modules, and refuses an unknown path', async () => {
     const running = await withServer({})
     try {
-      for (const path of [
-        '/app.js',
-        '/conversation-scroll.js',
-        '/code-graph-panel.js',
-        '/impeccable-controller.js',
-        '/interactions.js',
-        '/provider-model-manager.js',
-        '/prompt-library.js',
-      ]) {
-        const response = await running.get(path)
-        assert.equal(response.status, 200, path)
-        assert.match(response.headers.get('content-type') ?? '', /^text\/javascript/)
-        assert.ok((await response.text()).length > 40, path)
+      const page = await running.get('/')
+      assert.equal(page.status, 200)
+      assert.match(page.headers.get('content-type') ?? '', /^text\/html/)
+      const html = await page.text()
+      assert.match(html, /<div id="root">/, 'the React entry point is present')
+
+      // The entry modules declared by the Vite build are served from /assets.
+      const assets = [...html.matchAll(/(\/assets\/[^\"' ]+)/g)].map(match => match[1] as string)
+      assert.ok(assets.length > 0, 'index.html references at least one module in /assets')
+      for (const asset of assets.slice(0, 3)) {
+        const response = await running.get(asset)
+        assert.equal(response.status, 200, asset)
+        assert.ok((await response.text()).length > 40, asset)
       }
-      assert.equal((await running.get('/arquivo-inexistente.js')).status, 404)
+      assert.equal((await running.get('/nonexistent-file.js')).status, 404)
+      assert.equal((await running.get('/assets/../../package.json')).status, 404)
     } finally {
       await running.close()
     }
