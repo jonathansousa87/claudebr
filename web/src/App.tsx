@@ -942,7 +942,12 @@ export function App() {
                   return <CompactionCard key={item.id} item={item} />
                 case 'interaction':
                   return (
-                    <InteractionCardWrapper key={item.interactionId} item={item} onReply={handleInteractionReply} />
+                    <InteractionCardWrapper
+                      key={item.interactionId}
+                      item={item}
+                      onReply={handleInteractionReply}
+                      turnCostUsd={liveMetrics.costUsd}
+                    />
                   )
                 case 'notice':
                   return <NoticeCard key={item.id} item={item} />
@@ -1118,13 +1123,16 @@ export function App() {
 function InteractionCardWrapper({
   item,
   onReply,
+  turnCostUsd,
 }: {
   item: Extract<ConversationState['items'][number], { kind: 'interaction' }>
   onReply: (item: Extract<StreamEvent, { type: 'interaction' }>, outcome: ReplyOutcome) => Promise<void>
+  turnCostUsd?: number | null
 }) {
   return (
     <InteractionCard
       item={item}
+      turnCostUsd={turnCostUsd}
       onReply={outcome => onReply({ ...item.event, id: item.interactionId } as unknown as Extract<StreamEvent, { type: 'interaction' }>, outcome)}
     />
   )

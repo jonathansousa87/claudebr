@@ -57,3 +57,71 @@ describe('a permissão destaca a concessão de menor alcance', () => {
     expect(screen.getByText('Permitido uma vez.')).toBeInTheDocument()
   })
 })
+
+function planDecisionItem(): Extract<ConversationItem, { kind: 'interaction' }> {
+  return {
+    kind: 'interaction',
+    id: 7,
+    interactionId: 'plan-dec-1',
+    status: 'active',
+    event: {
+      id: 'plan-dec-1',
+      kind: 'plan_decision',
+      plan: '1. Migrar a fila para Redis\n2. Instrumentar métricas',
+      message: 'O plano está pronto para sua decisão.',
+    },
+  }
+}
+
+describe('plan_decision — U6: a decisão que pode gastar dinheiro', () => {
+  it('renderiza as três ações: Aprovar, Corrigir e Redirecionar', () => {
+    render(<InteractionCard item={planDecisionItem()} onReply={vi.fn()} />)
+    expect(screen.getByText('Fim do Planejamento · decisão sua')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Aprovar' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Corrigir' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Redirecionar' })).toBeInTheDocument()
+  })
+
+  it('aprova sem texto — approve não carrega nada, pelo contrato', async () => {
+    const user = userEvent.setup()
+    const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
+    render(<InteractionCard item={planDecisionItem()} onReply={onReply} />)
+    await user.click(screen.getByRole('button', { name: 'Aprovar' }))
+    expect(onReply).toHaveBeenCalledTimes(1)
+    expect(onReply.mock.calls[0]![0]!.payload).toEqual({ choice: 'approve' })
+  })
+
+  it('corrigir e redirecionar exigem texto; sem ele, nada é enviado', async () => {
+    const user = userEvent.setup()
+    const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
+    render(<InteractionCard item={planDecisionItem()} onReply={onReply} />)
+    await user.click(screen.getByRole('button', { name: 'Corrigir' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Descreva o que corrigir')
+    expect(onReply).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Redirecionar' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('para onde redirecionar')
+    expect(onReply).not.toHaveBeenCalled()
+    // Com texto, a correção vai com o choice revise.
+    await user.type(screen.getByLabelText(/Se corrigir ou redirecionar/), 'trocar a fila por Redis')
+    await user.click(screen.getByRole('button', { name: 'Corrigir' }))
+    expect(onReply).toHaveBeenCalledTimes(1)
+    expect(onReply.mock.calls[0]![0]!.payload).toEqual({ choice: 'revise', text: 'trocar a fila por Redis' })
+  })
+
+  it('a faixa de decisão mostra o custo acumulado do turno ao lado dos botões', () => {
+    const { container } = render(
+      <InteractionCard item={planDecisionItem()} onReply={vi.fn()} turnCostUsd={1.234} />,
+    )
+    const band = container.querySelector('.decision-cost-band')!
+    expect(band.textContent).toContain('Custo acumulado do turno')
+    expect(band.textContent).toContain('US$ 1,23')
+    // Ao lado dos botões: mesma faixa de ações.
+    expect(band.closest('.interaction-actions')).not.toBeNull()
+    expect(band.closest('.interaction-actions')!.querySelector('[data-choice="approve"]')).not.toBeNull()
+  })
+
+  it('sem custo disponível, a faixa diz e não inventa número', () => {
+    const { container } = render(<InteractionCard item={planDecisionItem()} onReply={vi.fn()} />)
+    expect(container.querySelector('.decision-cost-band')!.textContent).toContain('indisponível')
+  })
+})

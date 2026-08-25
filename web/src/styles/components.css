@@ -541,3 +541,46 @@
     animation: none;
   }
 }
+
+/* ─── U6: decisão de plano — faixa de custo e texto do humano ──────── */
+.plan-decision-plan pre {
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.plan-decision-text {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  resize: vertical;
+}
+.plan-decision-error {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--danger, #d64545);
+}
+.plan-decision-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.decision-cost-band {
+  margin-right: auto;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  background: var(--bg-canvas);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.decision-cost-band strong {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}

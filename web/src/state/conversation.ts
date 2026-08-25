@@ -71,11 +71,20 @@ export type OptionChoiceEvent = {
   plan?: string
 }
 
+/** B4/U6 — fim do modo Planejamento. O humano decide; nada é implementado. */
+export type PlanDecisionEvent = {
+  id: string
+  kind: 'plan_decision'
+  plan: string
+  message: string
+}
+
 export type InteractionEvent =
   | PermissionEvent
   | QuestionEvent
   | CodexElicitationEvent
   | OptionChoiceEvent
+  | PlanDecisionEvent
 
 export type InteractionStatus = 'active' | 'answered' | 'denied' | 'expired'
 

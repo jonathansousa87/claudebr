@@ -4,6 +4,7 @@ import type {
   ConversationItem,
   OptionChoiceEvent,
   PermissionEvent,
+  PlanDecisionEvent,
   QuestionEvent,
 } from '@/state/conversation'
 import { DiffPreview } from './DiffPreview'
@@ -24,6 +25,8 @@ export type ReplyOutcome = {
 type Props = {
   item: Extract<ConversationItem, { kind: 'interaction' }>
   onReply: (outcome: ReplyOutcome) => Promise<void>
+  /** Custo acumulado do turno até o momento da decisão (U6). */
+  turnCostUsd?: number | null
 }
 
 /** Navegação por setas entre os controles do card, como no original. */
@@ -52,7 +55,7 @@ function useArrowNavigation(selector: string, initialSelector?: string) {
   return containerRef
 }
 
-export function InteractionCard({ item, onReply }: Props) {
+export function InteractionCard({ item, onReply, turnCostUsd = null }: Props) {
   const { event, status, result } = item
   const resolved = status !== 'active'
 
@@ -71,6 +74,8 @@ export function InteractionCard({ item, onReply }: Props) {
     body = <ReviewDecisionBody event={event as OptionChoiceEvent} resolved={resolved} send={send} />
   else if (event.kind === 'draft_choice')
     body = <DraftChoiceBody event={event as OptionChoiceEvent} resolved={resolved} send={send} />
+  else if (event.kind === 'plan_decision')
+    body = <PlanDecisionBody event={event} resolved={resolved} send={send} turnCostUsd={turnCostUsd} />
 
   return (
     <section className={`interaction-card ${event.kind}-interaction interaction-${status}`}>
@@ -559,6 +564,104 @@ function DraftChoiceBody({
           </div>
         )}
       </form>
+    </div>
+  )
+}
+
+/**
+ * U6/B4 — fim do modo Planejamento. O humano decide o destino do plano;
+ * nada é implementado aqui. Aprovar encerra sem texto; Corrigir e
+ * Redirecionar exigem o texto do humano — é ele quem instrui o próximo
+ * turno. A faixa ao lado dos botões diz quanto o turno já custou: uma
+ * decisão que pode gastar dinheiro precisa dizer quanto, ali mesmo.
+ */
+function PlanDecisionBody({
+  event,
+  resolved,
+  send,
+  turnCostUsd,
+}: {
+  event: PlanDecisionEvent
+  resolved: boolean
+  send: (outcome: ReplyOutcome) => Promise<void>
+  turnCostUsd: number | null
+}) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  function decide(choice: 'approve' | 'revise' | 'redirect') {
+    if (choice !== 'approve' && text.trim().length === 0) {
+      setError(
+        choice === 'revise'
+          ? 'Descreva o que corrigir no plano antes de enviar.'
+          : 'Descreva para onde redirecionar o trabalho antes de enviar.',
+      )
+      return
+    }
+    setError(null)
+    const success =
+      choice === 'approve'
+        ? 'Plano aprovado.'
+        : choice === 'revise'
+          ? 'Correção enviada; um novo plano será proposto.'
+          : 'Redirecionamento enviado.'
+    void send({
+      // approve não carrega texto, pelo contrato.
+      payload: choice === 'approve' ? { choice } : { choice, text: text.trim() },
+      success,
+      status: 'answered',
+    })
+  }
+
+  return (
+    <div>
+      <h2>Fim do Planejamento · decisão sua</h2>
+      <p className="interaction-subtitle">{event.message}</p>
+
+      <div className="message-card permission-plan plan-decision-plan">
+        <h3>Proposta</h3>
+        <pre>{event.plan}</pre>
+      </div>
+
+      {!resolved && (
+        <>
+          <label className="field-label" htmlFor={`plan-decision-text-${event.id}`}>
+            Se corrigir ou redirecionar, descreva aqui — o texto vai para o próximo turno
+          </label>
+          <textarea
+            className="plan-decision-text"
+            id={`plan-decision-text-${event.id}`}
+            rows={3}
+            value={text}
+            onChange={changeEvent => setText(changeEvent.target.value)}
+            placeholder="Ex.: trocar a fila por Redis; focar só no endpoint de exportação…"
+          />
+          {error && (
+            <p className="plan-decision-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="interaction-actions plan-decision-actions">
+            <div className="decision-cost-band" role="note">
+              Custo acumulado do turno:{' '}
+              <strong>{turnCostUsd === null ? 'indisponível' : `US$ ${turnCostUsd.toFixed(2).replace('.', ',')}`}</strong>
+              {turnCostUsd === null && (
+                <small> disponível a partir da próxima versão do servidor.</small>
+              )}
+            </div>
+            {/* Aprovar encerra sem implementar: é o caminho barato e vem primeiro. */}
+            <button className="primary" type="button" data-choice="approve" onClick={() => decide('approve')}>
+              Aprovar
+            </button>
+            <button type="button" data-choice="revise" onClick={() => decide('revise')}>
+              Corrigir
+            </button>
+            <button type="button" data-choice="redirect" onClick={() => decide('redirect')}>
+              Redirecionar
+            </button>
+          </div>
+        </>
+      )}
     </div>
   )
 }
