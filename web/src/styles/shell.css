@@ -243,9 +243,10 @@
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
-  font-size: 11px;
+  /* Mesma guia do botão de expandir: 16×56 na beirada. */
+  width: 16px;
+  height: 56px;
+  font-size: 14px;
   line-height: 1;
   color: var(--text-muted);
   background: var(--bg-surface);
@@ -253,9 +254,9 @@
   border-radius: var(--radius-xs);
   cursor: pointer;
 }
-.collapse-button:hover { color: var(--text-primary); }
-.collapse-button-left { right: -10px; }
-.collapse-button-right { left: -10px; }
+.collapse-button:hover { color: var(--claude-accent); background: var(--bg-active); }
+.collapse-button-left { right: -8px; }
+.collapse-button-right { left: -8px; }
 
 
 /* ─── Reabertura: guia na beirada da tela quando a lateral está colapsada ─── */
