@@ -4,6 +4,28 @@ import { afterEach } from 'vitest'
 
 afterEach(cleanup)
 
+// O jsdom não implementa ResizeObserver (cmdk) nem IntersectionObserver
+// (motion/useInView). Stubs mínimos para os componentes renderizarem.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver = globalThis.ResizeObserver ?? (ResizeObserverStub as unknown as typeof ResizeObserver)
+globalThis.IntersectionObserver =
+  globalThis.IntersectionObserver ??
+  (class {
+    root = null
+    rootMargin = ''
+    thresholds = []
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return []
+    }
+  } as unknown as typeof IntersectionObserver)
+
 // O jsdom não implementa scrollTo nem layout real; o hook de rolagem depende de
 // alturas. Preenchemos valores estáveis que os testes podem sobrescrever.
 Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
