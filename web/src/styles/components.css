@@ -120,8 +120,9 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.tabs-trigger:hover { color: var(--text-primary); }
+.tabs-trigger:hover { color: var(--text-primary); background: rgba(255, 255, 255, 0.03); }
 .tabs-trigger[data-state='active'] {
+  background: rgba(255, 255, 255, 0.05);
   color: var(--text-primary);
   background: var(--bg-active);
 }
