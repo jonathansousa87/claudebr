@@ -243,20 +243,21 @@
   transform: translateY(-50%);
   display: grid;
   place-items: center;
-  /* Mesma guia do botão de expandir: 16×56 na beirada. */
+  /* Mesma guia do botão de expandir: 16×56, totalmente visível na
+     borda interna da sidebar — offset negativo seria cortado pelo
+     overflow: hidden da coluna, escondendo a seta. */
   width: 16px;
   height: 56px;
   font-size: 14px;
   line-height: 1;
-  color: var(--text-muted);
+  color: var(--text-primary);
   background: var(--bg-surface);
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 .collapse-button:hover { color: var(--claude-accent); background: var(--bg-active); }
-.collapse-button-left { right: -8px; }
-.collapse-button-right { left: -8px; }
+.collapse-button-left { right: 0; border-right-width: 0; border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
+.collapse-button-right { left: 0; border-left-width: 0; border-radius: 0 var(--radius-xs) var(--radius-xs) 0; }
 
 
 /* ─── Reabertura: guia na beirada da tela quando a lateral está colapsada ─── */
