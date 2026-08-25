@@ -10,7 +10,10 @@ import {
 } from './conversation'
 
 function reduce(state: ConversationState, events: Array<Record<string, unknown>>): ConversationState {
-  return events.reduce((current, event) => applyConversationEvent(current, event as any), state)
+  return events.reduce<ConversationState>(
+    (current, event) => applyConversationEvent(current, event as any),
+    state,
+  )
 }
 
 describe('conversation reducer', () => {

@@ -541,6 +541,27 @@ export function resetConversation(): ConversationState {
   return { ...initialConversation, nextId: initialConversation.nextId }
 }
 
+/** Métricas ao vivo da barra superior (U2), movidas pelos eventos `usage`. */
+export type LiveMetrics = { costUsd: number | null; contextTokens: number | null }
+
+export function applyLiveUsage(
+  metrics: LiveMetrics,
+  event: Record<string, any>,
+): LiveMetrics {
+  const next = { ...metrics }
+  if (event.type !== 'usage') return next
+  if (event.scope === 'round') {
+    if (typeof event.costUsd === 'number' && event.costUsd > 0) {
+      next.costUsd = (next.costUsd ?? 0) + Number(event.costUsd)
+    }
+    if (typeof event.contextTokens === 'number') next.contextTokens = Number(event.contextTokens)
+  } else {
+    if (typeof event.estimatedCostUsd === 'number') next.costUsd = Number(event.estimatedCostUsd)
+    if (typeof event.contextTokens === 'number') next.contextTokens = Number(event.contextTokens)
+  }
+  return next
+}
+
 export function markDelivery(
   state: ConversationState,
   id: number,

@@ -1,5 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, render } from '@testing-library/react'
 import { useRef } from 'react'
 import { describe, expect, it } from 'vitest'
 
@@ -11,7 +10,7 @@ function setScrollMetrics(element: HTMLElement, scrollHeight: number, clientHeig
   element.scrollTop = scrollTop
 }
 
-function Harness({ onFollowing }: { onFollowing?: (following: boolean) => void }) {
+function Harness() {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const { following, scrollToBottom } = useConversationScroll(containerRef)
   return (
@@ -20,14 +19,12 @@ function Harness({ onFollowing }: { onFollowing?: (following: boolean) => void }
       <span data-testid="following">{String(following)}</span>
       <button onClick={() => scrollToBottom(true)}>fim</button>
       <button onClick={() => scrollToBottom(false)}>suave</button>
-      {onFollowing?.(following)}
     </div>
   )
 }
 
 describe('a rolagem não puxa o leitor no meio de uma leitura', () => {
   it('rolar para cima pausa o acompanhamento antes mesmo do evento scroll', async () => {
-    const user = userEvent.setup()
     const { getByTestId } = render(<Harness />)
     const container = getByTestId('container')
     setScrollMetrics(container, 2000, 500, 0)

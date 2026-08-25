@@ -30,7 +30,10 @@ function CommandDialog({
   )
 }
 
-const CommandInput = ({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.Input>) => (
+const CommandInput = ({
+  className,
+  ...props
+}: Omit<React.ComponentProps<typeof CommandPrimitive.Input>, 'defaultValue'>) => (
   <div className="command-input-wrap">
     <CommandPrimitive className={cn('command-input', className)} {...props} />
   </div>

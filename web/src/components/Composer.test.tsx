@@ -1,8 +1,9 @@
 import { render, screen } from '@testing-library/react'
+import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { Composer, MAX_PARTICIPANTS, type TurnPayload } from './Composer'
+import { Composer, MAX_PARTICIPANTS, type ParticipantSeat, type TurnPayload } from './Composer'
 import { EMPTY_SELECTION, type LibrarySelection } from './PromptLibrary'
 import { EMPTY_CATALOG, type ProviderCatalog } from '@/lib/models'
 
@@ -25,17 +26,24 @@ const baseProps = {
   onModelChange: () => {},
   onEffortChange: () => {},
   onPermissionModeChange: () => {},
-  onModeChange: () => {},
   onGroundProofChange: () => {},
+  seats: [],
+  onSeatsChange: () => {},
   onSubmit: async (_payload: TurnPayload) => {},
   onStop: async () => {},
   onError: () => {},
 }
 
+/** Assentos são controlados pelo App; os testes precisam de estado real. */
+function StatefulComposer(props: Partial<typeof baseProps>) {
+  const [seats, setSeats] = useState<ParticipantSeat[]>([])
+  return <Composer {...baseProps} {...props} seats={seats} onSeatsChange={setSeats} />
+}
+
 describe('composer — participantes', () => {
   it('o primeiro assento nasce "Lê o código" e o segundo "Opina"', async () => {
     const user = userEvent.setup()
-    const { getAllByLabelText } = render(<Composer {...baseProps} />)
+    const { getAllByLabelText } = render(<StatefulComposer />)
     await user.click(screen.getByText('＋ Adicionar participante'))
     await user.click(screen.getByText('＋ Adicionar participante'))
     const roles = getAllByLabelText('Papel') as HTMLSelectElement[]
@@ -45,7 +53,7 @@ describe('composer — participantes', () => {
 
   it(`o quinto botão de adicionar fica desabilitado (máximo ${MAX_PARTICIPANTS})`, async () => {
     const user = userEvent.setup()
-    const { getByText } = render(<Composer {...baseProps} />)
+    const { getByText } = render(<StatefulComposer />)
     const add = getByText('＋ Adicionar participante')
     for (let index = 0; index < MAX_PARTICIPANTS; index += 1) {
       await user.click(add)

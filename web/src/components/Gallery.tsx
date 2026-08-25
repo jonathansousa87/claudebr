@@ -44,7 +44,6 @@ import { ParticipantCard, RoundSeparator, StatusBand } from '@/components/produc
 export function Gallery() {
   const [selectOpen, setSelectOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
-  const [dialogOne, setDialogOne] = useState(false)
   const [decisionText, setDecisionText] = useState('')
 
   return (
@@ -266,7 +265,7 @@ export function Gallery() {
         <h2>Cartão de participante</h2>
         <div className="gallery-row" style={{ alignItems: 'stretch' }}>
           <ParticipantCard label="GLM 5.3" runtime="codex" access="repo" state="queued" />
-          <AnimatedBorder active label="executando">
+          <AnimatedBorder active>
             <ParticipantCard label="Opus 5" runtime="claude" access="repo" state="running" />
           </AnimatedBorder>
           <ParticipantCard label="SOL" runtime="claude" access="opinion" state="done" verdict="agreed" />

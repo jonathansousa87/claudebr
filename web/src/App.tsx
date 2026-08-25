@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 
 import {
   applyConversationEvent,
+  applyLiveUsage,
   initialConversation,
+  type LiveMetrics,
   markDelivery,
   resetConversation,
   resolveInteraction,
@@ -23,8 +25,8 @@ import {
   type CodexModel,
   type ProviderCatalog,
 } from '@/lib/models'
-import { shortenPath } from '@/lib/format'
 import { useConversationScroll } from '@/hooks/useConversationScroll'
+import { usePersistentFlag } from '@/hooks/usePersistentFlag'
 import {
   AssistantCard,
   ActivityCard,
@@ -42,16 +44,21 @@ import {
   UsageCard,
   UserCard,
 } from '@/components/cards'
-import { Composer, PERMISSION_MODE_LABELS, type Mode, type TurnPayload, type TaskCostState } from '@/components/Composer'
+import { Composer, type Mode, type ParticipantSeat, type TurnPayload, type TaskCostState } from '@/components/Composer'
+import { TopBar } from '@/components/shell/TopBar'
+import { LeftSidebar } from '@/components/shell/LeftSidebar'
+import { RightPanel, type ParticipantStatusMap, type SeatSummary } from '@/components/shell/RightPanel'
+import { CommandPalette } from '@/components/shell/CommandPalette'
 import { InteractionCard, type ReplyOutcome } from '@/components/InteractionCard'
 import { PromptLibraryPanel, EMPTY_SELECTION, type LibrarySelection } from '@/components/PromptLibrary'
 import { CodeGraphPanel } from '@/components/CodeGraphPanel'
-import { CommandsSection, ContextLedger, type LedgerEntry } from '@/components/Sidebar'
+import type { LedgerEntry } from '@/components/Sidebar'
 import {
   ImpeccableModal,
   ProviderModelsModal,
   SessionsModal,
 } from '@/components/modals'
+import type { RecentSession } from '@/components/shell/LeftSidebar'
 
 type ModalKind = 'sessions' | 'providerModels' | 'impeccable' | null
 
@@ -105,10 +112,39 @@ export function App() {
   const [librarySelection, setLibrarySelection] = useState<LibrarySelection>(EMPTY_SELECTION)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [graphOpen, setGraphOpen] = useState(false)
+  // U2 — casca: colapso lembrado, métricas ao vivo, painéis novos.
+  const [leftCollapsed, setLeftCollapsed] = usePersistentFlag('claudebr:left-collapsed')
+  const [rightCollapsed, setRightCollapsed] = usePersistentFlag('claudebr:right-collapsed')
+  const [liveMetrics, setLiveMetrics] = useState<LiveMetrics>({ costUsd: null, contextTokens: null })
+  const [activityFeed, setActivityFeed] = useState<Array<{ agent: 'claude' | 'codex'; text: string }>>([])
+  const [touchedFiles, setTouchedFiles] = useState<string[]>([])
+  const [participantStatuses, setParticipantStatuses] = useState<ParticipantStatusMap>({})
+  const [participantLiveAvailable, setParticipantLiveAvailable] = useState(false)
+  const [currentRound, setCurrentRound] = useState<number | null>(null)
+  const [recents, setRecents] = useState<RecentSession[] | null>(null)
+  const [recentsLoading, setRecentsLoading] = useState(true)
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [seats, setSeats] = useState<ParticipantSeat[]>(() => {
+    try {
+      const saved = localStorage.getItem('claudebr:participants')
+      if (saved) {
+        const list = JSON.parse(saved)
+        if (Array.isArray(list)) return list.slice(0, 4)
+      }
+    } catch {
+      // registro corrompido: começa vazio
+    }
+    return []
+  })
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 820px)').matches)
 
+  const changeSeats = useCallback((next: ParticipantSeat[]) => {
+    localStorage.setItem('claudebr:participants', JSON.stringify(next))
+    setSeats(next)
+  }, [])
+
   const conversationRef = useRef<HTMLDivElement | null>(null)
-  const modelSelectRef = useRef<HTMLSelectElement | null>(null)
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
   const busyRef = useRef(busy)
@@ -134,6 +170,7 @@ export function App() {
 
   const updateAgentActivity = useCallback((agent: 'claude' | 'codex', text: string) => {
     setAgentActivity(current => ({ ...current, [agent]: text }))
+    setActivityFeed(current => [...current.slice(-29), { agent, text }])
   }, [])
 
   const nextOptimisticId = useCallback(() => {
@@ -257,6 +294,21 @@ export function App() {
         case 'activity': {
           dispatch(event)
           updateAgentActivity('claude', `Usando ${event.toolName}`)
+          if (event.diff?.path) {
+            setTouchedFiles(current =>
+              current.includes(event.diff.path) ? current : [...current, String(event.diff.path)],
+            )
+          }
+          break
+        }
+        case 'codex_activity': {
+          dispatch(event)
+          updateAgentActivity('codex', `Usando ${event.name}`)
+          if (event.diff?.path) {
+            setTouchedFiles(current =>
+              current.includes(event.diff.path) ? current : [...current, String(event.diff.path)],
+            )
+          }
           break
         }
         case 'codex_message': {
@@ -274,20 +326,38 @@ export function App() {
           updateAgentActivity('codex', `Raciocínio concluído · rodada ${event.round}`)
           break
         }
-        case 'codex_activity': {
-          dispatch(event)
-          updateAgentActivity('codex', `Usando ${event.name}`)
-          break
-        }
         case 'codex_warning':
           addError(`Codex: ${event.message}`)
           break
-        case 'usage':
+        case 'usage': {
           dispatch(event)
+          // Custo ao vivo e contexto na barra superior (U2).
+          setLiveMetrics(current => applyLiveUsage(current, event))
           break
+        }
+
+        case 'participant_status': {
+          // B2 — estado ao vivo de cada assento; um painel desenhado inteiro
+          // em cima disto. Sem o evento, os cartões ficam em queued.
+          setParticipantLiveAvailable(true)
+          setCurrentRound(typeof event.round === 'number' ? event.round : currentRound)
+          setParticipantStatuses(current => ({
+            ...current,
+            [String(event.label)]: {
+              state: event.state,
+              verdict: event.verdict,
+              evidence: event.evidence,
+              round: event.round,
+            },
+          }))
+          break
+        }
         case 'consensus': {
           dispatch(event)
-          if (event.phase === 'codex') updateAgentActivity('codex', `Analisando · rodada ${event.round}`)
+          if (event.phase === 'codex') {
+            updateAgentActivity('codex', `Analisando · rodada ${event.round}`)
+            setCurrentRound(typeof event.round === 'number' ? event.round : null)
+          }
           if (event.phase === 'claude') updateAgentActivity('claude', `Revendo posição · rodada ${event.round}`)
           if (event.phase === 'reached') {
             updateAgentActivity('claude', 'Consenso alcançado')
@@ -422,6 +492,12 @@ export function App() {
       setTaskCost({ kind: 'hidden' })
       setBusy(true)
       setStatus('Claude está trabalhando…')
+      // O turno novo abre seus próprios medidores.
+      setLiveMetrics({ costUsd: null, contextTokens: null })
+      setCurrentRound(null)
+      setParticipantStatuses({})
+      setParticipantLiveAvailable(false)
+      setTouchedFiles([])
       updateAgentActivity('claude', 'Analisando a solicitação')
 
       // Mensagem do usuário otimista, fora do intervalo de ids do redutor.
@@ -548,7 +624,7 @@ export function App() {
       if (implementerOption) {
         const value = `${implementerOption.providerId}${IDENTITY_SEPARATOR}${implementerOption.modelId}`
         setSelectedModelValue(value)
-        modelSelectRef.current?.focus()
+        document.querySelector<HTMLSelectElement>('#model-select')?.focus()
         setStatus('Escolha o modelo do OmniRoute e envie novamente.')
       }
     }
@@ -647,164 +723,151 @@ export function App() {
 
   const showWelcome = !sessionLoaded && conversation.items.length === 0
 
+  // Conversas recentes da barra lateral (ponto de estado colorido por linha).
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const response = await fetch('/api/sessions')
+        const body = await response.json()
+        if (!response.ok) throw new Error(body.error || '')
+        const list: RecentSession[] = (body.sessions ?? []).slice(0, 10).map((session: any) => ({
+          sessionId: session.sessionId,
+          conversationId: session.conversationId,
+          title: session.customTitle || session.summary || session.firstPrompt || 'Sessão sem título',
+          lastModified: session.lastModified,
+          active: session.sessionId === body.activeSessionId,
+        }))
+        if (!cancelled) setRecents(list)
+      } catch {
+        if (!cancelled) setRecents([])
+      } finally {
+        if (!cancelled) setRecentsLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Laterais colapsáveis dos dois lados, com atalho de teclado.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== '[' && event.key !== ']') return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select')) return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+      event.preventDefault()
+      if (event.key === '[') setLeftCollapsed(value => !value)
+      else setRightCollapsed(value => !value)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  // Quem está na mesa: o cérebro primeiro, depois os assentos na ordem de fala.
+  const orchestrationSeats: SeatSummary[] = [
+    {
+      label: parseIdentity(selectedModelValue).modelId || 'Padrão',
+      runtime: parseIdentity(selectedModelValue).providerId === 'codex' ? 'codex' : 'claude',
+      access: 'opinion',
+    },
+    ...seats.map(seat => {
+      const identity = parseIdentity(seat.model)
+      return {
+        label: identity.modelId || 'Padrão',
+        runtime: identity.providerId === 'codex' ? ('codex' as const) : ('claude' as const),
+        access: seat.access,
+      }
+    }),
+  ]
+
+  async function openRecent(session: { sessionId: string; conversationId?: string | null }) {
+    setStatus('Carregando e traduzindo o histórico…')
+    try {
+      const response = await fetch('/api/sessions/resume', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: session.conversationId ?? session.sessionId,
+          sessionId: session.sessionId,
+        }),
+      })
+      const body = await response.json()
+      if (!response.ok) throw new Error(body.error || 'Não foi possível retomar a sessão.')
+      window.dispatchEvent(new CustomEvent('consenso:resume-session', { detail: body }))
+    } catch (error) {
+      addError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
   return (
-    <div className="shell" id="shell">
-      <div className="drawer-scrim" id="drawer-scrim" hidden={!(narrow && (sidebarOpen || graphOpen))} onClick={() => (graphOpen ? setGraphOpen(false) : setSidebarOpen(false))} />
+    <div
+      className={`app-shell${leftCollapsed ? ' left-collapsed' : ''}${rightCollapsed ? ' right-collapsed' : ''}`}
+    >
+      <div
+        className="drawer-scrim"
+        id="drawer-scrim"
+        hidden={!(narrow && (sidebarOpen || graphOpen || rightDrawerOpen))}
+        onClick={() => {
+          if (graphOpen) setGraphOpen(false)
+          else if (sidebarOpen) setSidebarOpen(false)
+          else setRightDrawerOpen(false)
+        }}
+      />
 
-      <aside className={`sidebar${sidebarOpen ? ' open' : ''}`} id="sidebar" inert={narrow && !sidebarOpen}>
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">C</div>
-          <div className="brand-info">
-            <strong>Consenso</strong>
-            <span>Multi-Agent Workspace</span>
-          </div>
-        </div>
-
-        <section className="side-section project-tools-section">
-          <div className="section-label">Ferramentas</div>
-          <div className="tools-grid">
-            <button
-              className="project-tool-button"
-              id="impeccable-button"
-              type="button"
-              title="Impeccable Design System"
-              disabled={busy}
-              onClick={() => setModal('impeccable')}
-            >
-              <span className="project-tool-icon" aria-hidden="true">✦</span>
-              <span className="tool-text">
-                <strong>Impeccable</strong>
-                <small id="impeccable-status">Instalar neste projeto</small>
-              </span>
-            </button>
-            <button
-              className="project-tool-button"
-              id="provider-models-button"
-              type="button"
-              title="Modelos do OmniRoute"
-              onClick={() => setModal('providerModels')}
-            >
-              <span className="project-tool-icon" aria-hidden="true">⇄</span>
-              <span className="tool-text">
-                <strong>OmniRoute</strong>
-                <small id="provider-models-status">Modelos locais</small>
-              </span>
-            </button>
-            <button
-              className="project-tool-button"
-              id="code-graph-button"
-              type="button"
-              aria-controls="code-graph-panel"
-              aria-expanded={graphOpen}
-              title="Mapa do código (MCP)"
-              onClick={() => setGraphOpen(open => !open)}
-            >
-              <span className="project-tool-icon graph-tool-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none">
-                  <circle cx="6" cy="7" r="2.25"></circle>
-                  <circle cx="18" cy="6" r="2.25"></circle>
-                  <circle cx="16" cy="18" r="2.25"></circle>
-                  <path d="M8.2 6.8 15.7 6M7.4 8.9l7.1 7.1M17.7 8.2l-1.2 7.5"></path>
-                </svg>
-              </span>
-              <span className="tool-text">
-                <strong>Mapa do código</strong>
-                <small id="code-graph-status">{graphOpen ? 'Análise de impacto' : 'Abrir análise de impacto'}</small>
-              </span>
-            </button>
-          </div>
-        </section>
-
-        <section className="side-section context-ledger-section" id="context-ledger-section">
-          <div className="section-heading">
-            <div className="section-label">Context Ledger</div>
-          </div>
-          <ContextLedger entries={ledger} />
-        </section>
-
-        <CommandsSection
-          commands={commands}
-          onPick={name => {
-            setSidebarOpen(false)
-            const textarea = document.querySelector<HTMLTextAreaElement>('#prompt')
-            if (textarea) {
-              textarea.value = `/${name} `
-              textarea.focus()
-              textarea.dispatchEvent(new Event('input', { bubbles: true }))
-            }
+      <aside className={`app-left${sidebarOpen ? ' open' : ''}`} inert={narrow && !sidebarOpen}>
+        {!leftCollapsed && (
+          <button
+            className="collapse-button collapse-button-left"
+            type="button"
+            aria-label="Recolher barra lateral"
+            title="Recolher ( [ )"
+            onClick={() => setLeftCollapsed(true)}
+          >
+            ‹
+          </button>
+        )}
+        <LeftSidebar
+          workingDirectory={workingDirectory}
+          recents={recents}
+          recentsLoading={recentsLoading}
+          ledger={ledger}
+          onNewSession={async () => {
+            const response = await fetch('/api/sessions/new', { method: 'POST' })
+            if (response.ok) window.location.reload()
           }}
+          onOpenSession={session => {
+            void openRecent(session)
+          }}
+          onOpenModels={() => setModal('providerModels')}
+          onToggleGraph={() => setGraphOpen(open => !open)}
+          onOpenSkills={() => setLibraryOpen(true)}
         />
-
-        <div className="privacy-note">
-          <span className="status-dot" aria-hidden="true"></span>
-          <span>Local runtime · PT → EN</span>
-        </div>
       </aside>
 
-      <main className="main">
-        <header className="topbar">
-          <button
-            className="icon-button mobile-only"
-            id="menu-button"
-            type="button"
-            aria-label="Abrir menu"
-            aria-controls="sidebar"
-            aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen(open => !open)}
-          >
-            ☰
-          </button>
-
-          <div className="context-strip-primary">
-            <div className="project-indicator" title={workingDirectory}>
-              <span className="indicator-label">PROJETO</span>
-              <strong>{shortenPath(workingDirectory)}</strong>
-            </div>
-            <span className="strip-sep">/</span>
-            <button
-              className="sessions-button"
-              id="sessions-button"
-              type="button"
-              title="Histórico e troca de sessões"
-              disabled={busy}
-              onClick={() => setModal('sessions')}
-            >
-              <span className="indicator-label">SESSÃO</span>
-              <strong>Nova conversa</strong>
-            </button>
-            <span className="strip-sep">·</span>
-            <div className="session-state-badge">
-              <span className="live-dot" aria-hidden="true"></span>
-              <span id="session-status" role="status">
-                {status}
-              </span>
-            </div>
-          </div>
-
-          <div className="session-context">
-            <div className="context-meta-item mode-context">
-              <span className="meta-label">Permissão</span>
-              <strong data-mode={permissionMode}>{PERMISSION_MODE_LABELS[permissionMode] ?? '⏵ Manual'}</strong>
-            </div>
-            <span className="strip-sep">·</span>
-            <div className="context-meta-item model-context">
-              <span className="meta-label">Execução</span>
-              <strong title={activeModelLabel}>{activeModelLabel}</strong>
-            </div>
-            <span className="strip-sep">·</span>
-            <div className="context-meta-item next-turn-context">
-              <span className="meta-label">Próximo</span>
-              <strong title={nextTurnLabel}>{nextTurnLabel}</strong>
-            </div>
-            <span className="strip-sep">·</span>
-            <div className="context-meta-item codex-context">
-              <span className="meta-label">Codex</span>
-              <strong className={codexAvailable ? '' : 'unavailable'} title={codexTitle}>
-                {codexStatusLabel}
-              </strong>
-            </div>
-          </div>
-        </header>
+      <main className="app-center">
+        <TopBar
+          workingDirectory={workingDirectory}
+          activeSessionLabel={activeSessionLabel}
+          statusText={status}
+          mode={mode}
+          codexAvailable={codexAvailable}
+          codexStatusLabel={codexStatusLabel}
+          codexTitle={codexTitle}
+          activeModelLabel={activeModelLabel}
+          onModeChange={next => {
+            setMode(next)
+            localStorage.setItem('claudebr:mode', next)
+            localStorage.setItem('claudebr:consensus', next === 'chat' ? 'off' : 'on')
+          }}
+          nextTurnLabel={nextTurnLabel}
+          liveCostUsd={liveMetrics.costUsd}
+          contextTokens={liveMetrics.contextTokens}
+          onOpenSessions={() => setModal('sessions')}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onToggleRightDrawer={() => setRightDrawerOpen(open => !open)}
+        />
 
         <div className={`workspace${graphOpen ? ' graph-open' : ''}`} id="workspace">
           <section
@@ -893,7 +956,12 @@ export function App() {
           </section>
 
           {!following && (
-            <button className="new-content-button" id="new-content-button" type="button" onClick={() => scrollToBottom(true)}>
+            <button
+              className="new-content-button"
+              id="new-content-button"
+              type="button"
+              onClick={() => scrollToBottom(true)}
+            >
               Novas mensagens <span aria-hidden="true">↓</span>
             </button>
           )}
@@ -917,15 +985,15 @@ export function App() {
             effort={effort}
             permissionMode={permissionMode}
             mode={mode}
+            seats={seats}
+            onSeatsChange={changeSeats}
             groundProof={groundProof}
+            onGroundProofChange={setGroundProof}
             libraryOpen={libraryOpen}
             librarySelection={librarySelection}
             onToggleLibrary={() => setLibraryOpen(open => !open)}
             onLibrarySelectionChange={setLibrarySelection}
-            onModelChange={value => {
-              setSelectedModelValue(value)
-              modelSelectRef.current = document.querySelector('#model-select')
-            }}
+            onModelChange={value => setSelectedModelValue(value)}
             onEffortChange={level => {
               const identity = parseIdentity(selectedModelValue)
               if (identity.modelId) localStorage.setItem(effortKey(identity.modelId), level)
@@ -947,12 +1015,6 @@ export function App() {
                 addError(error instanceof Error ? error.message : String(error))
               }
             }}
-            onModeChange={next => {
-              setMode(next)
-              localStorage.setItem('claudebr:mode', next)
-              localStorage.setItem('claudebr:consensus', next === 'chat' ? 'off' : 'on')
-            }}
-            onGroundProofChange={setGroundProof}
             onSubmit={handleSubmit}
             onStop={handleStop}
             onError={addError}
@@ -968,6 +1030,34 @@ export function App() {
         </div>
       </main>
 
+      <aside
+        className={`app-right${narrow ? (rightDrawerOpen ? ' open' : '') : rightCollapsed ? '' : ' open'}`}
+      >
+        {!rightCollapsed && (
+          <button
+            className="collapse-button collapse-button-right"
+            type="button"
+            aria-label="Recolher painel direito"
+            title="Recolher ( ] )"
+            onClick={() => setRightCollapsed(true)}
+          >
+            ›
+          </button>
+        )}
+        <div className="right-content">
+          <RightPanel
+            seats={orchestrationSeats}
+            statuses={participantStatuses}
+            liveAvailable={participantLiveAvailable}
+            round={currentRound}
+            contextTokens={liveMetrics.contextTokens}
+            costUsd={liveMetrics.costUsd}
+            activityFeed={activityFeed.slice(-12).reverse()}
+            touchedFiles={[...touchedFiles].reverse()}
+          />
+        </div>
+      </aside>
+
       {modal === 'sessions' && (
         <SessionsModal onClose={() => setModal(null)} onError={addError} onStatus={setStatus} />
       )}
@@ -982,6 +1072,20 @@ export function App() {
       {modal === 'impeccable' && (
         <ImpeccableModal cwd={workingDirectory} onClose={() => setModal(null)} onError={addError} />
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        commands={commands}
+        onPick={name => {
+          const textarea = document.querySelector<HTMLTextAreaElement>('#prompt')
+          if (textarea) {
+            textarea.value = `/${name} `
+            textarea.focus()
+            textarea.dispatchEvent(new Event('input', { bubbles: true }))
+          }
+        }}
+      />
     </div>
   )
 }

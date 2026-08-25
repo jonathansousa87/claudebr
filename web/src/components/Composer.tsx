@@ -144,6 +144,8 @@ type Props = {
   effort: string
   permissionMode: string
   mode: Mode
+  seats: ParticipantSeat[]
+  onSeatsChange: (next: ParticipantSeat[]) => void
   groundProof: 'off' | 'on'
   libraryOpen: boolean
   librarySelection: LibrarySelection
@@ -153,7 +155,6 @@ type Props = {
   onModelChange: (value: string) => void
   onEffortChange: (level: string) => void
   onPermissionModeChange: (mode: string) => void
-  onModeChange: (mode: Mode) => void
   onGroundProofChange: (value: 'off' | 'on') => void
   onSubmit: (payload: TurnPayload) => Promise<void>
   onStop: () => Promise<void>
@@ -180,7 +181,6 @@ export function Composer(props: Props) {
 
   const [prompt, setPrompt] = useState('')
   const [attachments, setAttachments] = useState<LocalAttachment[]>([])
-  const [seats, setSeats] = useState<ParticipantSeat[]>([])
   const [implementationReviewer, setImplementationReviewer] = useState(
     () => localStorage.getItem('claudebr:implementation-reviewer') ?? '',
   )
@@ -188,34 +188,10 @@ export function Composer(props: Props) {
   const [reviewerOptions, setReviewerOptions] = useState<CodexModel[]>(codexModels)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const seatsInitialized = useRef(false)
-
-  // Assentos guardados sobrevivem à recarga.
-  useEffect(() => {
-    if (seatsInitialized.current) return
-    seatsInitialized.current = true
-    try {
-      const saved = localStorage.getItem('claudebr:participants')
-      if (saved && !seats.length) {
-        const list = JSON.parse(saved)
-        if (Array.isArray(list)) setSeats(list.slice(0, MAX_PARTICIPANTS))
-      }
-    } catch {
-      // registro corrompido: começa vazio
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   useEffect(() => setReviewerOptions(codexModels), [codexModels])
 
-  function persistSeats(next: ParticipantSeat[]) {
-    localStorage.setItem('claudebr:participants', JSON.stringify(next))
-  }
-
-  function updateSeats(next: ParticipantSeat[]) {
-    setSeats(next)
-    persistSeats(next)
-  }
+  const { seats } = props
 
   const options = useMemo(() => selectorOptions(catalog, models, codexModels), [catalog, models, codexModels])
   const identity = useMemo(() => parseIdentity(selectedModelValue), [selectedModelValue])
@@ -509,20 +485,6 @@ export function Composer(props: Props) {
               </select>
             </label>
 
-            <label className="composer-field composer-mode-select">
-              <span>Modo</span>
-              <select
-                id="mode-select"
-                value={mode}
-                disabled={busy || !codexAvailable}
-                onChange={event => props.onModeChange(event.target.value as Mode)}
-              >
-                <option value="chat">Chat</option>
-                <option value="planning">Planejamento</option>
-                <option value="consensus">Consenso</option>
-              </select>
-            </label>
-
             {showGroundProof && (
               <label className="composer-field composer-consensus">
                 <span>Prova do plano</span>
@@ -625,8 +587,8 @@ export function Composer(props: Props) {
                     catalog={catalog}
                     codexModels={codexModels}
                     disabled={!enabled}
-                    onChange={next => updateSeats(seats.map((item, itemIndex) => (itemIndex === index ? next : item)))}
-                    onRemove={() => updateSeats(seats.filter((_, itemIndex) => itemIndex !== index))}
+                    onChange={next => props.onSeatsChange(seats.map((item, itemIndex) => (itemIndex === index ? next : item)))}
+                    onRemove={() => props.onSeatsChange(seats.filter((_, itemIndex) => itemIndex !== index))}
                   />
                 ))}
               </div>
@@ -637,7 +599,7 @@ export function Composer(props: Props) {
                   type="button"
                   disabled={!enabled || seats.length >= MAX_PARTICIPANTS}
                   onClick={() =>
-                    updateSeats([
+                    props.onSeatsChange([
                       ...seats,
                       { model: '', effort: '', access: seats.length === 0 ? 'repo' : 'opinion' },
                     ])

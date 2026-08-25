@@ -6,6 +6,7 @@ import { Gallery } from './components/Gallery'
 import './theme.css'
 import './styles/app.css'
 import './styles/components.css'
+import './styles/shell.css'
 
 // `/galeria` é a rota de desenvolvimento da U1: referência viva do front.
 const isGallery = window.location.pathname === '/galeria'
