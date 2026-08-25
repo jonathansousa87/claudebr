@@ -249,7 +249,7 @@
      overflow: hidden da coluna, escondendo a seta. */
   width: 10px;
   height: 56px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1;
   color: var(--text-primary);
   background: var(--bg-surface);
@@ -257,8 +257,8 @@
   cursor: pointer;
 }
 .collapse-button:hover { color: var(--claude-accent); background: var(--bg-active); }
-.collapse-button-left { right: 0; border-right-width: 0; border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
-.collapse-button-right { left: 0; border-left-width: 0; border-radius: 0 var(--radius-xs) var(--radius-xs) 0; }
+.collapse-button-left { right: 0; border-right-width: 0; border-radius: 5px 0 0 5px; }
+.collapse-button-right { left: 0; border-left-width: 0; border-radius: 0 5px 5px 0; }
 
 
 /* ─── Reabertura: guia na beirada da tela quando a lateral está colapsada ─── */
