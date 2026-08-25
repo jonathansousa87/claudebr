@@ -111,8 +111,9 @@
   border-radius: var(--radius-md);
 }
 .tabs-trigger {
-  padding: 6px 14px;
-  font-size: 13.5px;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 12.5px;
   color: var(--text-secondary);
   background: transparent;
   border: 0;
@@ -309,7 +310,7 @@
 }
 .participant-card-label {
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 13.5px;
+  font-size: 12.5px;
   letter-spacing: 0.02em;
   color: var(--text-primary);
 }
@@ -554,7 +555,7 @@
   margin-top: 6px;
   padding: 8px 10px;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   color: var(--text-primary);
   background: var(--bg-canvas);
   border: 1px solid var(--line-strong);
