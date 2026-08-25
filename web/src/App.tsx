@@ -854,29 +854,28 @@ export function App() {
         />
       </aside>
 
+      <TopBar
+        workingDirectory={workingDirectory}
+        activeSessionLabel={activeSessionLabel}
+        statusText={status}
+        mode={mode}
+        codexAvailable={codexAvailable}
+        codexStatusLabel={codexStatusLabel}
+        codexTitle={codexTitle}
+        activeModelLabel={activeModelLabel}
+        onModeChange={next => {
+          setMode(next)
+          localStorage.setItem('claudebr:mode', next)
+          localStorage.setItem('claudebr:consensus', next === 'chat' ? 'off' : 'on')
+        }}
+        nextTurnLabel={nextTurnLabel}
+        liveCostUsd={liveMetrics.costUsd}
+        contextTokens={liveMetrics.contextTokens}
+        onOpenSessions={() => setModal('sessions')}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onToggleRightDrawer={() => setRightDrawerOpen(open => !open)}
+      />
       <main className="app-center">
-        <TopBar
-          workingDirectory={workingDirectory}
-          activeSessionLabel={activeSessionLabel}
-          statusText={status}
-          mode={mode}
-          codexAvailable={codexAvailable}
-          codexStatusLabel={codexStatusLabel}
-          codexTitle={codexTitle}
-          activeModelLabel={activeModelLabel}
-          onModeChange={next => {
-            setMode(next)
-            localStorage.setItem('claudebr:mode', next)
-            localStorage.setItem('claudebr:consensus', next === 'chat' ? 'off' : 'on')
-          }}
-          nextTurnLabel={nextTurnLabel}
-          liveCostUsd={liveMetrics.costUsd}
-          contextTokens={liveMetrics.contextTokens}
-          onOpenSessions={() => setModal('sessions')}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onToggleRightDrawer={() => setRightDrawerOpen(open => !open)}
-        />
-
         <div className={`workspace${graphOpen ? ' graph-open' : ''}`} id="workspace">
           <section
             className="conversation"

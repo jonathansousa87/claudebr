@@ -1,17 +1,33 @@
 /*
  * Casca do aplicativo (S1, U2): três colunas — 240px · flexível · 280px.
+ * A barra superior ocupa a linha inteira do topo; as laterais ficam
+ * ABAIXO dela (linha 2) — nunca a espremem.
  * As duas laterais colapsam e lembram o estado; a do meio nunca colapsa.
  */
 
 .app-shell {
+  --topbar-h: 45px; /* min-height 44px + borda de 1px */
   display: grid;
   grid-template-columns: var(--left-w, 240px) minmax(0, 1fr) var(--right-w, 280px);
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   background: var(--bg-canvas);
 }
 .app-shell.left-collapsed { --left-w: 0px; }
 .app-shell.right-collapsed { --right-w: 0px; }
+
+/* Barra superior atravessa as três colunas, na linha de cima. */
+.app-topbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+.app-left,
+.app-right,
+.app-center {
+  grid-row: 2;
+  min-height: 0;
+}
 
 .app-left,
 .app-right {
@@ -222,11 +238,15 @@
 .collapse-button {
   position: absolute;
   z-index: 5;
-  top: 10px;
+  /* Centro vertical da própria sidebar — que já nasce abaixo do topbar. */
+  top: 50%;
+  transform: translateY(-50%);
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+  line-height: 1;
   color: var(--text-muted);
   background: var(--bg-surface);
   border: 1px solid var(--line-strong);
@@ -242,11 +262,12 @@
 .app-left-reopen {
   position: fixed;
   z-index: 15;
-  top: 50vh;
+  /* Centro da área abaixo do topbar = 50vh + metade da altura do topbar. */
+  top: calc(50vh + (var(--topbar-h) / 2));
   left: 0;
   transform: translateY(-50%);
-  width: 20px;
-  height: 72px;
+  width: 16px;
+  height: 56px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -266,11 +287,11 @@
 .app-right-reopen {
   position: fixed;
   z-index: 15;
-  top: 50vh;
+  top: calc(50vh + (var(--topbar-h) / 2));
   right: 0;
   transform: translateY(-50%);
-  width: 20px;
-  height: 72px;
+  width: 16px;
+  height: 56px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -437,7 +458,7 @@
   .app-left {
     position: fixed;
     z-index: 20;
-    top: 0;
+    top: var(--topbar-h);
     bottom: 0;
     left: 0;
     width: min(320px, 88vw);
@@ -448,7 +469,7 @@
   .app-right {
     position: fixed;
     z-index: 20;
-    top: 0;
+    top: var(--topbar-h);
     bottom: 0;
     right: 0;
     width: min(320px, 90vw);
