@@ -486,7 +486,7 @@ export function Composer(props: Props) {
             </label>
 
             {showGroundProof && (
-              <label className="composer-field composer-consensus">
+              <label className="composer-field composer-consensus mode-reveal" style={{ animationDelay: '40ms' }}>
                 <span>Prova do plano</span>
                 <select
                   id="ground-proof-select"
@@ -574,7 +574,7 @@ export function Composer(props: Props) {
         </div>
 
         {showParticipants && (
-          <fieldset className="composer-controls composer-review" id="participants-section">
+          <fieldset className="composer-controls composer-review mode-reveal" id="participants-section">
             <legend>Quem debate o plano</legend>
             <div className="participant-list-container">
               <div className="participant-list" id="participant-list">
@@ -615,7 +615,7 @@ export function Composer(props: Props) {
             </div>
             {/* O revisor da implementação não debate: ele revisa depois. */}
             {showReviewer && (
-              <div className="implementation-reviewer-row">
+              <div className="implementation-reviewer-row mode-reveal" style={{ animationDelay: '80ms' }}>
                 <label className="composer-field composer-reviewer">
                   <span>Revisa o que foi implementado</span>
                   <select

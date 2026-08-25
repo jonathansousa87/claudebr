@@ -1064,6 +1064,7 @@ export function App() {
             costUsd={liveMetrics.costUsd}
             activityFeed={activityFeed.slice(-12).reverse()}
             touchedFiles={[...touchedFiles].reverse()}
+            mode={mode}
           />
         </div>
       </aside>

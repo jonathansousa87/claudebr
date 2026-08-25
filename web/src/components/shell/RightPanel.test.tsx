@@ -1,0 +1,44 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+
+import { RightPanel } from './RightPanel'
+
+const baseProps = {
+  seats: [
+    { label: 'Padrão', runtime: 'claude' as const, access: 'repo' as const },
+    { label: 'GPT-5', runtime: 'codex' as const, access: 'opinion' as const },
+  ],
+  statuses: {},
+  liveAvailable: false,
+  round: 3,
+  contextTokens: 18400,
+  costUsd: 0.42,
+  activityFeed: [],
+  touchedFiles: [],
+}
+
+describe('RightPanel — U3: painel direito acompanha o modo', () => {
+  it('em Chat mostra só contexto e custo — sem RODADA e sem cartões', () => {
+    render(<RightPanel {...baseProps} mode="chat" />)
+    expect(screen.getByText('CONTEXTO')).toBeInTheDocument()
+    expect(screen.getByText('CUSTO')).toBeInTheDocument()
+    expect(screen.queryByText('RODADA')).toBeNull()
+    expect(screen.queryByText('Padrão')).toBeNull()
+    expect(screen.getByText(/Conversa direta com o modelo/)).toBeInTheDocument()
+  })
+
+  it('em Consenso mostra rodada e os cartões dos participantes', () => {
+    render(<RightPanel {...baseProps} mode="consensus" />)
+    expect(screen.getByText('RODADA')).toBeInTheDocument()
+    expect(screen.getByText('03 / 10')).toBeInTheDocument()
+    expect(screen.getByText('Padrão')).toBeInTheDocument()
+    expect(screen.getByText('GPT-5')).toBeInTheDocument()
+    expect(screen.queryByText(/Conversa direta com o modelo/)).toBeNull()
+  })
+
+  it('em Planejamento mostra os cartões (participantes visíveis, opcionais)', () => {
+    render(<RightPanel {...baseProps} mode="planning" />)
+    expect(screen.getByText('RODADA')).toBeInTheDocument()
+    expect(screen.getByText('Padrão')).toBeInTheDocument()
+  })
+})

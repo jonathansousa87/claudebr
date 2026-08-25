@@ -454,3 +454,34 @@
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-md);
 }
+
+/* ─── U3: transição animada ao trocar de modo ─────────────────────────
+   As seções condicionais do composer (prova do plano, participantes,
+   revisor) entram com fade + slide curto quando o modo muda. Um efeito
+   preso a um evento real: a troca de modo. */
+@keyframes mode-reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.mode-reveal {
+  animation: mode-reveal-in 220ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode-reveal {
+    animation: none;
+  }
+}
+
+/* ─── U3: nota do painel direito em Chat (só contexto e custo) ─── */
+.orchestration-chat-note {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}

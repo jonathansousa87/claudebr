@@ -120,4 +120,15 @@ describe('composer — participantes', () => {
     expect(payload.mode).toBe('chat')
     expect(payload.consensus).toBe(false)
   })
+
+  it('modo planejamento envia mode=planning com consensus=true', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    render(<Composer {...baseProps} mode="planning" onSubmit={onSubmit} />)
+    await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'planeje a refatoração')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+    const payload = onSubmit.mock.calls[0]![0]!
+    expect(payload.mode).toBe('planning')
+    expect(payload.consensus).toBe(true)
+  })
 })

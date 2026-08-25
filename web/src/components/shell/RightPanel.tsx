@@ -1,5 +1,6 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ParticipantCard, type ParticipantState } from '@/components/product/ParticipantCard'
+import type { Mode } from '@/components/Composer'
 
 export type SeatSummary = {
   label: string
@@ -16,6 +17,8 @@ export type ParticipantStatusMap = Record<
  * S4 — painel de orquestração (U2). Alimentado por `participant_status`.
  * Sem o evento, os cartões ficam em `queued` a conversa inteira com a nota
  * "Estado ao vivo indisponível" — degradação nomeada, nunca painel que some.
+ *
+ * U3 — em Chat o painel mostra só contexto e custo: sem rodada, sem cartões.
  */
 function OrchestrationPane({
   seats,
@@ -24,6 +27,7 @@ function OrchestrationPane({
   round,
   contextTokens,
   costUsd,
+  mode,
 }: {
   seats: SeatSummary[]
   statuses: ParticipantStatusMap
@@ -31,35 +35,43 @@ function OrchestrationPane({
   round: number | null
   contextTokens: number | null
   costUsd: number | null
+  mode: Mode
 }) {
+  const chat = mode === 'chat'
   return (
     <div>
       <dl className="orchestration-meta">
-        <dt>RODADA</dt>
-        <dd>{round === null ? '—' : `${String(round).padStart(2, '0')} / 10`}</dd>
+        {!chat && (
+          <>
+            <dt>RODADA</dt>
+            <dd>{round === null ? '—' : `${String(round).padStart(2, '0')} / 10`}</dd>
+          </>
+        )}
         <dt>CONTEXTO</dt>
         <dd>{contextTokens === null ? '—' : formatTokens(contextTokens)}</dd>
         <dt>CUSTO</dt>
         <dd>{costUsd === null ? '—' : formatUsd(costUsd)}</dd>
       </dl>
-      <div className="orchestration-list">
-        {seats.map(seat => {
-          const status = liveAvailable ? statuses[seat.label] : undefined
-          return (
-            <ParticipantCard
-              key={seat.label}
-              label={seat.label}
-              runtime={seat.runtime}
-              access={seat.access}
-              state={status?.state ?? 'queued'}
-              verdict={status?.verdict}
-              evidence={status?.evidence ?? 0}
-            />
-          )
-        })}
-      </div>
-      {!liveAvailable && (
-        <p className="live-unavailable-note">Estado ao vivo indisponível.</p>
+      {chat ? (
+        <p className="orchestration-chat-note">Conversa direta com o modelo — sem debate entre agentes.</p>
+      ) : (
+        <div className="orchestration-list">
+          {seats.map(seat => {
+            const status = liveAvailable ? statuses[seat.label] : undefined
+            return (
+              <ParticipantCard
+                key={seat.label}
+                label={seat.label}
+                runtime={seat.runtime}
+                access={seat.access}
+                state={status?.state ?? 'queued'}
+                verdict={status?.verdict}
+                evidence={status?.evidence ?? 0}
+              />
+            )
+          })}
+          {!liveAvailable && <p className="live-unavailable-note">Estado ao vivo indisponível.</p>}
+        </div>
       )}
     </div>
   )
@@ -116,6 +128,7 @@ export function RightPanel({
   costUsd,
   activityFeed,
   touchedFiles,
+  mode,
 }: {
   seats: SeatSummary[]
   statuses: ParticipantStatusMap
@@ -125,6 +138,7 @@ export function RightPanel({
   costUsd: number | null
   activityFeed: Array<{ agent: 'claude' | 'codex'; text: string }>
   touchedFiles: string[]
+  mode: Mode
 }) {
   return (
     <Tabs defaultValue="orchestration" className="right-tabs">
@@ -142,6 +156,7 @@ export function RightPanel({
             round={round}
             contextTokens={contextTokens}
             costUsd={costUsd}
+            mode={mode}
           />
         </div>
       </TabsContent>
