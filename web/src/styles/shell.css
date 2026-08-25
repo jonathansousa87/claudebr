@@ -399,8 +399,17 @@
   padding: 14px 12px;
 }
 .right-tabs { display: flex; flex-direction: column; height: 100%; }
-.right-tabs .tabs-list { justify-content: stretch; width: 100%; }
-.right-tabs .tabs-trigger { flex: 1; }
+/* Abas proporcionais ao rótulo: a pílula de seleção abraça o texto em vez de
+   esticar igual entre as três. Centraliza o texto dentro de cada botão
+   (o Radix usa flex no trigger, então text-align não basta). */
+.right-tabs .tabs-list { justify-content: center; width: 100%; gap: 4px; }
+.right-tabs .tabs-trigger {
+  flex: 0 1 auto;
+  padding: 4px 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .right-tab-body { flex: 1; min-height: 0; overflow-y: auto; padding-top: 10px; scrollbar-width: thin; }
 
 .orchestration-list { display: flex; flex-direction: column; gap: 8px; }
