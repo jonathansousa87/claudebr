@@ -5,11 +5,16 @@
  * claude/codex são runtimes, consensus é acordo fechado, warning é limite
  * atingido, danger é falha. Preservados na migração da stack (U0).
  *
- * O preflight do Tailwind fica fora: a U0 porta a tela exatamente como ela é,
- * e o `app.css` legado continua mandando na feição até o redesenho (U1+).
+ * O preflight do Tailwind entra no M4.1: sem ele, todo componente shadcn
+ * real (Button, SidebarMenuButton, o gatilho do Combobox...) renderiza com
+ * o chrome nativo do navegador — fundo e borda cinza do <button> do agente
+ * de usuário — porque nada remove esse estilo antes das classes Tailwind
+ * entrarem. É a causa da queixa "design dos componentes não" na revisão
+ * visual do M4.
  */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
 /*
  ---break---

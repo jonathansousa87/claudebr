@@ -142,7 +142,12 @@ export function ModelPicker({
             }
           }}
         >
-          <ComboboxInput autoFocus placeholder="Buscar modelo…" className="border-0 border-b border-border" />
+          <ComboboxInput
+            autoFocus
+            showTrigger={false}
+            placeholder="Buscar modelo…"
+            className="border-0 border-b border-border"
+          />
           <ComboboxList className="max-h-64 overflow-y-auto">
             {renderedGroups.length === 0 && (
               <div className="px-2 py-4 text-center text-sm text-muted-foreground">Nenhum modelo encontrado.</div>

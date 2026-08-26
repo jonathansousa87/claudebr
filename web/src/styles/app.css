@@ -878,6 +878,17 @@ button {
   color: var(--text-secondary);
 }
 
+/* Preflight do Tailwind (M4.1) zera bullet/indent de lista e cor/sublinhado
+   de link — HTML de markdown injetado aqui (dangerouslySetInnerHTML) contava
+   com o default do navegador pra isso, então precisa reafirmar. */
+.message-card ul, .message-card ol { margin: 0 0 12px; padding-left: 22px; }
+.message-card ul { list-style: disc; }
+.message-card ol { list-style: decimal; }
+.message-card li { margin: 2px 0; }
+.message-card li > ul, .message-card li > ol { margin: 4px 0 0; }
+.message-card a { color: var(--accent); text-decoration: underline; }
+.message-card a:hover { color: var(--accent-hover); }
+
 .message-card table {
   width: 100%;
   border-collapse: collapse;
