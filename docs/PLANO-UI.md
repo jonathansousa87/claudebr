@@ -570,3 +570,34 @@ Duas coisas a saber antes de começar aquele ciclo:
   justificativa escrita. Esse é o padrão a seguir: achado ignorado leva razão junto.
 - A skill estava apagada no working tree e foi restaurada do HEAD nesta auditoria.
   Confira que ela continua lá antes de contar com ela.
+
+---
+
+## Débitos técnicos registrados após U8
+
+U7 e U8 foram implementadas e o `npm run check` ficou verde. Estes itens, porém,
+não foram comprovados neste ambiente e permanecem como débito técnico explícito:
+
+- **Capturas de evidência:** falta anexar uma captura desktop e outra em 390px ao
+  commit da U8. O navegador embutido não expôs nenhuma aba disponível para a
+  inspeção visual.
+- **Turno completo em runtime:** falta executar e registrar um turno de consenso
+  do início ao fim, incluindo a queda/interrupção observável no produto. A suíte
+  cobre os estados e o transporte, mas isso não substitui a prova manual do
+  fluxo completo.
+
+Esses débitos não devem ser tratados como resolvidos apenas porque o build e os
+testes passaram. Antes do acabamento visual, executar as duas provas e anexar os
+arquivos de captura aos commits correspondentes.
+
+## Próxima fase
+
+Depois de quitar ou aceitar formalmente os débitos acima, a próxima fase é a
+**Parte 8 — o passe do impeccable**. A ordem prevista é:
+
+1. `/impeccable init` para registrar produto, público e compromissos de marca.
+2. `/impeccable hooks on` para ativar o detector durante as edições.
+3. `/impeccable critique` e `/impeccable audit` por superfície.
+4. `/impeccable clarify` para rótulos, erros e confirmações.
+5. `/impeccable polish` e `/impeccable document` para o acabamento e o registro
+   final do sistema visual.
