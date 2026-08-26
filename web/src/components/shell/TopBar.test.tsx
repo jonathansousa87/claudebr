@@ -29,6 +29,16 @@ const baseProps = {
 }
 
 describe('a barra superior (S1)', () => {
+  it('distribui identidade, métricas e runtime em grupos equilibrados', () => {
+    const { container } = render(<TopBar {...baseProps} />)
+
+    expect(container.querySelector('.topbar-identity')).toHaveClass('min-w-0', 'flex-1')
+    expect(container.querySelector('.topbar-usage')).toHaveClass('shrink-0')
+    expect(container.querySelector('.topbar-runtime')).toHaveClass('min-w-0', 'flex-1', 'justify-end')
+    expect(container.querySelector('.topbar-sep-codex')).toHaveClass('max-[1120px]:hidden')
+    expect(container.querySelector('.topbar-sep-model')).toHaveClass('max-[1280px]:hidden')
+  })
+
   it('um evento usage move o custo ao vivo na barra', () => {
     // Redução pura: o mesmo cálculo que o App aplica ao evento.
     let metrics = applyLiveUsage(
