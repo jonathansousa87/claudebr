@@ -2,7 +2,7 @@ import { render as rtlRender, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Composer, MAX_PARTICIPANTS, type ParticipantSeat, type TurnPayload } from './Composer'
 import { EMPTY_SELECTION, type LibrarySelection } from './PromptLibrary'
@@ -41,6 +41,14 @@ const baseProps = {
   onStop: async () => {},
   onError: () => {},
 }
+
+function setViewport(width: number) {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+}
+
+afterEach(() => {
+  setViewport(1024)
+})
 
 /** Assentos são controlados pelo App; os testes precisam de estado real. */
 function StatefulComposer(props: Partial<typeof baseProps>) {
@@ -200,5 +208,48 @@ describe('composer — modo (M4.2)', () => {
     expect(screen.getByRole('menuitemradio', { name: 'Chat' })).not.toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('menuitemradio', { name: 'Planejamento' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('menuitemradio', { name: 'Consenso' })).toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+describe('composer — adaptação em telas estreitas (M8)', () => {
+  it('abre o seletor de modelo como Sheet em 390px', async () => {
+    setViewport(390)
+    const user = userEvent.setup()
+    render(<Composer {...baseProps} mode="chat" />)
+
+    await user.click(screen.getByRole('button', { name: 'Selecionar modelo' }))
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Selecionar modelo' })).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Buscar modelo…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fechar' })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="sheet-content"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull()
+  })
+
+  it('mantém o seletor de modelo como Popover no desktop', async () => {
+    setViewport(1024)
+    const user = userEvent.setup()
+    render(<Composer {...baseProps} mode="chat" />)
+
+    await user.click(screen.getByRole('button', { name: 'Selecionar modelo' }))
+
+    expect(document.querySelector('[data-slot="popover-content"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="sheet-content"]')).toBeNull()
+  })
+
+  it('abre participantes como Sheet em 390px sem perder o vazio nomeado', async () => {
+    setViewport(390)
+    const user = userEvent.setup()
+    render(<StatefulComposer />)
+
+    await openParticipants(user)
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByText('Quem debate o plano')).toBeInTheDocument()
+    expect(screen.getByText('Só o cérebro conduz este turno.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fechar' })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="sheet-content"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="popover-content"]')).toBeNull()
   })
 })

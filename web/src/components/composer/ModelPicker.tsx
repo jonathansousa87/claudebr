@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Combobox,
   ComboboxGroup,
@@ -20,6 +19,7 @@ import {
   type ProviderCatalog,
 } from '@/lib/models'
 import { COMPOSER_TRIGGER_CLASS } from './types'
+import { ResponsivePopover } from './ResponsivePopover'
 
 type Props = {
   catalog: ProviderCatalog
@@ -106,14 +106,14 @@ export function ModelPicker({
     .filter((node): node is JSX.Element => node !== null)
 
   return (
-    <Popover
+    <ResponsivePopover
       open={open}
       onOpenChange={next => {
         setOpen(next)
         if (!next) setQuery('')
       }}
-    >
-      <PopoverTrigger asChild>
+      title="Selecionar modelo"
+      trigger={
         <button
           type="button"
           disabled={disabled}
@@ -122,8 +122,10 @@ export function ModelPicker({
           <span className="max-w-40 truncate">{selectedLabel}</span>
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-0">
+      }
+      popoverClassName="p-0"
+      sheetClassName="p-4"
+    >
         <Combobox
           inline
           open
@@ -177,7 +179,6 @@ export function ModelPicker({
             </div>
           </div>
         )}
-      </PopoverContent>
-    </Popover>
+    </ResponsivePopover>
   )
 }

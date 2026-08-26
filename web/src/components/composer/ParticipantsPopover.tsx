@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia, ItemSeparator } from '@/components/ui/item'
 import {
@@ -11,6 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { ModelPicker } from './ModelPicker'
 import { COMPOSER_TRIGGER_CLASS, MAX_PARTICIPANTS, type ParticipantSeat } from './types'
+import { ResponsivePopover } from './ResponsivePopover'
 import {
   EFFORT_LABELS,
   effortKey,
@@ -174,21 +174,26 @@ export function ParticipantsPopover({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <ResponsivePopover
+      open={open}
+      onOpenChange={setOpen}
+      title={
+        <span className="flex items-center justify-between gap-3">
+          <span>Quem debate o plano</span>
+          <span className="text-xs font-normal text-muted-foreground">
+            {seats.length} de {MAX_PARTICIPANTS}
+          </span>
+        </span>
+      }
+      trigger={
         <button type="button" disabled={disabled} className={COMPOSER_TRIGGER_CLASS}>
           <span>{seats.length} participante{seats.length === 1 ? '' : 's'}</span>
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-3">
-        <div className="mb-2 flex items-center justify-between">
-          <PopoverTitle className="text-sm">Quem debate o plano</PopoverTitle>
-          <span className="text-xs text-muted-foreground">
-            {seats.length} de {MAX_PARTICIPANTS}
-          </span>
-        </div>
-
+      }
+      popoverClassName="p-3"
+      sheetClassName="p-4"
+    >
         {seats.length === 0 ? (
           <Empty className="gap-2 border-none p-0 py-2">
             <EmptyHeader className="gap-1">
@@ -291,7 +296,6 @@ export function ParticipantsPopover({
             </div>
           </>
         )}
-      </PopoverContent>
-    </Popover>
+    </ResponsivePopover>
   )
 }
