@@ -696,6 +696,30 @@ describe('the plan closes on its proof running, not on the seats agreeing', () =
 })
 
 describe('Claude and Codex consensus loop', () => {
+  test('emits the live status of each debate seat', async () => {
+    const statuses: Array<Record<string, unknown>> = []
+    const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
+      emit: event => {
+        if (event.type === 'participant_status') statuses.push(event)
+      },
+    })
+
+    await runConsensusDebate(recorded.debate)
+
+    assert.deepEqual(
+      statuses.map(status => [status.label, status.state]),
+      [
+        ['Opus', 'queued'],
+        ['Codex', 'queued'],
+        ['Opus', 'done'],
+        ['Codex', 'running'],
+        ['Codex', 'done'],
+      ],
+    )
+    assert.equal(statuses.at(-1)?.runtime, 'codex')
+    assert.equal(statuses.at(-1)?.verdict, 'agreed')
+  })
+
   test('returns the agreed outcome so the orchestrator can start implementation', async () => {
     const recorded = recordedDebate(['Concordo com a solução.\nCONSENSO: SIM'])
 

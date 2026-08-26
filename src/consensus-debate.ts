@@ -328,6 +328,8 @@ export type DebateParticipant = {
   /** Only meaningful for the Claude runtime; the Codex has no provider profile. */
   providerId?: string
   modelId?: string
+  /** What the seat is allowed to use when forming its opinion. */
+  access?: 'opinion' | 'repo'
   /**
    * The level this seat runs at, already in the vocabulary of its runtime.
    * Absent falls back to the turn's level, which is what the model that opens
@@ -425,6 +427,24 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   const reviewContext = debate.reviewContext
     ? `REVIEWER OPINIONS:\n${clampText(debate.reviewContext, REVIEW_CONTEXT_CHARS)}\n\n`
     : ''
+  const voices = [brain, ...respondents]
+  const emitParticipantStatus = (
+    voice: DebateParticipant,
+    round: number,
+    state: 'queued' | 'running' | 'done',
+    extra: Record<string, unknown> = {},
+  ): void => {
+    emit({
+      type: 'participant_status',
+      label: voice.label,
+      runtime: voice.runtime,
+      access: voice.access ?? 'repo',
+      ...(voice.modelId ? { modelId: voice.modelId } : {}),
+      round,
+      state,
+      ...extra,
+    })
+  }
 
   // The brain's opening. A Claude brain prepared it before the debate started;
   // a Codex brain has to speak first to produce one.
@@ -477,6 +497,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     // whose respondente is another model would otherwise attribute its words
     // to the model the user never picked for that seat.
     const spokenModel = voice.modelId ?? debate.displayModel
+    emitParticipantStatus(voice, round, 'running')
     emit({
       type: 'consensus',
       phase: voice.runtime === 'codex' ? 'codex' : 'claude',
@@ -575,13 +596,20 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   const taskBlock = `${reviewContext}${instructions}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
 
   for (let round = 1; round <= maxRounds; round += 1) {
+    for (const voice of voices) emitParticipantStatus(voice, round, 'queued')
     if (!brainPosition) {
       const opening =
         'Open the debate by presenting your initial technical position on the task: inspect the project ' +
         'read-only, propose a solution and name the points the other participants will have to ' +
         `confront.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
       brainPosition = extractConsensus(await speak(brain, opening, round)).text
+      emitParticipantStatus(brain, round, 'done')
       recordBrainPosition(brainPosition, round)
+    } else if (round === 1) {
+      // Claude's first position is prepared just before this function is
+      // called, so the debate receives the same terminal state even though
+      // its `speak()` happened in the HTTP orchestrator.
+      emitParticipantStatus(brain, round, 'done')
     }
 
     // Every respondent answers the same position, in the order the user picked
@@ -602,6 +630,16 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         round,
       )
       const parsed = extractConsensus(text)
+      emitParticipantStatus(
+        respondent,
+        round,
+        'done',
+        parsed.agreed === true
+          ? { verdict: 'agreed', evidence: 0 }
+          : parsed.agreed === false
+            ? { verdict: 'objected', evidence: 0 }
+            : { evidence: 0 },
+      )
       verdicts.push({ label: respondent.label, agreed: parsed.agreed, text: parsed.text })
     }
 
@@ -673,6 +711,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         (groundingEvidence ? `\n\n${groundingEvidence}` : '')
       groundingEvidence = ''
       const revised = await speak(brain, revision, round + 1)
+      emitParticipantStatus(brain, round + 1, 'done')
       recordBrainPosition(revised, round + 1)
       brainPosition = extractConsensus(revised).text
     }

@@ -358,6 +358,16 @@ export function App() {
               evidence: event.evidence,
               round: event.round,
             },
+            ...(typeof event.modelId === 'string' && event.modelId
+              ? {
+                  [event.modelId]: {
+                    state: event.state,
+                    verdict: event.verdict,
+                    evidence: event.evidence,
+                    round: event.round,
+                  },
+                }
+              : {}),
           }))
           break
         }
@@ -817,16 +827,28 @@ export function App() {
   }, [])
 
   // Quem está na mesa: o cérebro primeiro, depois os assentos na ordem de fala.
+  const orchestrationLabel = (rawModel: string): string => {
+    const identity = parseIdentity(rawModel)
+    if (!identity.modelId) return 'Padrão do settings.json'
+    if (identity.providerId === 'codex') {
+      return codexModels.find(model => model.id === identity.modelId)?.displayName ?? identity.modelId
+    }
+    return (
+      catalog.groups
+        ?.find(group => group.providerId === identity.providerId)
+        ?.options?.find(option => option.modelId === identity.modelId)?.label ?? identity.modelId
+    )
+  }
   const orchestrationSeats: SeatSummary[] = [
     {
-      label: parseIdentity(selectedModelValue).modelId || 'Padrão',
+      label: orchestrationLabel(selectedModelValue),
       runtime: parseIdentity(selectedModelValue).providerId === 'codex' ? 'codex' : 'claude',
       access: 'opinion',
     },
     ...seats.map(seat => {
       const identity = parseIdentity(seat.model)
       return {
-        label: identity.modelId || 'Padrão',
+        label: orchestrationLabel(seat.model),
         runtime: identity.providerId === 'codex' ? ('codex' as const) : ('claude' as const),
         access: seat.access,
       }
