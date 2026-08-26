@@ -26,7 +26,7 @@ import {
   validatePlanBlock,
   type ImplementationArtifact,
 } from './consensus-debate.js'
-import { parseReviewers } from './web-protocol.js'
+import { normalizeMode, parseParticipants, parseReviewers } from './web-protocol.js'
 import { MemoryTranslationCache } from './translation-cache.js'
 import { clampText, MemoryWorkflowSessionStore } from './workflow-sessions.js'
 import {
@@ -1384,6 +1384,225 @@ describe('the agreed-plan closing protocol', () => {
     assert.doesNotMatch(recorded.codexPrompts[0] ?? '', /MOST RECENT POSITION/)
     assert.match(recorded.codexPrompts[0] ?? '', /Open the debate/i)
     assert.equal(recorded.claudePrompts.length, 1)
+  })
+})
+
+describe('participant contract', () => {
+  test('accepts four participants, defaults access and rejects a fifth or duplicate seat model', () => {
+    assert.deepEqual(
+      parseParticipants([
+        { seat: 91, providerId: 'primary', modelId: 'model-a', effort: 'low', access: 'opinion' },
+        { seat: 92, providerId: 'codex', modelId: 'model-b', effort: 'high', access: 'repo' },
+        { seat: 93, providerId: 'implementer', modelId: 'model-c', effort: 'medium' },
+        { seat: 94, providerId: 'primary', modelId: 'model-d', effort: 'xhigh', access: 'opinion' },
+      ]),
+      [
+        { providerId: 'primary', modelId: 'model-a', effort: 'low', access: 'opinion' },
+        { providerId: 'codex', modelId: 'model-b', effort: 'high', access: 'repo' },
+        { providerId: 'implementer', modelId: 'model-c', effort: 'medium', access: 'repo' },
+        { providerId: 'primary', modelId: 'model-d', effort: 'xhigh', access: 'opinion' },
+      ],
+    )
+    assert.throws(
+      () => parseParticipants([
+        { providerId: 'primary', modelId: 'a' },
+        { providerId: 'primary', modelId: 'b' },
+        { providerId: 'primary', modelId: 'c' },
+        { providerId: 'primary', modelId: 'd' },
+        { providerId: 'primary', modelId: 'e' },
+      ]),
+      /máximo 4/i,
+    )
+    assert.throws(
+      () => parseParticipants([
+        { providerId: 'primary', modelId: 'same' },
+        { providerId: 'primary', modelId: 'same', access: 'opinion' },
+      ]),
+      /duplicado/i,
+    )
+    assert.throws(
+      () => parseParticipants([{ providerId: 'primary', modelId: 'model-a', access: 'write' }]),
+      /acesso/i,
+    )
+  })
+
+  test('normalizes explicit mode before the legacy consensus fallback', () => {
+    assert.equal(normalizeMode('chat', true), 'chat')
+    assert.equal(normalizeMode('planning', false), 'planning')
+    assert.equal(normalizeMode('consensus', false), 'consensus')
+    assert.equal(normalizeMode(undefined, false), 'chat')
+    assert.equal(normalizeMode(undefined, true), 'consensus')
+    assert.throws(() => normalizeMode('unknown', true), /modo/i)
+  })
+
+  test('rejects an invalid mode before starting the turn', async () => {
+    const running = await withServer({})
+    try {
+      const response = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Não deve iniciar.', mode: 'unknown' }),
+      })
+
+      assert.equal(response.status, 400)
+      assert.match((await response.json() as { error: string }).error, /modo/i)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('participant contract reaches server with four seats and access', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => {
+          const response = captured.length === 1
+            ? comPlano('Posição do cérebro.')
+            : 'Concordo com a posição.\nCONSENSO: SIM'
+          return [assistantText('sess-b0', response), successResult('sess-b0')]
+        },
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [
+          { value: 'brain', displayName: 'Brain', description: '' },
+          { value: 'model-a', displayName: 'Model A', description: '' },
+          { value: 'model-b', displayName: 'Model B', description: '' },
+          { value: 'model-c', displayName: 'Model C', description: '' },
+          { value: 'model-d', displayName: 'Model D', description: '' },
+        ],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: false },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-default', displayName: 'Codex', isDefault: true }],
+        startOrResumeThread: async () => 'thread-b0',
+        runTurn: async () => codexTurn(''),
+        close: () => undefined,
+        startReviewThread: async () => 'thread-review',
+        startImplementationThread: async () => 'thread-implementation',
+        runImplementationTurn: async () => codexTurn(''),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Valide o contrato.',
+          providerId: 'primary',
+          modelId: 'brain',
+          mode: 'consensus',
+          effort: 'medium',
+          // Explicit mode wins over the legacy field while B9 removes it.
+          consensus: false,
+          participants: [
+            { seat: 91, providerId: 'primary', modelId: 'model-a', effort: 'low', access: 'opinion' },
+            { seat: 92, providerId: 'primary', modelId: 'model-b', effort: 'medium', access: 'repo' },
+            { seat: 93, providerId: 'primary', modelId: 'model-c', effort: 'high', access: 'opinion' },
+            { seat: 94, providerId: 'primary', modelId: 'model-d', effort: 'xhigh' },
+          ],
+        },
+        event => event.type === 'interaction' ? { choice: 'deny' } : undefined,
+      )
+
+      const statuses = events.filter(event => event.type === 'participant_status')
+      const firstRound = statuses.filter(event => event.round === 1 && event.state === 'queued')
+      assert.deepEqual(
+        firstRound.map(event => [event.seat, event.state, event.providerId, event.modelId, event.effort, event.access]),
+        [
+          [0, 'queued', 'primary', 'brain', 'medium', 'repo'],
+          [1, 'queued', 'primary', 'model-a', 'low', 'opinion'],
+          [2, 'queued', 'primary', 'model-b', 'medium', 'repo'],
+          [3, 'queued', 'primary', 'model-c', 'high', 'opinion'],
+          [4, 'queued', 'primary', 'model-d', 'xhigh', 'repo'],
+        ],
+      )
+      assert.equal(firstRound.some(event => event.seat === 91), false)
+      assert.ok(
+        statuses.some(event => event.seat === 4 && event.state === 'done' && event.verdict === 'agreed'),
+        'o quarto participante precisa encerrar com veredito do servidor',
+      )
+      assert.equal(captured.filter(turn => turn.options.model === 'model-a')[0]?.options.effort, 'low')
+      assert.equal(captured.filter(turn => turn.options.model === 'model-c')[0]?.options.effort, 'high')
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('planning runs the debate but never reviews, implements or transfers', async () => {
+    const captured: CapturedTurn[] = []
+    let reviewCalls = 0
+    let implementationCalls = 0
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-b0-planning', comPlano('Plano de planejamento.')), successResult('sess-b0-planning')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'brain', displayName: 'Brain', description: '' }],
+      }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-default', displayName: 'Codex', isDefault: true }],
+        startOrResumeThread: async () => 'thread-b0-planning',
+        runTurn: async () => codexTurn('Concordo com a posição.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startReviewThread: async () => {
+          reviewCalls += 1
+          return 'thread-review'
+        },
+        startImplementationThread: async () => 'thread-implementation',
+        runImplementationTurn: async () => {
+          implementationCalls += 1
+          return codexTurn('Implementação indevida.')
+        },
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje a correção.',
+          providerId: 'primary',
+          modelId: 'brain',
+          mode: 'planning',
+          consensus: false,
+          reviewers: [{ providerId: 'primary', modelId: 'brain' }],
+          implementationReviewer: 'codex-default',
+        },
+        event => event.type === 'interaction' ? { choice: 'deny' } : undefined,
+      )
+
+      assert.equal(captured.length, 1, 'planning must stop after its preparation/debate')
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'planning_ready'))
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementing'), false)
+      assert.equal(events.some(event => event.type === 'implementation_review'), false)
+      assert.equal(events.some(event => event.type === 'provider_transfer_pending' || event.type === 'provider_transfer'), false)
+      assert.equal(events.some(event => event.type === 'interaction' && event.kind === 'review_decision'), false)
+      assert.equal(reviewCalls, 0)
+      assert.equal(implementationCalls, 0)
+    } finally {
+      await running.close()
+    }
   })
 })
 

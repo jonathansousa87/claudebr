@@ -325,6 +325,8 @@ type StreamEvent = Record<string, unknown> & { type: string }
  */
 export type DebateParticipant = {
   runtime: 'claude' | 'codex'
+  /** Assigned by the server: 0 is the brain, respondents start at 1. */
+  seat?: number
   /** Only meaningful for the Claude runtime; the Codex has no provider profile. */
   providerId?: string
   modelId?: string
@@ -439,7 +441,10 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       label: voice.label,
       runtime: voice.runtime,
       access: voice.access ?? 'repo',
+      ...(voice.seat !== undefined ? { seat: voice.seat } : {}),
+      ...(voice.providerId ? { providerId: voice.providerId } : {}),
       ...(voice.modelId ? { modelId: voice.modelId } : {}),
+      ...(voice.effort ? { effort: voice.effort } : {}),
       round,
       state,
       ...extra,

@@ -20,6 +20,7 @@ const MAX_INSTRUCTION_CHARS = 2_000
 const SESSION_HISTORY_VERSION = 1
 const CODEX_THREAD_MAPPING_VERSION = 1
 const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
+const TURN_MODES = ['chat', 'planning', 'consensus'] as const
 const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 
 /**
@@ -183,7 +184,12 @@ export type ReviewerSelection = {
   effort?: string
 }
 
+export type ParticipantSelection = ReviewerSelection & {
+  access: 'opinion' | 'repo'
+}
+
 const MAX_REVIEWERS = 2
+const MAX_PARTICIPANTS = 4
 
 /**
  * Optional reviewers (0, 1 or 2) chosen from the combined Claude/OmniRoute
@@ -226,6 +232,52 @@ export function parseReviewers(value: unknown): ReviewerSelection[] {
     reviewers.push(reviewer)
   }
   return reviewers
+}
+
+/**
+ * Participants are the seats that debate the selected opening model. They are
+ * deliberately separate from post-consensus reviewers: the two flows have
+ * different limits and different lifecycle stages.
+ */
+export function parseParticipants(value: unknown): ParticipantSelection[] {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value)) throw new Error('Participantes inválidos.')
+  if (value.length > MAX_PARTICIPANTS) {
+    throw new Error(`São permitidos no máximo ${MAX_PARTICIPANTS} participantes.`)
+  }
+  const participants: ParticipantSelection[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('Cada participante precisa ser um objeto com provedor e modelo.')
+    }
+    const candidate = item as { providerId?: unknown; modelId?: unknown; effort?: unknown; access?: unknown }
+    if (typeof candidate.providerId !== 'string' || !candidate.providerId) {
+      throw new Error('Participante sem provedor.')
+    }
+    if (typeof candidate.modelId !== 'string' || !candidate.modelId.trim()) {
+      throw new Error('Participante sem modelo.')
+    }
+    if (candidate.effort !== undefined && typeof candidate.effort !== 'string') {
+      throw new Error('Esforço do participante inválido.')
+    }
+    const access: ParticipantSelection['access'] =
+      candidate.access === undefined ? 'repo' : (candidate.access as ParticipantSelection['access'])
+    if (access !== 'opinion' && access !== 'repo') {
+      throw new Error('Acesso do participante inválido.')
+    }
+    const participant = {
+      providerId: candidate.providerId,
+      modelId: candidate.modelId.trim(),
+      ...(candidate.effort ? { effort: candidate.effort } : {}),
+      access,
+    }
+    const key = `${participant.providerId}\u001f${participant.modelId}`
+    if (seen.has(key)) throw new Error('Participante duplicado.')
+    seen.add(key)
+    participants.push(participant)
+  }
+  return participants
 }
 
 export function requestedCodexModel(value: unknown, models: CodexModelInfo[]): string | undefined {
@@ -596,6 +648,17 @@ export function webPermissionMode(value: unknown): PermissionMode | undefined {
   return typeof value === 'string' && WEB_PERMISSION_MODES.some(mode => mode === value)
     ? (value as PermissionMode)
     : undefined
+}
+
+export type TurnMode = (typeof TURN_MODES)[number]
+
+/** Resolves the new mode once, with the old boolean retained only as fallback. */
+export function normalizeMode(value: unknown, consensus: unknown): TurnMode {
+  if (value === undefined) return consensus === false ? 'chat' : 'consensus'
+  if (typeof value === 'string' && TURN_MODES.some(mode => mode === value)) {
+    return value as TurnMode
+  }
+  throw new Error('Modo de turno inválido.')
 }
 
 export function permissionRules(suggestions: PermissionUpdate[] = []): {

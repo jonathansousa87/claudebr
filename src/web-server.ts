@@ -99,8 +99,10 @@ import {
   consensusPreparationPrompt,
   editPreview,
   isSlashCommand,
+  normalizeMode,
   parseAttachments,
   parseInstructions,
+  parseParticipants,
   parseReviewers,
   permissionPresentation,
   permissionRules,
@@ -122,6 +124,7 @@ import {
   type ImplementationArtifact,
   type InteractionResponse,
   type PersistedSessionHistory,
+  type TurnMode,
 } from './web-protocol.js'
 import {
   formatRoundUsage,
@@ -1160,6 +1163,14 @@ export function createWebServer(config: WebConfig) {
           return
         }
         const body = await readJson(request)
+        let mode: TurnMode
+        try {
+          mode = normalizeMode(body.mode, body.consensus)
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
+        const planningMode = mode === 'planning'
         const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
         // Instruction cards are the prompt library's fixed English text: they
         // never enter translation, and a slash command ignores them entirely.
@@ -1289,7 +1300,8 @@ export function createWebServer(config: WebConfig) {
         // from. The Codex is one option among them, not a channel of its own.
         const respondents: DebateParticipant[] = []
         try {
-          for (const parsed of parseReviewers(body.participants)) {
+          for (const parsed of parseParticipants(body.participants)) {
+            const seat = respondents.length + 1
             // Each seat's level, in the vocabulary of its own runtime. A level
             // the runtime has no name for is dropped here, so the seat falls to
             // the turn's level rather than carrying a word its API would reject.
@@ -1297,10 +1309,13 @@ export function createWebServer(config: WebConfig) {
               const model = requestedCodexModel(parsed.modelId, codexModels)
               respondents.push({
                 runtime: 'codex',
+                providerId: 'codex',
+                seat,
                 ...(model ? { modelId: model } : {}),
                 ...(parsed.effort && CODEX_EFFORTS.has(parsed.effort)
                   ? { effort: parsed.effort }
                   : {}),
+                access: parsed.access,
                 label: codexModels.find(entry => entry.id === model)?.displayName ?? 'Codex',
               })
               continue
@@ -1308,9 +1323,11 @@ export function createWebServer(config: WebConfig) {
             const option = resolveProviderModelSelection(catalog, parsed)
             respondents.push({
               runtime: 'claude',
+              seat,
               providerId: option.providerId,
               modelId: option.modelId,
               ...(isEffortLevel(parsed.effort) ? { effort: parsed.effort } : {}),
+              access: parsed.access,
               label: option.label,
             })
           }
@@ -1416,7 +1433,7 @@ export function createWebServer(config: WebConfig) {
             }
           : selection
         let switchingProvider =
-          previousProviderId !== undefined && previousProviderId !== selection.providerId
+          !planningMode && previousProviderId !== undefined && previousProviderId !== selection.providerId
         let targetLeg = legFor(selection.providerId)
         // The conversation exists before any technical session, so the user
         // message is persisted once, up front, on every turn.
@@ -1445,7 +1462,7 @@ export function createWebServer(config: WebConfig) {
         // Consensus opens on an ephemeral round: nothing it is told outlives the
         // round, so the whole span has to travel again every turn.
         const ephemeralFirstRound =
-          body.consensus !== false && !isSlashCommand(rawPrompt) && codexState.available
+          mode !== 'chat' && !isSlashCommand(rawPrompt) && codexState.available
         const handoffSinceSeq = ephemeralFirstRound ? 0 : legCursor
         const needsHandoff = transferSyncedThroughSeq > handoffSinceSeq
         const transferTo = { providerLabel: selection.providerLabel, modelLabel: selection.label }
@@ -1933,7 +1950,7 @@ export function createWebServer(config: WebConfig) {
             return roundText.trim()
           }
 
-          const consensusRequested = body.consensus !== false && !isSlashCommand(rawPrompt)
+          const consensusRequested = mode !== 'chat' && !isSlashCommand(rawPrompt)
           // Opt-in, and only ever true because the composer asked: it runs the
           // plan's own PROVA line in a shell, which is the whole point and also
           // the whole risk. Absent behaves exactly as every turn did before.
@@ -1976,23 +1993,48 @@ export function createWebServer(config: WebConfig) {
                 instructions: instructionTexts,
                 claudePosition,
                 brain: codexLeads
-                  ? { runtime: 'codex', ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
-                      label: codexSeatLabel }
-                  : { runtime: 'claude', providerId: selection.providerId,
+                  ? {
+                      runtime: 'codex',
+                      providerId: 'codex',
+                      seat: 0,
+                      access: 'repo',
+                      ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
+                      ...(requestedCodexEffort ? { effort: requestedCodexEffort } : {}),
+                      label: codexSeatLabel,
+                    }
+                  : {
+                      runtime: 'claude',
+                      seat: 0,
+                      providerId: selection.providerId,
+                      access: 'repo',
                       ...(selection.modelId ? { modelId: selection.modelId } : {}),
-                      label: selection.label },
+                      ...(requestedEffort ? { effort: requestedEffort } : {}),
+                      label: selection.label,
+                    },
                 respondents: respondents.length
                   ? respondents
                   // Nothing picked: the counterpart is the other runtime, kept so
                   // an untouched composer still debates. Defaulting to the Codex
                   // regardless would have had a Codex brain debating itself.
                   : codexLeads
-                    ? [{ runtime: 'claude' as const, providerId: selection.providerId,
-                         ...(selection.modelId ? { modelId: selection.modelId } : {}),
-                         label: selection.label }]
-                    : [{ runtime: 'codex' as const,
-                         ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
-                         label: codexSeatLabel }],
+                    ? [{
+                        runtime: 'claude' as const,
+                        seat: 1,
+                        providerId: selection.providerId,
+                        access: 'repo' as const,
+                        ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                        ...(requestedEffort ? { effort: requestedEffort } : {}),
+                        label: selection.label,
+                      }]
+                    : [{
+                        runtime: 'codex' as const,
+                        providerId: 'codex',
+                        seat: 1,
+                        access: 'repo' as const,
+                        ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
+                        ...(requestedCodexEffort ? { effort: requestedCodexEffort } : {}),
+                        label: codexSeatLabel,
+                      }],
                 reviewContext,
                 runClaudeRound: (text, policy, overrides) =>
                   runClaudeRound(
@@ -2548,7 +2590,18 @@ export function createWebServer(config: WebConfig) {
               await appendHistory(declined, String(declined.message))
             }
             let debateResult = await runDebateCycle()
-            if (debateResult.outcome === 'reached') {
+            if (planningMode) {
+              if (settledArtifact) {
+                const planned = {
+                  type: 'consensus',
+                  phase: 'planning_ready',
+                  round: debateResult.outcome === 'reached' ? debateResult.round : undefined,
+                  message: 'Plano preparado. Nenhuma revisão ou implementação foi iniciada neste modo.',
+                }
+                emit(planned)
+                await appendHistory(planned, String(planned.message))
+              }
+            } else if (debateResult.outcome === 'reached') {
               if (reviewers.length && settledArtifact) {
                 // Reviewers run only after consensus, sequentially; each parecer
                 // is persisted with its provider, model and cost.
@@ -2636,7 +2689,7 @@ export function createWebServer(config: WebConfig) {
                   : codexStatus.error,
             })
           }
-          if (transferSettled) {
+          if (transferSettled && !planningMode) {
             const settled = legFor(selection.providerId)
             // Only a session that exists and absorbed the turn may claim to
             // know it. A turn made entirely of ephemeral rounds leaves the
