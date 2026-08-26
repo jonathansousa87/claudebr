@@ -45,3 +45,41 @@ export function DotMatrixLoader({
     </span>
   )
 }
+
+/**
+ * Beam de coordenação: liga o cérebro ao primeiro participante em execução.
+ * A camada fica atrás dos cartões e só existe enquanto `participant_status`
+ * está em `running` — a animação reporta o fluxo ativo, não decoração.
+ */
+export function AnimatedBeam({
+  active,
+  source,
+  target,
+  runtime,
+  targetIndex,
+}: {
+  active: boolean
+  source: string
+  target: string
+  runtime: 'claude' | 'codex'
+  targetIndex: number
+}) {
+  if (!active) return null
+  const accessibleName = `${source} → ${target}`
+  const safeTargetIndex = Math.max(1, Math.round(targetIndex))
+
+  return (
+    <div
+      className={cn('animated-beam', 'animated-beam-active', `animated-beam-${runtime}`)}
+      data-source={source}
+      data-target={target}
+      data-target-index={safeTargetIndex}
+      role="img"
+      aria-label={accessibleName}
+      style={{ '--beam-target-index': safeTargetIndex } as React.CSSProperties}
+    >
+      <span className="animated-beam-track" aria-hidden="true" />
+      <span className="animated-beam-pulse" aria-hidden="true" />
+    </div>
+  )
+}

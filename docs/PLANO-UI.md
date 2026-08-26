@@ -595,24 +595,28 @@ arquivos de captura aos commits correspondentes.
 A Parte 5 não é uma fase posterior à U8: é uma matriz transversal, aplicada nas
 tarefas U1–U5. A maior parte já está representada na galeria e nos wrappers
 locais vestidos com os tokens do produto, sem instalar seis bibliotecas inteiras.
-Ela ainda não está fechada, porém:
+Ela está fechada no código e nos testes:
 
 - **Concluído:** primitivas shadcn/Radix, galeria, Number Ticker, borda animada,
-  loader dotmatrix, separador de rodada e transição entre modos.
-- **Pendente:** Animated Beam do cérebro ao participante em execução, previsto
-  para MagicUI/U2–U4.
-- **Pendente:** ligar o wrapper Sonner ao fluxo de avisos/notificações do produto;
-  o componente existe, mas não é usado pela casca atual.
+  loader dotmatrix, separador de rodada, transição entre modos e Animated Beam
+  do cérebro ao primeiro participante em execução.
+- **Concluído:** wrapper Sonner vestido com os tokens do produto, montado na
+  casca e usado pelos fluxos de erro, aviso, interrupção e transferência de
+  provedor.
+- **Verificado:** galeria atualizada para expor Beam e Sonner; testes focados
+  cobrem a ligação do Beam, os estados do painel e os três tons de notificação.
+
+Não foi possível executar aqui o turno completo nem produzir as capturas de
+runtime; isso continua registrado como débito técnico na seção acima e pertence
+à Parte 6, não à implementação da Parte 5.
 
 ## Próxima fase corrigida
 
 A ordem correta agora é:
 
-1. **Fechar a Parte 5:** implementar ou aceitar formalmente as duas lacunas
-   acima e cobrir seus estados na galeria.
-2. **Cumprir a Parte 6:** executar o turno completo, produzir as capturas desktop
+1. **Cumprir a Parte 6:** executar o turno completo, produzir as capturas desktop
    e 390px e quitar os débitos técnicos registrados.
-3. **Iniciar a Parte 8 — o passe do impeccable:**
+2. **Iniciar a Parte 8 — o passe do impeccable:**
    `/impeccable init`, `/impeccable hooks on`, `/impeccable critique`,
    `/impeccable audit`, `/impeccable clarify`, `/impeccable polish` e
    `/impeccable document`.

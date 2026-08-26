@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
+import { AnimatedBeam } from './effects'
 import { ParticipantCard } from './ParticipantCard'
 
 const base = {
@@ -31,5 +32,22 @@ describe('ParticipantCard — estados ao vivo (U4)', () => {
   it('objeção usa o marcador △', () => {
     render(<ParticipantCard {...base} state="done" verdict="objected" access="opinion" />)
     expect(screen.getByText(/△ objeta/)).toBeInTheDocument()
+  })
+
+  it('Animated Beam identifica o cérebro e o participante ativo', () => {
+    render(
+      <AnimatedBeam
+        active
+        source="Cérebro"
+        target="Participante 1"
+        runtime="codex"
+        targetIndex={1}
+      />,
+    )
+    expect(screen.getByRole('img', { name: 'Cérebro → Participante 1' })).toHaveAttribute(
+      'data-source',
+      'Cérebro',
+    )
+    expect(screen.getByRole('img', { name: 'Cérebro → Participante 1' })).toHaveClass('animated-beam-active')
   })
 })

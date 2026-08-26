@@ -547,6 +547,55 @@
   }
 }
 
+/* ------------------------------------------------------------- Animated Beam */
+.orchestration-list {
+  position: relative;
+  --participant-row-step: 82px;
+}
+.orchestration-list > .participant-card {
+  position: relative;
+  z-index: 1;
+}
+.animated-beam {
+  --beam-color: var(--accent);
+  position: absolute;
+  z-index: 0;
+  top: 34px;
+  left: 17px;
+  width: 8px;
+  height: calc(var(--beam-target-index, 1) * var(--participant-row-step));
+  pointer-events: none;
+}
+.animated-beam-claude { --beam-color: var(--claude-accent); }
+.animated-beam-codex { --beam-color: var(--codex-accent); }
+.animated-beam-track {
+  position: absolute;
+  inset: 0 3px;
+  border-radius: 999px;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--beam-color) 72%, transparent), transparent);
+  opacity: 0.65;
+}
+.animated-beam-pulse {
+  position: absolute;
+  top: -12px;
+  left: 1px;
+  width: 6px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--beam-color);
+  box-shadow: 0 0 12px var(--beam-color);
+  animation: beam-travel 1.25s linear infinite;
+}
+@keyframes beam-travel {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(calc(var(--beam-target-index, 1) * var(--participant-row-step))); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animated-beam-pulse { animation: none; opacity: 1; }
+}
+
 /* ─── U6: decisão de plano — faixa de custo e texto do humano ──────── */
 .plan-decision-plan pre {
   max-height: 280px;

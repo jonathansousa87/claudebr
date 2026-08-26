@@ -1,4 +1,5 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { AnimatedBeam } from '@/components/product/effects'
 import { ParticipantCard, type ParticipantState } from '@/components/product/ParticipantCard'
 import type { Mode } from '@/components/Composer'
 
@@ -38,6 +39,13 @@ function OrchestrationPane({
   mode: Mode
 }) {
   const chat = mode === 'chat'
+  const brain = seats[0]
+  const runningParticipant = !chat && liveAvailable && brain
+    ? seats
+        .slice(1)
+        .map((seat, offset) => ({ seat, index: offset + 1, status: statuses[seat.label] }))
+        .find(entry => entry.status?.state === 'running')
+    : undefined
   return (
     <div>
       <dl className="orchestration-meta">
@@ -56,6 +64,15 @@ function OrchestrationPane({
         <p className="orchestration-chat-note">Conversa direta com o modelo — sem debate entre agentes.</p>
       ) : (
         <div className="orchestration-list">
+          {runningParticipant && (
+            <AnimatedBeam
+              active
+              source={brain.label}
+              target={runningParticipant.seat.label}
+              runtime={runningParticipant.seat.runtime}
+              targetIndex={runningParticipant.index}
+            />
+          )}
           {seats.map(seat => {
             const status = liveAvailable ? statuses[seat.label] : undefined
             return (

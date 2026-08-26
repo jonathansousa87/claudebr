@@ -62,4 +62,20 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     expect(document.querySelectorAll('.participant-card')).toHaveLength(5)
     expect(screen.getByText('Participante 4')).toBeInTheDocument()
   })
+
+  it('liga o cérebro ao primeiro participante que está executando', () => {
+    render(
+      <RightPanel
+        {...baseProps}
+        liveAvailable
+        mode="consensus"
+        seats={[
+          { label: 'Cérebro', runtime: 'claude', access: 'opinion' },
+          { label: 'Participante 1', runtime: 'codex', access: 'repo' },
+        ]}
+        statuses={{ 'Participante 1': { state: 'running', round: 2 } }}
+      />,
+    )
+    expect(screen.getByRole('img', { name: 'Cérebro → Participante 1' })).toBeInTheDocument()
+  })
 })

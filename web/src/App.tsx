@@ -15,6 +15,7 @@ import {
   type StreamEvent,
 } from '@/state/conversation'
 import { readNdjson } from '@/lib/api'
+import { notifyError, notifyInfo, notifyWarning } from '@/lib/notifications'
 import { isTurnDisconnected, turnErrorMessage, TURN_INTERRUPTED_MESSAGE } from '@/lib/turn-status'
 import {
   effortKey,
@@ -57,6 +58,7 @@ import { InteractionCard, type ReplyOutcome } from '@/components/InteractionCard
 import { PromptLibraryPanel, EMPTY_SELECTION, type LibrarySelection } from '@/components/PromptLibrary'
 import { CodeGraphPanel } from '@/components/CodeGraphPanel'
 import { FirstRunWelcome } from '@/components/FirstRunWelcome'
+import { Toaster } from '@/components/ui/sonner'
 import type { LedgerEntry } from '@/components/Sidebar'
 import {
   ImpeccableModal,
@@ -172,6 +174,7 @@ export function App() {
 
   const addError = useCallback((message: string) => {
     dispatch({ type: 'error', message })
+    notifyError(message)
   }, [])
 
   const updateAgentActivity = useCallback((agent: 'claude' | 'codex', text: string) => {
@@ -411,7 +414,12 @@ export function App() {
             }
           }
           if (event.type === 'context_ledger') setLedger(event.entries ?? [])
-          else dispatch(event)
+          else {
+            dispatch(event)
+            if (event.type === 'translation_warning') {
+              notifyWarning(event.message || 'O texto original foi preservado e enviado ao Claude.')
+            }
+          }
           break
         }
         case 'interaction':
@@ -431,8 +439,28 @@ export function App() {
           break
         }
         case 'provider_transfer_pending':
-          setStatus(`Transferindo para ${event.to?.providerLabel ?? 'outro provedor'}…`)
+          {
+            const destination = event.to?.providerLabel ?? 'outro provedor'
+            setStatus(`Transferindo para ${destination}…`)
+            notifyInfo(`Transferindo para ${destination}…`)
+          }
           break
+        case 'provider_transfer':
+        case 'round_limit':
+        case 'provider_transfer_failed':
+        case 'provider_failure': {
+          dispatch(event)
+          if (event.type === 'provider_failure') {
+            notifyError(event.message || 'Falha do provedor.')
+          } else if (event.type === 'provider_transfer_failed') {
+            notifyWarning(`Transferência não concluída: ${event.message || 'o provedor não respondeu.'}`)
+          } else if (event.type === 'round_limit') {
+            notifyWarning(event.text || 'O limite de rodadas foi atingido.')
+          } else {
+            notifyInfo(event.text || 'Transferência de provedor concluída.')
+          }
+          break
+        }
         case 'task_cost': {
           receivedTaskCost.current = true
           setTaskCost({ kind: 'shown', event })
@@ -596,7 +624,10 @@ export function App() {
         const body = await response.json()
         if (!response.ok) throw new Error(body.error || 'Não foi possível enviar ao turno ativo.')
         setLibrarySelection(EMPTY_SELECTION)
-        if (body.translationWarning) dispatch({ type: 'translation_warning', message: body.translationWarning })
+        if (body.translationWarning) {
+          dispatch({ type: 'translation_warning', message: body.translationWarning })
+          notifyWarning(body.translationWarning)
+        }
         dispatch({ type: '_delivery', id: rowId, label: 'Enviada ao turno ativo' })
         setStatus('Mensagem incorporada · Claude continua trabalhando…')
       } catch (error) {
@@ -623,6 +654,7 @@ export function App() {
     setStatus('Solicitando interrupção…')
     updateAgentActivity('claude', 'Interrupção solicitada')
     dispatch({ type: 'notice', variant: 'warning', text: TURN_INTERRUPTED_MESSAGE })
+    notifyWarning(TURN_INTERRUPTED_MESSAGE)
     try {
       await fetch('/api/cancel', { method: 'POST' })
       dispatch({ type: '_expire-interactions', message: 'Execução interrompida.' })
@@ -1114,6 +1146,8 @@ export function App() {
           }
         }}
       />
+
+      <Toaster position="bottom-right" closeButton visibleToasts={4} />
     </div>
   )
 }

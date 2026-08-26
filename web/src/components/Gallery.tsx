@@ -31,8 +31,10 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import { NumberTicker, formatTokensCompact, formatUsdTicker } from '@/components/product/NumberTicker'
-import { AnimatedBorder, DotMatrixLoader } from '@/components/product/effects'
+import { AnimatedBeam, AnimatedBorder, DotMatrixLoader } from '@/components/product/effects'
 import { ParticipantCard, RoundSeparator, StatusBand } from '@/components/product/ParticipantCard'
+import { Toaster } from '@/components/ui/sonner'
+import { toast } from 'sonner'
 
 /**
  * Galeria de componentes (U1) — rota só de desenvolvimento (`/galeria`).
@@ -274,6 +276,47 @@ export function Gallery() {
         <p className="gallery-note">
           A borda animada existe num evento só: `participant_status` vira `running`. Loader some quando vira `done`.
         </p>
+      </section>
+
+      {/* Animated Beam */}
+      <section className="gallery-section">
+        <h2>Animated Beam</h2>
+        <div className="orchestration-list gallery-beam-demo">
+          <AnimatedBeam active source="Cérebro" target="GLM 5.3" runtime="codex" targetIndex={1} />
+          <ParticipantCard label="Cérebro" runtime="claude" access="opinion" state="done" verdict="agreed" />
+          <ParticipantCard label="GLM 5.3" runtime="codex" access="repo" state="running" />
+        </div>
+        <p className="gallery-note">A luz percorre o caminho enquanto o participante está em execução.</p>
+      </section>
+
+      {/* Sonner */}
+      <section className="gallery-section">
+        <h2>Sonner</h2>
+        <div className="gallery-row">
+          <button
+            className="gallery-demo-button"
+            type="button"
+            onClick={() => toast.warning('A conexão foi interrompida.')}
+          >
+            Mostrar aviso
+          </button>
+          <button
+            className="gallery-demo-button danger"
+            type="button"
+            onClick={() => toast.error('O turno falhou.')}
+          >
+            Mostrar erro
+          </button>
+          <button
+            className="gallery-demo-button"
+            type="button"
+            onClick={() => toast.info('Transferindo para OmniRoute…')}
+          >
+            Mostrar informação
+          </button>
+        </div>
+        <p className="gallery-note">Avisos transitórios saem da conversa e aparecem sem interromper o fluxo.</p>
+        <Toaster position="bottom-right" />
       </section>
 
       {/* Loader dotmatrix */}
