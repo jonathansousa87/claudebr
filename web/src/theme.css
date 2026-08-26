@@ -47,6 +47,44 @@
   --color-warning-soft: rgba(245, 158, 11, 0.12);
   --color-danger: #f43f5e;
   --color-danger-soft: rgba(244, 63, 94, 0.12);
+
+  /*
+   * Ponte semântica shadcn → tokens do Consenso. Os componentes de registry
+   * (popover, dropdown-menu, field, item, combobox, sheet, badge…) chegam
+   * com essas classes (`bg-popover`, `text-muted-foreground`…) e esperam
+   * essas variáveis. Mapear aqui, uma vez, é a adaptação por token da
+   * Parte 2 do PLANO-UI-MELHORIAS — nenhum componente é reescrito por dentro.
+   */
+  --color-background: var(--color-canvas);
+  --color-foreground: var(--color-ink-primary);
+  --color-card: var(--color-surface);
+  --color-card-foreground: var(--color-ink-primary);
+  --color-popover: var(--color-surface-elevated);
+  --color-popover-foreground: var(--color-ink-primary);
+  --color-primary: var(--color-consensus);
+  --color-primary-foreground: var(--color-canvas);
+  --color-secondary: var(--color-surface-active);
+  --color-secondary-foreground: var(--color-ink-primary);
+  --color-muted: var(--color-surface-subtle);
+  --color-muted-foreground: var(--color-ink-secondary);
+  --color-accent: var(--color-surface-hover);
+  --color-accent-foreground: var(--color-ink-primary);
+  --color-destructive: var(--color-danger);
+  --color-destructive-foreground: #ffffff;
+  --color-border: var(--color-line);
+  --color-input: var(--color-line-strong);
+  --color-ring: var(--color-line-focus);
+}
+
+/*
+ ---break---
+ */
+
+/* `border` sem cor nos componentes de registry espera cair em --color-border. */
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
 }
 
 /*

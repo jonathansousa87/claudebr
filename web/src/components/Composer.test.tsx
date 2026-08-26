@@ -40,42 +40,52 @@ function StatefulComposer(props: Partial<typeof baseProps>) {
   return <Composer {...baseProps} {...props} seats={seats} onSeatsChange={setSeats} />
 }
 
+async function openParticipants(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /participante/ }))
+}
+
 describe('composer — participantes', () => {
   it('o primeiro assento nasce "Lê o código" e o segundo "Opina"', async () => {
     const user = userEvent.setup()
-    const { getAllByLabelText } = render(<StatefulComposer />)
+    render(<StatefulComposer />)
+    await openParticipants(user)
     await user.click(screen.getByText('＋ Adicionar participante'))
     await user.click(screen.getByText('＋ Adicionar participante'))
-    const roles = getAllByLabelText('Papel') as HTMLSelectElement[]
-    expect(roles[0]!.value).toBe('repo')
-    expect(roles[1]!.value).toBe('opinion')
+    expect(screen.getByRole('button', { name: 'Lê o código' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Opina' })).toBeInTheDocument()
   })
 
   it(`o quinto botão de adicionar fica desabilitado (máximo ${MAX_PARTICIPANTS})`, async () => {
     const user = userEvent.setup()
-    const { getByText } = render(<StatefulComposer />)
-    const add = getByText('＋ Adicionar participante')
+    render(<StatefulComposer />)
+    await openParticipants(user)
+    const add = screen.getByText('＋ Adicionar participante')
     for (let index = 0; index < MAX_PARTICIPANTS; index += 1) {
       await user.click(add)
     }
-    expect((add.closest('button') ?? add)).toBeDisabled()
+    expect(add.closest('button')).toBeDisabled()
   })
 
-  it('em Chat o bloco de participantes e a prova do plano desaparecem', () => {
-    const { queryByText, container } = render(<Composer {...baseProps} mode="chat" />)
-    expect(queryByText('Quem debate o plano')).toBeNull()
-    expect(container.querySelector('#ground-proof-select')).toBeNull()
-    expect(container.querySelector('#implementation-reviewer-select')).toBeNull()
+  it('em Chat o bloco de participantes e a prova do plano desaparecem', async () => {
+    const user = userEvent.setup()
+    render(<Composer {...baseProps} mode="chat" />)
+    expect(screen.queryByRole('button', { name: /participante/ })).toBeNull()
+    await user.click(screen.getByText('⏵ Manual'))
+    expect(screen.queryByText('Prova do plano')).toBeNull()
   })
 
-  it('em Planejamento o revisor da implementação não aparece, mas os participantes sim', () => {
-    const { queryByText, container } = render(<Composer {...baseProps} mode="planning" />)
-    expect(queryByText('Quem debate o plano')).not.toBeNull()
-    expect(container.querySelector('#implementation-reviewer-select')).toBeNull()
+  it('em Planejamento o revisor da implementação não aparece, mas os participantes sim', async () => {
+    const user = userEvent.setup()
+    render(<Composer {...baseProps} mode="planning" />)
+    await openParticipants(user)
+    expect(screen.getByText('Quem debate o plano')).toBeInTheDocument()
+    expect(screen.queryByText('Revisa o que foi implementado')).toBeNull()
   })
 
-  it('nomeia o estado sem participantes extras e explica a próxima ação', () => {
+  it('nomeia o estado sem participantes extras e explica a próxima ação', async () => {
+    const user = userEvent.setup()
     render(<Composer {...baseProps} seats={[]} />)
+    await openParticipants(user)
     expect(
       screen.getByText(
         'Nenhum participante extra configurado. O cérebro principal conduz o turno sozinho; adicione um quando quiser outra perspectiva.',
@@ -83,7 +93,8 @@ describe('composer — participantes', () => {
     ).toBeInTheDocument()
   })
 
-  it('explica como habilitar o OmniRoute quando o catálogo não tem modelos', () => {
+  it('explica como habilitar o OmniRoute quando o catálogo não tem modelos', async () => {
+    const user = userEvent.setup()
     const catalog: ProviderCatalog = {
       groups: [
         {
@@ -96,7 +107,10 @@ describe('composer — participantes', () => {
       ],
     }
     render(<Composer {...baseProps} catalog={catalog} mode="chat" />)
-    expect(screen.getByText('Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.')).toBeInTheDocument()
+    await user.click(screen.getByText('Selecionar modelo'))
+    expect(
+      await screen.findByText('Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.'),
+    ).toBeInTheDocument()
   })
 
   it('o corpo do turno leva identidade composta, modo e consenso coerentes', async () => {

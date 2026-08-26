@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  effortKey,
-  parseIdentity,
-  preferredEffort,
-  providerLabelOf,
-  selectorOptions,
-  supportedEffortsFor,
-  EFFORT_LABELS,
-  type CodexModel,
-  type ProviderCatalog,
-} from '@/lib/models'
-import { formatFileSize } from '@/lib/format'
+import { parseIdentity, providerLabelOf, type CodexModel, type ProviderCatalog } from '@/lib/models'
 import { TaskCostBanner, type TaskCostEvent } from './cards'
+import { ButtonGroup } from '@/components/ui/button-group'
+import { ModelPicker } from './composer/ModelPicker'
+import { PermissionPicker } from './composer/PermissionPicker'
+import { ParticipantsPopover } from './composer/ParticipantsPopover'
+import { InstructionsAndAttachments } from './composer/InstructionsAndAttachments'
+import { MAX_PARTICIPANTS, type ParticipantSeat } from './composer/types'
+import {
+  fileAsBase64,
+  SUPPORTED_IMAGE_TYPES,
+  validateFile,
+  type LocalAttachment,
+} from './composer/attachments'
 
 export type TaskCostState =
   | { kind: 'hidden' }
@@ -21,99 +22,7 @@ import type { LibrarySelection } from './PromptLibrary'
 
 export type Mode = 'chat' | 'planning' | 'consensus'
 
-export const MAX_PARTICIPANTS = 4
-
-export type ParticipantSeat = {
-  model: string
-  effort: string
-  access: 'repo' | 'opinion'
-}
-
-type LocalAttachment = {
-  id: string
-  file: File
-  mediaType: string
-  previewUrl?: string
-}
-
-const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
-const IMAGE_TYPE_BY_EXTENSION: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  jfif: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-}
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024
-const MAX_PDF_BYTES = 20 * 1024 * 1024
-const MAX_TEXT_BYTES = 2 * 1024 * 1024
-const MAX_ATTACHMENTS = 10
-const TEXT_EXTENSIONS = new Set([
-  'txt', 'md', 'markdown', 'json', 'jsonl', 'yaml', 'yml', 'xml', 'csv', 'tsv',
-  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'java', 'kt', 'kts', 'go', 'rs',
-  'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'rb', 'swift', 'scala', 'sh', 'bash', 'zsh',
-  'ps1', 'bat', 'cmd', 'sql', 'html', 'htm', 'css', 'scss', 'less', 'vue', 'svelte',
-  'toml', 'ini', 'cfg', 'conf', 'properties', 'gradle', 'graphql', 'gql', 'proto',
-  'log', 'diff', 'patch', 'env', 'gitignore', 'dockerignore', 'editorconfig',
-])
-
-/** Validação de anexos — portada de `addFiles` em `web/app.js`. */
-function mediaTypeOf(file: File): string | undefined {
-  const extension = file.name.split('.').pop()?.toLowerCase()
-  if (SUPPORTED_IMAGE_TYPES.has(file.type)) return file.type
-  const imageType = extension ? IMAGE_TYPE_BY_EXTENSION[extension] : undefined
-  if (imageType) return imageType
-  if (file.type === 'application/pdf' || extension === 'pdf') return 'application/pdf'
-  if (file.type.startsWith('text/') || (extension ? TEXT_EXTENSIONS.has(extension) : false))
-    return 'text/plain'
-  return undefined
-}
-
-export function validateFile(file: File, attachmentCount: number): { mediaType?: string; error?: string } {
-  if (attachmentCount >= MAX_ATTACHMENTS) {
-    return { error: `Você pode anexar no máximo ${MAX_ATTACHMENTS} arquivos por mensagem.` }
-  }
-  const mediaType = mediaTypeOf(file)
-  if (!mediaType) {
-    return {
-      error: `${file.name || 'O arquivo'} não é uma imagem, PDF ou arquivo de texto/código suportado.`,
-    }
-  }
-  const maxBytes =
-    mediaType === 'application/pdf'
-      ? MAX_PDF_BYTES
-      : mediaType === 'text/plain'
-        ? MAX_TEXT_BYTES
-        : MAX_IMAGE_BYTES
-  if (!file.size || file.size > maxBytes) {
-    return {
-      error: `${file.name || 'O arquivo'} deve ter no máximo ${maxBytes / 1024 / 1024} MB.`,
-    }
-  }
-  return { mediaType }
-}
-
-export function fileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.addEventListener('load', () => {
-      const result = String(reader.result)
-      const separator = result.indexOf(',')
-      if (separator < 0) reject(new Error(`Não foi possível ler ${file.name}.`))
-      else resolve(result.slice(separator + 1))
-    })
-    reader.addEventListener('error', () => reject(new Error(`Não foi possível ler ${file.name}.`)))
-    reader.readAsDataURL(file)
-  })
-}
-
-const PERMISSION_MODE_LABELS: Record<string, string> = {
-  default: '⏵ Manual',
-  acceptEdits: '⏵⏵ Aceitar edições',
-  plan: '⏸ Só planejar (SDK)',
-  auto: '⏵⏵ Automático',
-}
+export { MAX_PARTICIPANTS, type ParticipantSeat }
 
 export type TurnPayload = {
   prompt: string
@@ -193,7 +102,6 @@ export function Composer(props: Props) {
 
   const { seats } = props
 
-  const options = useMemo(() => selectorOptions(catalog, models, codexModels), [catalog, models, codexModels])
   const identity = useMemo(() => parseIdentity(selectedModelValue), [selectedModelValue])
   const enabled = !busy && codexAvailable && mode !== 'chat'
 
@@ -277,46 +185,6 @@ export function Composer(props: Props) {
     await props.onSubmit(payload)
   }
 
-  function renderModelSelect(
-    value: string,
-    onChange: (value: string) => void,
-    id: string,
-    disabled: boolean,
-  ) {
-    return (
-      <select id={id} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
-        <option value="">Padrão do settings.json</option>
-        {options.map(({ group, options: groupOptions }) => (
-          <optgroup
-            key={`${group.providerId}:${group.providerLabel}`}
-            label={
-              group.ready === false
-                ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
-                : group.providerLabel
-            }
-            disabled={group.ready === false}
-          >
-            {groupOptions.length === 0 ? (
-              <option value={`__unavailable__${group.providerId}`} disabled>
-                Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.
-              </option>
-            ) : (
-              groupOptions.map(option => (
-                <option
-                  key={option.modelId}
-                  value={`${option.providerId}\u001f${option.modelId}`}
-                  title={`${group.providerLabel} · ${option.modelId}${option.resolvedModel ? ` → ${option.resolvedModel}` : ''}`}
-                >
-                  {option.label || option.modelId}
-                </option>
-              ))
-            )}
-          </optgroup>
-        ))}
-      </select>
-    )
-  }
-
   const showParticipants = mode !== 'chat'
   const showGroundProof = mode !== 'chat'
   const showReviewer = mode !== 'chat' && mode !== 'planning'
@@ -345,73 +213,19 @@ export function Composer(props: Props) {
           addFiles([...(event.dataTransfer?.files ?? [])])
         }}
       >
-        {(props.librarySelection.templates.length > 0 || props.librarySelection.skills.length > 0) && (
-          <div className="instruction-list" id="instruction-list">
-            {props.librarySelection.templates.map(template => (
-              <InstructionChip
-                key={template.title}
-                title={template.title}
-                onRemove={() =>
-                  props.onLibrarySelectionChange({
-                    ...props.librarySelection,
-                    templates: props.librarySelection.templates.filter(item => item !== template),
-                  })
-                }
-              />
-            ))}
-            {props.librarySelection.skills.map(skill => (
-              <div className="instruction-chip skill-chip" key={skill.id}>
-                <span>
-                  <small>{skill.stageLabel}</small> <strong>{skill.title}</strong>
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Remover skill ${skill.title}`}
-                  onClick={() =>
-                    props.onLibrarySelectionChange({
-                      ...props.librarySelection,
-                      skills: props.librarySelection.skills.filter(item => item.id !== skill.id),
-                    })
-                  }
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className={`attachment-list${attachments.length ? '' : ' hidden'}`} id="attachment-list">
-          {attachments.map(attachment => (
-            <div className="attachment-item" key={attachment.id}>
-              {attachment.previewUrl ? (
-                <img src={attachment.previewUrl} alt={attachment.file.name || 'Prévia da imagem'} />
-              ) : (
-                <span className="attachment-file-icon">
-                  {attachment.mediaType === 'application/pdf' ? 'PDF' : '</>'}
-                </span>
-              )}
-              <span>
-                <strong>{attachment.file.name || 'Imagem colada'}</strong>
-                <small>{formatFileSize(attachment.file.size)}</small>
-              </span>
-              <button
-                type="button"
-                aria-label={`Remover ${attachment.file.name || 'imagem'}`}
-                onClick={() =>
-                  setAttachments(current =>
-                    current.filter(candidate => {
-                      if (candidate.id === attachment.id && candidate.previewUrl)
-                        URL.revokeObjectURL(candidate.previewUrl)
-                      return candidate.id !== attachment.id
-                    }),
-                  )
-                }
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
+        <InstructionsAndAttachments
+          librarySelection={props.librarySelection}
+          onLibrarySelectionChange={props.onLibrarySelectionChange}
+          attachments={attachments}
+          onRemoveAttachment={id =>
+            setAttachments(current =>
+              current.filter(candidate => {
+                if (candidate.id === id && candidate.previewUrl) URL.revokeObjectURL(candidate.previewUrl)
+                return candidate.id !== id
+              }),
+            )
+          }
+        />
 
         <div className="composer-input-row">
           <label className="sr-only" htmlFor="prompt">
@@ -447,63 +261,44 @@ export function Composer(props: Props) {
         </div>
 
         <div className="composer-controls-bar">
-          <div className="composer-controls">
-            <label className="composer-field composer-model">
-              <span>Modelo</span>
-              {renderModelSelect(selectedModelValue, props.onModelChange, 'model-select', busy)}
-            </label>
-
-            <label className="composer-field composer-mode">
-              <span>Permissão</span>
-              {/* O servidor lê o value; só o rótulo de plan muda para desfazer a colisão com Planejamento. */}
-              <select
-                id="permission-mode-select"
-                value={permissionMode}
-                onChange={event => props.onPermissionModeChange(event.target.value)}
-              >
-                <option value="default">⏵ Manual</option>
-                <option value="acceptEdits">⏵⏵ Aceitar edições</option>
-                <option value="plan">⏸ Só planejar (SDK)</option>
-                <option value="auto">⏵⏵ Automático</option>
-              </select>
-            </label>
-
-            <label className="composer-field composer-effort">
-              <span>Esforço</span>
-              <select
-                id="effort-select"
-                value={effort}
-                onChange={event => props.onEffortChange(event.target.value)}
-              >
-                {!identity.modelId ? (
-                  <option value="">Não configurável</option>
-                ) : supportedEffortsFor(catalog, codexModels, identity).length === 0 ? (
-                  <option value="">Não configurável</option>
-                ) : (
-                  supportedEffortsFor(catalog, codexModels, identity).map(level => (
-                    <option key={level} value={level}>
-                      {EFFORT_LABELS[level] ?? level}
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
-
-            {showGroundProof && (
-              <label className="composer-field composer-consensus mode-reveal" style={{ animationDelay: '40ms' }}>
-                <span>Prova do plano</span>
-                <select
-                  id="ground-proof-select"
-                  value={groundProof}
-                  disabled={busy}
-                  onChange={event => props.onGroundProofChange(event.target.value as 'off' | 'on')}
-                >
-                  <option value="off">Não executar</option>
-                  <option value="on">Executar antes de fechar</option>
-                </select>
-              </label>
+          <ButtonGroup>
+            <ModelPicker
+              catalog={catalog}
+              models={models}
+              codexModels={codexModels}
+              selectedModelValue={selectedModelValue}
+              effort={effort}
+              disabled={busy}
+              onModelChange={props.onModelChange}
+              onEffortChange={props.onEffortChange}
+            />
+            <PermissionPicker
+              permissionMode={permissionMode}
+              onPermissionModeChange={props.onPermissionModeChange}
+              showGroundProof={showGroundProof}
+              groundProof={groundProof}
+              onGroundProofChange={props.onGroundProofChange}
+              disabled={busy}
+            />
+            {showParticipants && (
+              <ParticipantsPopover
+                seats={seats}
+                onSeatsChange={props.onSeatsChange}
+                catalog={catalog}
+                models={models}
+                codexModels={codexModels}
+                disabled={!enabled}
+                showReviewer={showReviewer}
+                implementationReviewer={implementationReviewer}
+                reviewerOptions={reviewerOptions}
+                onReviewerChange={value => {
+                  setImplementationReviewer(value)
+                  if (value) localStorage.setItem('claudebr:implementation-reviewer', value)
+                  else localStorage.removeItem('claudebr:implementation-reviewer')
+                }}
+              />
             )}
-          </div>
+          </ButtonGroup>
 
           <div className="composer-actions">
             <button
@@ -516,7 +311,7 @@ export function Composer(props: Props) {
               onClick={props.onToggleLibrary}
             >
               <span className="btn-icon">✦</span>
-              <span>Ações</span>
+              <span>Skills{props.librarySelection.skills.length > 0 ? ` · ${props.librarySelection.skills.length}` : ''}</span>
             </button>
 
             <button
@@ -576,222 +371,7 @@ export function Composer(props: Props) {
             )}
           </div>
         </div>
-
-        {showParticipants && (
-          <fieldset className="composer-controls composer-review mode-reveal" id="participants-section">
-            <legend>Quem debate o plano</legend>
-            <div className="participant-list-container">
-              <div className="participant-list" id="participant-list">
-                {seats.length === 0 ? (
-                  <p className="participant-list-empty" role="status">
-                    Nenhum participante extra configurado. O cérebro principal conduz o turno sozinho; adicione um
-                    quando quiser outra perspectiva.
-                  </p>
-                ) : (
-                  seats.map((seat, index) => (
-                    <ParticipantRow
-                      key={index}
-                      seat={seat}
-                      index={index}
-                      options={options}
-                      catalog={catalog}
-                      codexModels={codexModels}
-                      disabled={!enabled}
-                      onChange={next => props.onSeatsChange(seats.map((item, itemIndex) => (itemIndex === index ? next : item)))}
-                      onRemove={() => props.onSeatsChange(seats.filter((_, itemIndex) => itemIndex !== index))}
-                    />
-                  ))
-                )}
-              </div>
-              <div className="participant-footer-bar">
-                <button
-                  className="participant-add-button"
-                  id="add-participant-button"
-                  type="button"
-                  disabled={!enabled || seats.length >= MAX_PARTICIPANTS}
-                  onClick={() =>
-                    props.onSeatsChange([
-                      ...seats,
-                      { model: '', effort: '', access: seats.length === 0 ? 'repo' : 'opinion' },
-                    ])
-                  }
-                >
-                  <span>＋ Adicionar participante</span>
-                </button>
-                <p className="participant-role-hint">
-                  Quem <strong>opina</strong> julga pelo texto que recebeu. Quem <strong>lê o código</strong> abre o
-                  projeto — traz evidência melhor e custa mais.
-                </p>
-              </div>
-            </div>
-            {/* O revisor da implementação não debate: ele revisa depois. */}
-            {showReviewer && (
-              <div className="implementation-reviewer-row mode-reveal" style={{ animationDelay: '80ms' }}>
-                <label className="composer-field composer-reviewer">
-                  <span>Revisa o que foi implementado</span>
-                  <select
-                    id="implementation-reviewer-select"
-                    value={implementationReviewer}
-                    disabled={!enabled}
-                    onChange={event => {
-                      const value = event.target.value
-                      setImplementationReviewer(value)
-                      if (value) localStorage.setItem('claudebr:implementation-reviewer', value)
-                      else localStorage.removeItem('claudebr:implementation-reviewer')
-                    }}
-                  >
-                    <option value="">Nenhum</option>
-                    {reviewerOptions.map(model => (
-                      <option key={model.id} value={model.id}>
-                        {model.displayName || model.id}
-                        {model.isDefault ? ' · padrão' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
-          </fieldset>
-        )}
       </form>
     </footer>
   )
 }
-
-function InstructionChip({
-  title,
-  onRemove,
-}: {
-  title: string
-  onRemove: () => void
-}) {
-  return (
-    <div className="instruction-chip static">
-      <span>
-        <strong>{title}</strong>
-      </span>
-      <button type="button" aria-label={`Remover instrução ${title}`} onClick={onRemove}>
-        ×
-      </button>
-    </div>
-  )
-}
-
-function ParticipantRow({
-  seat,
-  index,
-  options,
-  catalog,
-  codexModels,
-  disabled,
-  onChange,
-  onRemove,
-}: {
-  seat: ParticipantSeat
-  index: number
-  options: ReturnType<typeof selectorOptions>
-  catalog: ProviderCatalog
-  codexModels: CodexModel[]
-  disabled: boolean
-  onChange: (next: ParticipantSeat) => void
-  onRemove: () => void
-}) {
-  const identity = seat.model ? parseIdentity(seat.model) : null
-  const supported = identity ? supportedEffortsFor(catalog, codexModels, identity) : []
-
-  return (
-    <div className="participant-row">
-      <label className="composer-field composer-reviewer">
-        <span>Modelo</span>
-        <select
-          className="participant-model-select"
-          value={seat.model}
-          disabled={disabled}
-          onChange={event => {
-            const model = event.target.value
-            const seatIdentity = model ? parseIdentity(model) : null
-            const levels = seatIdentity ? supportedEffortsFor(catalog, codexModels, seatIdentity) : []
-            const savedLevel = seatIdentity ? localStorage.getItem(effortKey(seatIdentity.modelId)) : null
-            onChange({
-              ...seat,
-              model,
-              effort: seatIdentity && levels.length ? preferredEffort(levels, savedLevel) : '',
-            })
-          }}
-        >
-          <option value="">Nenhum</option>
-          {options.map(({ group, options: groupOptions }) => (
-            <optgroup
-              key={`${group.providerId}:${group.providerLabel}`}
-              label={
-                group.ready === false
-                  ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
-                  : group.providerLabel
-              }
-              disabled={group.ready === false}
-            >
-              {groupOptions.length === 0 ? (
-                <option value={`__unavailable__${group.providerId}`} disabled>
-                  Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.
-                </option>
-              ) : (
-                groupOptions.map(option => (
-                  <option key={option.modelId} value={`${option.providerId}\u001f${option.modelId}`}>
-                    {option.label || option.modelId}
-                  </option>
-                ))
-              )}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-
-      <label className="composer-field composer-effort">
-        <span>Esforço</span>
-        <select
-          className="participant-effort-select"
-          value={seat.effort}
-          disabled={disabled || !supported.length}
-          onChange={event => {
-            if (identity) localStorage.setItem(effortKey(identity.modelId), event.target.value)
-            onChange({ ...seat, effort: event.target.value })
-          }}
-        >
-          {!supported.length && <option value="">Não configurável</option>}
-          {supported.map(level => (
-            <option key={level} value={level}>
-              {EFFORT_LABELS[level] ?? level}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <label className="composer-field composer-role">
-        <span>Papel</span>
-        <select
-          className="participant-role-select"
-          value={seat.access}
-          disabled={disabled}
-          onChange={event => onChange({ ...seat, access: event.target.value as 'repo' | 'opinion' })}
-        >
-          <option value="repo">Lê o código</option>
-          <option value="opinion">Opina</option>
-        </select>
-      </label>
-
-      <button
-        type="button"
-        className="participant-remove-button"
-        title="Remover participante"
-        aria-label="Remover participante"
-        disabled={disabled}
-        onClick={onRemove}
-      >
-        <span aria-hidden="true">✕</span>
-      </button>
-      <span className="sr-only">{`Assento ${index + 1}`}</span>
-    </div>
-  )
-}
-
-export { PERMISSION_MODE_LABELS }
