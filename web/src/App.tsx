@@ -844,6 +844,7 @@ export function App() {
       label: orchestrationLabel(selectedModelValue),
       runtime: parseIdentity(selectedModelValue).providerId === 'codex' ? 'codex' : 'claude',
       access: 'opinion',
+      hasModel: Boolean(parseIdentity(selectedModelValue).modelId),
     },
     ...seats.map(seat => {
       const identity = parseIdentity(seat.model)
@@ -851,6 +852,7 @@ export function App() {
         label: orchestrationLabel(seat.model),
         runtime: identity.providerId === 'codex' ? ('codex' as const) : ('claude' as const),
         access: seat.access,
+        hasModel: Boolean(identity.modelId),
       }
     }),
   ]

@@ -7,6 +7,8 @@ export type SeatSummary = {
   label: string
   runtime: 'claude' | 'codex'
   access: 'opinion' | 'repo'
+  /** `false` só quando o assento ainda não tem modelo escolhido — sem cartão. */
+  hasModel?: boolean
 }
 
 export type ParticipantStatusMap = Record<
@@ -40,8 +42,9 @@ function OrchestrationPane({
 }) {
   const chat = mode === 'chat'
   const brain = seats[0]
-  const runningParticipant = !chat && liveAvailable && brain
-    ? seats
+  const visibleSeats = seats.filter(seat => seat.hasModel !== false)
+  const runningParticipant = !chat && liveAvailable && brain?.hasModel !== false
+    ? visibleSeats
         .slice(1)
         .map((seat, offset) => ({ seat, index: offset + 1, status: statuses[seat.label] }))
         .find(entry => entry.status?.state === 'running')
@@ -73,7 +76,7 @@ function OrchestrationPane({
               targetIndex={runningParticipant.index}
             />
           )}
-          {seats.map(seat => {
+          {visibleSeats.map(seat => {
             const status = liveAvailable ? statuses[seat.label] : undefined
             return (
               <ParticipantCard

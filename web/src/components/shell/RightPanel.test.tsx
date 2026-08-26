@@ -63,6 +63,18 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     expect(screen.getByText('Participante 4')).toBeInTheDocument()
   })
 
+  it('conversa nova, sem modelo escolhido em lugar nenhum, não mostra nenhum cartão', () => {
+    render(
+      <RightPanel
+        {...baseProps}
+        mode="consensus"
+        seats={[{ label: 'Padrão do settings.json', runtime: 'claude', access: 'opinion', hasModel: false }]}
+      />,
+    )
+    expect(document.querySelectorAll('.participant-card')).toHaveLength(0)
+    expect(screen.queryByText('Padrão do settings.json')).toBeNull()
+  })
+
   it('liga o cérebro ao primeiro participante que está executando', () => {
     render(
       <RightPanel
