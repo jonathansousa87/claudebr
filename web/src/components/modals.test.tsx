@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ProviderModelsModal, SessionsModal } from './modals'
+import { Modal, ProviderModelsModal, SessionsModal } from './modals'
 import type { ProviderCatalog } from '@/lib/models'
 
 const emptyOmniRouteCatalog: ProviderCatalog = {
@@ -18,6 +19,32 @@ const emptyOmniRouteCatalog: ProviderCatalog = {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('modal — navegação acessível', () => {
+  it('mantém o foco dentro do diálogo ao avançar e voltar com Tab', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <button type="button">Fora do diálogo</button>
+        <Modal labelledBy="focus-title" onClose={() => {}}>
+          <h2 id="focus-title">Teste de foco</h2>
+          <button type="button">Primeiro controle</button>
+          <button type="button">Último controle</button>
+        </Modal>
+      </>,
+    )
+
+    const first = screen.getByRole('button', { name: 'Primeiro controle' })
+    const last = screen.getByRole('button', { name: 'Último controle' })
+    expect(first).toHaveFocus()
+
+    await user.tab({ shift: true })
+    expect(last).toHaveFocus()
+
+    await user.tab()
+    expect(first).toHaveFocus()
+  })
 })
 
 describe('primeira execução — registro do OmniRoute', () => {

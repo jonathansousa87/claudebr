@@ -10,6 +10,14 @@ const MODAL_PRIMARY =
   `${MODAL_BUTTON} border-action bg-action text-white hover:border-action-hover hover:bg-action-hover`
 const MODAL_INPUT =
   'min-w-0 rounded-xs border border-line bg-canvas px-2 py-1.5 text-xs text-ink-primary outline-none focus:border-action focus:ring-1 focus:ring-action'
+const MODAL_FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
 
 /** Casca do modal — foco preso, fechamento por Esc e clique fora. */
 export function Modal({
@@ -25,15 +33,51 @@ export function Modal({
 }) {
   const backdropRef = useRef<HTMLDivElement | null>(null)
   const sectionRef = useRef<HTMLElement | null>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  const closeLockedRef = useRef(closeLocked)
+
+  onCloseRef.current = onClose
+  closeLockedRef.current = closeLocked
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !closeLocked) onClose()
+    const section = sectionRef.current
+    if (!section) return
+
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusable = () => Array.from(section.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE))
+    const initialFocus = section.querySelector<HTMLElement>('.modal-close') ?? focusable()[0]
+    initialFocus?.focus()
+
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !closeLockedRef.current) onCloseRef.current()
     }
-    document.addEventListener('keydown', onKeyDown)
-    sectionRef.current?.querySelector<HTMLElement>('.modal-close')?.focus()
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onClose, closeLocked])
+    const onTab = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+      const controls = focusable()
+      if (!controls.length) {
+        event.preventDefault()
+        return
+      }
+      const first = controls[0]
+      const last = controls[controls.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last?.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first?.focus()
+      }
+    }
+
+    document.addEventListener('keydown', onEscape)
+    section.addEventListener('keydown', onTab)
+    return () => {
+      document.removeEventListener('keydown', onEscape)
+      section.removeEventListener('keydown', onTab)
+      if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus()
+    }
+  }, [])
 
   return (
     <div
