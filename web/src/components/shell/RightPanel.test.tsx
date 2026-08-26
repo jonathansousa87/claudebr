@@ -25,6 +25,15 @@ const baseProps = {
 }
 
 describe('RightPanel — U3: painel direito acompanha o modo', () => {
+  it('distribui as abas da sidebar sem comprimir os rótulos', () => {
+    render(<RightPanel {...baseProps} mode="chat" />)
+
+    expect(screen.getByRole('tablist')).toHaveClass('w-full', 'justify-between', 'gap-1', 'p-1')
+    for (const label of ['Orquestração', 'Atividade', 'Arquivos']) {
+      expect(screen.getByRole('tab', { name: label })).toHaveClass('px-2.5', 'whitespace-nowrap')
+    }
+  })
+
   it('em Chat mostra só contexto e custo — sem RODADA e sem cartões', async () => {
     const user = userEvent.setup()
     render(<RightPanel {...baseProps} mode="chat" />)

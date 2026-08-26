@@ -256,10 +256,10 @@ export function RightPanel({
 }) {
   return (
     <Tabs defaultValue="orchestration" className="right-tabs flex h-full flex-col">
-      <TabsList>
-        <TabsTrigger value="orchestration">Orquestração</TabsTrigger>
-        <TabsTrigger value="activity">Atividade</TabsTrigger>
-        <TabsTrigger value="files">Arquivos</TabsTrigger>
+      <TabsList className="w-full justify-between gap-1 p-1">
+        <TabsTrigger className="whitespace-nowrap px-2.5" value="orchestration">Orquestração</TabsTrigger>
+        <TabsTrigger className="whitespace-nowrap px-2.5" value="activity">Atividade</TabsTrigger>
+        <TabsTrigger className="whitespace-nowrap px-2.5" value="files">Arquivos</TabsTrigger>
       </TabsList>
       <TabsContent value="orchestration" className="right-tab-body min-h-0 flex-1 overflow-y-auto pt-2.5 [scrollbar-width:thin]" asChild>
         <div>
