@@ -1,11 +1,25 @@
 /** Helpers de transporte — leitura do stream NDJSON portada de `web/app.js`. */
 
+export class StreamConnectionError extends Error {
+  constructor(cause?: unknown) {
+    super('A conexão do stream foi interrompida.', { cause })
+    this.name = 'StreamConnectionError'
+  }
+}
+
 export async function readNdjson<T>(response: Response, onEvent: (event: T) => void) {
-  const reader = response.body!.getReader()
+  if (!response.body) throw new StreamConnectionError()
+  const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
   for (;;) {
-    const { done, value } = await reader.read()
+    let chunk: ReadableStreamReadResult<Uint8Array>
+    try {
+      chunk = await reader.read()
+    } catch (error) {
+      throw new StreamConnectionError(error)
+    }
+    const { done, value } = chunk
     buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done })
     const lines = buffer.split('\n')
     buffer = lines.pop() ?? ''

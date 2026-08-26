@@ -1,0 +1,39 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { CodeGraphPanel } from './CodeGraphPanel'
+
+describe('primeira execução — mapa do código', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('explica quando o índice está desatualizado e oferece recalcular o impacto', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            state: 'stale',
+            graph: { nodes: 4, edges: 3, files: 2, lastUpdated: '2026-08-25T15:38:33.000Z' },
+            analysis: null,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    )
+
+    render(
+      <CodeGraphPanel
+        open
+        busy={() => false}
+        agentActivity={{ claude: 'Aguardando', codex: 'Aguardando' }}
+        onClose={() => {}}
+        onError={() => {}}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByText(/O índice está atrás das alterações atuais/)).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Atualizar grafo' })).toBeInTheDocument()
+  })
+})

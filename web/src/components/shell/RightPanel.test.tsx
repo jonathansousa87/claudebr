@@ -34,11 +34,32 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     expect(screen.getByText('Padrão')).toBeInTheDocument()
     expect(screen.getByText('GPT-5')).toBeInTheDocument()
     expect(screen.queryByText(/Conversa direta com o modelo/)).toBeNull()
+    expect(screen.getByText('Estado ao vivo indisponível.')).toBeInTheDocument()
   })
 
   it('em Planejamento mostra os cartões (participantes visíveis, opcionais)', () => {
     render(<RightPanel {...baseProps} mode="planning" />)
     expect(screen.getByText('RODADA')).toBeInTheDocument()
     expect(screen.getByText('Padrão')).toBeInTheDocument()
+  })
+
+  it('mantém quatro participantes e a décima rodada representados', () => {
+    render(
+      <RightPanel
+        {...baseProps}
+        mode="consensus"
+        round={10}
+        seats={[
+          { label: 'Cérebro', runtime: 'claude', access: 'opinion' },
+          { label: 'Participante 1', runtime: 'claude', access: 'repo' },
+          { label: 'Participante 2', runtime: 'codex', access: 'opinion' },
+          { label: 'Participante 3', runtime: 'claude', access: 'opinion' },
+          { label: 'Participante 4', runtime: 'codex', access: 'repo' },
+        ]}
+      />,
+    )
+    expect(screen.getByText('10 / 10')).toBeInTheDocument()
+    expect(document.querySelectorAll('.participant-card')).toHaveLength(5)
+    expect(screen.getByText('Participante 4')).toBeInTheDocument()
   })
 })

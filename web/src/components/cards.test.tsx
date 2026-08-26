@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { DebateRoundRow } from './cards'
+import { DebateRoundRow, PlanCard, TaskCostBanner } from './cards'
 import { groupDebateItems, type ConversationItem, type DebateMainItem } from '@/state/conversation'
 
 let id = 0
@@ -77,5 +77,26 @@ describe('DebateRoundRow — renderização lado a lado', () => {
     expect(row.querySelectorAll('.message-card')).toHaveLength(2)
     expect(screen.getByText(/Claude opina/)).toBeInTheDocument()
     expect(screen.getByText(/Codex opina/)).toBeInTheDocument()
+  })
+
+  it('mantém um plano de 8 mil caracteres inteiro dentro de uma área rolável', () => {
+    const text = 'passo '.repeat(1_334)
+    const { container } = render(
+      <PlanCard item={{ kind: 'plan', id: 99, agreed: true, round: 10, text }} />,
+    )
+    const plan = container.querySelector('.plan-card')!
+    const pre = plan.querySelector('pre')!
+    expect(pre.textContent).toBe(text)
+    expect(plan.classList.contains('plan-card')).toBe(true)
+  })
+})
+
+describe('primeira execução — custo por tarefa', () => {
+  it('nomeia a ausência do evento de custo sem inventar um valor', () => {
+    render(<TaskCostBanner />)
+    expect(screen.getByRole('complementary', { name: 'Custo por tarefa' })).toHaveTextContent(
+      'Custo por tarefa disponível a partir da próxima versão do servidor.',
+    )
+    expect(screen.getByRole('complementary', { name: 'Custo por tarefa' })).not.toHaveTextContent('US$ 0,00')
   })
 })

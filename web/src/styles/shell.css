@@ -494,3 +494,35 @@
   .mobile-only { display: inline-flex; }
 }
 .mobile-only { display: none; }
+
+@media (max-width: 820px) {
+  /* No celular a conversa nunca some; a orquestração vira uma gaveta acionada
+     pela barra superior, e só o botão dessa gaveta ocupa o espaço restante. */
+  .app-topbar {
+    gap: 6px;
+    padding: 7px 10px;
+    flex-wrap: wrap;
+  }
+  .topbar-crumb {
+    flex: 1 1 0;
+  }
+  .mode-group {
+    order: 3;
+    flex: 1 0 100%;
+  }
+  .mode-group-button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+  .topbar-metrics {
+    display: flex;
+    gap: 5px;
+    margin-left: 0;
+  }
+  .topbar-metrics > :not(.mobile-only) {
+    display: none;
+  }
+  .topbar-metrics .mobile-only {
+    display: inline-flex;
+  }
+}

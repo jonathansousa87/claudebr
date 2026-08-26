@@ -15,6 +15,7 @@ import {
   type StreamEvent,
 } from '@/state/conversation'
 import { readNdjson } from '@/lib/api'
+import { isTurnDisconnected, turnErrorMessage, TURN_INTERRUPTED_MESSAGE } from '@/lib/turn-status'
 import {
   effortKey,
   EMPTY_CATALOG,
@@ -55,6 +56,7 @@ import { CommandPalette } from '@/components/shell/CommandPalette'
 import { InteractionCard, type ReplyOutcome } from '@/components/InteractionCard'
 import { PromptLibraryPanel, EMPTY_SELECTION, type LibrarySelection } from '@/components/PromptLibrary'
 import { CodeGraphPanel } from '@/components/CodeGraphPanel'
+import { FirstRunWelcome } from '@/components/FirstRunWelcome'
 import type { LedgerEntry } from '@/components/Sidebar'
 import {
   ImpeccableModal,
@@ -157,6 +159,7 @@ export function App() {
   const optimisticRowId = useRef(-1)
   const codexModelsRef = useRef(codexModels)
   codexModelsRef.current = codexModels
+  const stopRequestedRef = useRef(false)
 
   const { following, scrollToBottom } = useConversationScroll(conversationRef)
 
@@ -491,6 +494,7 @@ export function App() {
   const sendPayload = useCallback(
     async (payload: TurnPayload) => {
       const isCompaction = /^\/compact(?:\s|$)/i.test(payload.prompt)
+      stopRequestedRef.current = false
       receivedTaskCost.current = false
       setTaskCost({ kind: 'hidden' })
       setBusy(true)
@@ -518,6 +522,7 @@ export function App() {
         dispatch({ type: 'compaction', phase: 'started' })
       }
 
+      let finalStatus = 'Pronto'
       try {
         const response = await fetch('/api/turn', {
           method: 'POST',
@@ -549,14 +554,18 @@ export function App() {
       } catch (error) {
         if (compactionInProgress.current)
           dispatch({ type: 'compaction', phase: 'failed', error: error instanceof Error ? error.message : String(error) })
-        addError(error instanceof Error ? error.message : String(error))
+        const message = turnErrorMessage(error)
+        finalStatus = isTurnDisconnected(error) ? 'Conexão interrompida · resposta parcial preservada' : 'Turno encerrado com erro'
+        addError(message)
       } finally {
+        const wasStopped = stopRequestedRef.current
         compactionInProgress.current = false
         dispatch({ type: '_expire-interactions' })
         setBusy(false)
-        setStatus('Pronto')
+        setStatus(wasStopped ? 'Execução interrompida · resposta parcial preservada' : finalStatus)
         updateAgentActivity('claude', 'Aguardando nova tarefa')
         updateAgentActivity('codex', 'Aguardando consenso')
+        stopRequestedRef.current = false
       }
     },
     [handleEvent, addError, nextOptimisticId, updateAgentActivity],
@@ -610,13 +619,17 @@ export function App() {
   )
 
   const handleStop = useCallback(async () => {
+    stopRequestedRef.current = true
+    setStatus('Solicitando interrupção…')
+    updateAgentActivity('claude', 'Interrupção solicitada')
+    dispatch({ type: 'notice', variant: 'warning', text: TURN_INTERRUPTED_MESSAGE })
     try {
       await fetch('/api/cancel', { method: 'POST' })
       dispatch({ type: '_expire-interactions', message: 'Execução interrompida.' })
     } catch (error) {
       addError(error instanceof Error ? error.message : String(error))
     }
-  }, [addError])
+  }, [addError, updateAgentActivity])
 
   // Ação do aviso de falha de provedor: foca a opção OmniRoute, sem trocar sozinho.
   useEffect(() => {
@@ -685,7 +698,10 @@ export function App() {
   useEffect(() => {
     const onChange = () => {
       setNarrow(mobileLayout.matches)
-      if (!mobileLayout.matches) setSidebarOpen(false)
+      if (!mobileLayout.matches) {
+        setSidebarOpen(false)
+        setRightDrawerOpen(false)
+      }
     }
     mobileLayout.addEventListener('change', onChange)
     return () => mobileLayout.removeEventListener('change', onChange)
@@ -717,7 +733,7 @@ export function App() {
     ? `Disponível · ${defaultCodexModel ? `${defaultCodexModel.displayName || defaultCodexModel.id} · padrão` : 'padrão'} · somente leitura`
     : codexStatus === 'checking'
       ? 'Verificando…'
-      : 'Indisponível'
+      : 'Indisponível · use Chat ou configure o Codex'
   const codexTitle = codexAvailable
     ? 'A mesma thread do Codex será retomada junto com a sessão do Claude.'
     : codexStatus === 'checking'
@@ -804,9 +820,13 @@ export function App() {
     }
   }
 
+  // Em tela estreita o painel direito é uma gaveta independente do colapso
+  // persistido do desktop; assim uma preferência antiga não abre uma gaveta vazia.
+  const desktopRightCollapsed = rightCollapsed && !narrow
+
   return (
     <div
-      className={`app-shell${leftCollapsed ? ' left-collapsed' : ''}${rightCollapsed ? ' right-collapsed' : ''}`}
+      className={`app-shell${leftCollapsed ? ' left-collapsed' : ''}${desktopRightCollapsed ? ' right-collapsed' : ''}`}
     >
       <div
         className="drawer-scrim"
@@ -887,31 +907,7 @@ export function App() {
             ref={conversationRef}
           >
             {showWelcome && (
-              <div className="welcome" id="welcome">
-                <div className="welcome-badge">MULTI-AGENT WORKSPACE</div>
-                <h2>Engenharia Colaborativa com Agentes</h2>
-                <p>
-                  Debata estratégias, valide com evidências de código e alcance consenso técnico entre Claude e
-                  Codex em português.
-                </p>
-                <div className="welcome-hints">
-                  <div className="hint-card">
-                    <span className="hint-num">01</span>
-                    <strong>Planejar &amp; Investigar</strong>
-                    <span>Analisa repositório, grafo de símbolos e impacto antes de tocar arquivos.</span>
-                  </div>
-                  <div className="hint-card">
-                    <span className="hint-num">02</span>
-                    <strong>Debate de Consenso</strong>
-                    <span>Claude e Codex refinam o plano em rodadas de convergência técnica.</span>
-                  </div>
-                  <div className="hint-card">
-                    <span className="hint-num">03</span>
-                    <strong>Implementar &amp; Provar</strong>
-                    <span>Execução econômica com validação estrita e revisão de diffs.</span>
-                  </div>
-                </div>
-              </div>
+              <FirstRunWelcome />
             )}
 
             {groupDebateItems(conversation.items).map(group => {
@@ -1054,15 +1050,17 @@ export function App() {
         </div>
       </main>
 
-      {rightCollapsed && (
+      {desktopRightCollapsed && (
         <div className="app-right-reopen" onClick={() => setRightCollapsed(false)} title="Expandir ( ] )">
           ‹
         </div>
       )}
       <aside
-        className={`app-right${narrow ? (rightDrawerOpen ? ' open' : '') : rightCollapsed ? '' : ' open'}`}
+        className={`app-right${narrow ? (rightDrawerOpen ? ' open' : '') : desktopRightCollapsed ? '' : ' open'}`}
+        aria-hidden={narrow && !rightDrawerOpen}
+        inert={narrow && !rightDrawerOpen}
       >
-        {!rightCollapsed && (
+        {!desktopRightCollapsed && (
           <button
             className="collapse-button collapse-button-right"
             type="button"

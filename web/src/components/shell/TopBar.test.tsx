@@ -67,4 +67,23 @@ describe('a barra superior (S1)', () => {
     expect(screen.getByRole('button', { name: 'Planejamento' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Consenso' })).toBeDisabled()
   })
+
+  it('explica o próximo passo quando o Codex não está disponível', () => {
+    render(
+      <TopBar
+        {...baseProps}
+        codexAvailable={false}
+        codexStatusLabel="Indisponível · use Chat ou configure o Codex"
+      />,
+    )
+    expect(screen.getByText('Indisponível · use Chat ou configure o Codex')).toBeInTheDocument()
+  })
+
+  it('expõe o painel de orquestração como gaveta acionável em telas estreitas', async () => {
+    const user = userEvent.setup()
+    const onToggleRightDrawer = vi.fn()
+    render(<TopBar {...baseProps} onToggleRightDrawer={onToggleRightDrawer} />)
+    await user.click(screen.getByRole('button', { name: 'Abrir orquestração' }))
+    expect(onToggleRightDrawer).toHaveBeenCalledOnce()
+  })
 })

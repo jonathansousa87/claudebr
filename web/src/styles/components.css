@@ -493,6 +493,7 @@
 
 /* ─── U4: fila de debate — posições da mesma rodada lado a lado ─────── */
 .debate-round-row {
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 10px;

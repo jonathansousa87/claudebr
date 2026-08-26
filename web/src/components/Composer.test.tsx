@@ -74,6 +74,31 @@ describe('composer — participantes', () => {
     expect(container.querySelector('#implementation-reviewer-select')).toBeNull()
   })
 
+  it('nomeia o estado sem participantes extras e explica a próxima ação', () => {
+    render(<Composer {...baseProps} seats={[]} />)
+    expect(
+      screen.getByText(
+        'Nenhum participante extra configurado. O cérebro principal conduz o turno sozinho; adicione um quando quiser outra perspectiva.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('explica como habilitar o OmniRoute quando o catálogo não tem modelos', () => {
+    const catalog: ProviderCatalog = {
+      groups: [
+        {
+          providerId: 'implementer',
+          providerLabel: 'OmniRoute',
+          ready: false,
+          issue: 'no-models',
+          options: [],
+        },
+      ],
+    }
+    render(<Composer {...baseProps} catalog={catalog} mode="chat" />)
+    expect(screen.getByText('Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.')).toBeInTheDocument()
+  })
+
   it('o corpo do turno leva identidade composta, modo e consenso coerentes', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn(async (_payload: TurnPayload) => {})

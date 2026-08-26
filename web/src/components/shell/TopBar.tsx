@@ -112,8 +112,12 @@ export function TopBar({
         <span className="topbar-sep" aria-hidden="true">·</span>
         <span className="topbar-metric metric-codex">
           <span className="meta-label">CODEX</span>
-          <span className="topbar-metric-value" style={!codexAvailable ? { color: 'var(--text-muted)' } : undefined}>
-            {codexStatusLabel.split(' · ')[0]}
+          <span
+            className="topbar-metric-value"
+            aria-label={codexStatusLabel}
+            style={!codexAvailable ? { color: 'var(--text-muted)' } : undefined}
+          >
+            {codexStatusLabel}
           </span>
         </span>
         <span className="topbar-sep" aria-hidden="true">·</span>

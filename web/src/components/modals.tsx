@@ -329,6 +329,12 @@ export function ProviderModelsModal({
         }
         onClose={onClose}
       />
+      {!localOptions.length && (
+        <div className="provider-model-empty" role="status">
+          <strong>Nenhum modelo do OmniRoute está registrado ainda.</strong>
+          <span>Adicione um identificador de rota e salve o registro para habilitá-lo.</span>
+        </div>
+      )}
       <div className="provider-model-list">
         {rows.map((row, index) => (
           <div className="provider-model-row" key={index}>

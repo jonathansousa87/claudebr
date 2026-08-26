@@ -286,18 +286,22 @@ export function Composer(props: Props) {
     return (
       <select id={id} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
         <option value="">Padrão do settings.json</option>
-        {options.map(({ group, options: groupOptions }) =>
-          groupOptions.length === 0 ? null : (
-            <optgroup
-              key={`${group.providerId}:${group.providerLabel}`}
-              label={
-                group.ready === false
-                  ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
-                  : group.providerLabel
-              }
-              disabled={group.ready === false}
-            >
-              {groupOptions.map(option => (
+        {options.map(({ group, options: groupOptions }) => (
+          <optgroup
+            key={`${group.providerId}:${group.providerLabel}`}
+            label={
+              group.ready === false
+                ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
+                : group.providerLabel
+            }
+            disabled={group.ready === false}
+          >
+            {groupOptions.length === 0 ? (
+              <option value={`__unavailable__${group.providerId}`} disabled>
+                Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.
+              </option>
+            ) : (
+              groupOptions.map(option => (
                 <option
                   key={option.modelId}
                   value={`${option.providerId}\u001f${option.modelId}`}
@@ -305,10 +309,10 @@ export function Composer(props: Props) {
                 >
                   {option.label || option.modelId}
                 </option>
-              ))}
-            </optgroup>
-          ),
-        )}
+              ))
+            )}
+          </optgroup>
+        ))}
       </select>
     )
   }
@@ -578,19 +582,26 @@ export function Composer(props: Props) {
             <legend>Quem debate o plano</legend>
             <div className="participant-list-container">
               <div className="participant-list" id="participant-list">
-                {seats.map((seat, index) => (
-                  <ParticipantRow
-                    key={index}
-                    seat={seat}
-                    index={index}
-                    options={options}
-                    catalog={catalog}
-                    codexModels={codexModels}
-                    disabled={!enabled}
-                    onChange={next => props.onSeatsChange(seats.map((item, itemIndex) => (itemIndex === index ? next : item)))}
-                    onRemove={() => props.onSeatsChange(seats.filter((_, itemIndex) => itemIndex !== index))}
-                  />
-                ))}
+                {seats.length === 0 ? (
+                  <p className="participant-list-empty" role="status">
+                    Nenhum participante extra configurado. O cérebro principal conduz o turno sozinho; adicione um
+                    quando quiser outra perspectiva.
+                  </p>
+                ) : (
+                  seats.map((seat, index) => (
+                    <ParticipantRow
+                      key={index}
+                      seat={seat}
+                      index={index}
+                      options={options}
+                      catalog={catalog}
+                      codexModels={codexModels}
+                      disabled={!enabled}
+                      onChange={next => props.onSeatsChange(seats.map((item, itemIndex) => (itemIndex === index ? next : item)))}
+                      onRemove={() => props.onSeatsChange(seats.filter((_, itemIndex) => itemIndex !== index))}
+                    />
+                  ))
+                )}
               </div>
               <div className="participant-footer-bar">
                 <button
@@ -709,25 +720,29 @@ function ParticipantRow({
           }}
         >
           <option value="">Nenhum</option>
-          {options.map(({ group, options: groupOptions }) =>
-            groupOptions.length === 0 ? null : (
-              <optgroup
-                key={`${group.providerId}:${group.providerLabel}`}
-                label={
-                  group.ready === false
-                    ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
-                    : group.providerLabel
-                }
-                disabled={group.ready === false}
-              >
-                {groupOptions.map(option => (
+          {options.map(({ group, options: groupOptions }) => (
+            <optgroup
+              key={`${group.providerId}:${group.providerLabel}`}
+              label={
+                group.ready === false
+                  ? `${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`
+                  : group.providerLabel
+              }
+              disabled={group.ready === false}
+            >
+              {groupOptions.length === 0 ? (
+                <option value={`__unavailable__${group.providerId}`} disabled>
+                  Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.
+                </option>
+              ) : (
+                groupOptions.map(option => (
                   <option key={option.modelId} value={`${option.providerId}\u001f${option.modelId}`}>
                     {option.label || option.modelId}
                   </option>
-                ))}
-              </optgroup>
-            ),
-          )}
+                ))
+              )}
+            </optgroup>
+          ))}
         </select>
       </label>
 

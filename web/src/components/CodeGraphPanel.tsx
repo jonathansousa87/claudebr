@@ -214,6 +214,11 @@ export function CodeGraphPanel({
                 </button>
               )}
             </div>
+            {snapshot.state === 'stale' && (
+              <p className="graph-stale-note">
+                O índice está atrás das alterações atuais. Atualize o grafo antes de usar o raio de impacto.
+              </p>
+            )}
             <dl className="graph-metrics">
               <div>
                 <dt>Nós</dt>
