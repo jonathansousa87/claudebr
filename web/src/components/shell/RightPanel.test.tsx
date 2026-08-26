@@ -120,6 +120,7 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     )
     expect(document.querySelector('.orchestration-beam')).not.toBeNull()
     expect(document.querySelector('.orchestration-circuit')).not.toBeNull()
+    expect(document.querySelector('.orchestration-circuit-scroll')).toHaveClass('max-w-full', 'overflow-x-auto')
   })
 
   it('não liga efeitos visuais enquanto o evento participant_status não está disponível', () => {

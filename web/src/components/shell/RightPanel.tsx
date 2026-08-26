@@ -114,7 +114,9 @@ function OrchestrationPane({
   return (
     <div>
       {!chat && liveAvailable && visibleSeats.length > 0 && (
-        <TurnCircuit seats={visibleSeats} statuses={statuses} />
+        <div className="orchestration-circuit-scroll max-w-full overflow-x-auto">
+          <TurnCircuit seats={visibleSeats} statuses={statuses} />
+        </div>
       )}
       <dl className="orchestration-meta grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 py-2.5 pb-1 text-[13px] text-ink-muted">
         {!chat && (
