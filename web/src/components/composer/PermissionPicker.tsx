@@ -9,13 +9,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { FieldDescription } from '@/components/ui/field'
-import { cn } from '@/lib/utils'
+import { COMPOSER_TRIGGER_CLASS } from './types'
 
 export const PERMISSION_MODE_LABELS: Record<string, string> = {
-  default: '⏵ Manual',
-  acceptEdits: '⏵⏵ Aceitar edições',
-  plan: '⏸ Só planejar (SDK)',
-  auto: '⏵⏵ Automático',
+  default: 'Manual',
+  acceptEdits: 'Aceitar edições',
+  plan: 'Só planejar (SDK)',
+  auto: 'Automático',
 }
 
 const PERMISSION_MODE_DESCRIPTIONS: Record<string, string> = {
@@ -45,37 +45,37 @@ export function PermissionPicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          disabled={disabled}
-          className={cn(
-            'inline-flex h-9 items-center gap-1.5 border border-line-strong bg-transparent px-3 text-sm text-ink-primary shadow-sm hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-50',
-          )}
-        >
+        <button type="button" disabled={disabled} className={COMPOSER_TRIGGER_CLASS}>
           <span>{PERMISSION_MODE_LABELS[permissionMode] ?? permissionMode}</span>
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-80">
-        <DropdownMenuLabel>Permissão</DropdownMenuLabel>
+      <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuLabel className="text-xs">Permissão</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={permissionMode} onValueChange={onPermissionModeChange}>
           {Object.entries(PERMISSION_MODE_LABELS).map(([value, label]) => (
-            <DropdownMenuRadioItem key={value} value={value} className="flex-col items-start gap-0.5 py-2">
-              <span className="text-sm font-medium">{label}</span>
-              <FieldDescription>{PERMISSION_MODE_DESCRIPTIONS[value]}</FieldDescription>
+            <DropdownMenuRadioItem key={value} value={value} className="flex-col items-start gap-0 py-1.5">
+              <span className="text-sm">{label}</span>
+              <FieldDescription className="text-xs leading-snug text-ink-muted">
+                {PERMISSION_MODE_DESCRIPTIONS[value]}
+              </FieldDescription>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
         {showGroundProof && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>Prova do plano</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs">Prova do plano</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={groundProof}
               onValueChange={value => onGroundProofChange(value as 'off' | 'on')}
             >
-              <DropdownMenuRadioItem value="off">Não executar</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="on">Executar antes de fechar</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="off" className="py-1.5 text-sm">
+                Não executar
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="on" className="py-1.5 text-sm">
+                Executar antes de fechar
+              </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
           </>
         )}

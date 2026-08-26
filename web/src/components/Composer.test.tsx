@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render as rtlRender, screen } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -6,6 +7,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { Composer, MAX_PARTICIPANTS, type ParticipantSeat, type TurnPayload } from './Composer'
 import { EMPTY_SELECTION, type LibrarySelection } from './PromptLibrary'
 import { EMPTY_CATALOG, type ProviderCatalog } from '@/lib/models'
+import { TooltipProvider } from '@/components/ui/tooltip'
+
+/** O botão Enviar vive dentro de Tooltip (M4.2); precisa do provider. */
+function render(ui: ReactElement) {
+  return rtlRender(<TooltipProvider>{ui}</TooltipProvider>)
+}
 
 const baseProps = {
   busy: false,
@@ -71,7 +78,7 @@ describe('composer — participantes', () => {
     const user = userEvent.setup()
     render(<Composer {...baseProps} mode="chat" />)
     expect(screen.queryByRole('button', { name: /participante/ })).toBeNull()
-    await user.click(screen.getByText('⏵ Manual'))
+    await user.click(screen.getByText('Manual'))
     expect(screen.queryByText('Prova do plano')).toBeNull()
   })
 
@@ -88,9 +95,7 @@ describe('composer — participantes', () => {
     render(<Composer {...baseProps} seats={[]} />)
     await openParticipants(user)
     expect(
-      screen.getByText(
-        'Nenhum participante extra configurado. O cérebro principal conduz o turno sozinho; adicione um quando quiser outra perspectiva.',
-      ),
+      screen.getByText('Nenhum participante extra configurado. Adicione um quando quiser outra perspectiva.'),
     ).toBeInTheDocument()
   })
 
@@ -173,24 +178,27 @@ describe('composer — participantes', () => {
   })
 })
 
-describe('composer — modo (M4.1)', () => {
-  it('os três modos são botões pressionáveis, nunca um <select>', async () => {
+describe('composer — modo (M4.2)', () => {
+  it('o modo é um seletor único, igual aos outros do composer — nunca um <select>', async () => {
     const user = userEvent.setup()
     const onModeChange = vi.fn()
     render(<Composer {...baseProps} onModeChange={onModeChange} />)
-    for (const label of ['Chat', 'Planejamento', 'Consenso']) {
-      expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
-    }
     expect(screen.queryByRole('combobox', { name: /modo/i })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Consenso' }).getAttribute('aria-pressed')).toBe('true')
-    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    await user.click(screen.getByRole('button', { name: 'Consenso' }))
+    for (const label of ['Chat', 'Planejamento', 'Consenso']) {
+      expect(screen.getByRole('menuitemradio', { name: label })).toBeInTheDocument()
+    }
+    expect(screen.getByRole('menuitemradio', { name: 'Consenso' }).getAttribute('aria-checked')).toBe('true')
+    await user.click(screen.getByRole('menuitemradio', { name: 'Chat' }))
     expect(onModeChange).toHaveBeenCalledWith('chat')
   })
 
-  it('com o Codex indisponível, Planejamento e Consenso ficam desabilitados', () => {
+  it('com o Codex indisponível, Planejamento e Consenso ficam desabilitados', async () => {
+    const user = userEvent.setup()
     render(<Composer {...baseProps} codexAvailable={false} />)
-    expect(screen.getByRole('button', { name: 'Chat' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Planejamento' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Consenso' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Consenso' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Chat' })).not.toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('menuitemradio', { name: 'Planejamento' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('menuitemradio', { name: 'Consenso' })).toHaveAttribute('aria-disabled', 'true')
   })
 })

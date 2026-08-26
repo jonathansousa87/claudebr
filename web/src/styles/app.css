@@ -1622,14 +1622,6 @@ button {
   cursor: default;
 }
 
-/* Actions Row */
-.composer-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
 .attach-button {
   display: inline-flex;
   align-items: center;
@@ -1655,31 +1647,19 @@ button {
   line-height: 1;
 }
 
-.composer-hint {
-  font-size: 12px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.composer-hint strong {
-  color: var(--text-secondary);
-}
-
-#billing-hint.billing-gateway {
-  color: var(--accent-hover);
-}
-
+/* Enviar — ícone só, redondo, igual ao padrão de outras plataformas de chat
+   (M4.2); texto de dica/cobrança que ficava ao lado virou tooltip. */
 .send-button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 13px;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: 999px;
   color: #fff;
   background: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
   transition: background 0.15s ease;
 }
 
@@ -1697,11 +1677,6 @@ button {
 }
 .send-button.stop-button:hover {
   background: #e11d48;
-}
-
-.send-icon {
-  font-size: 13px;
-  font-weight: 800;
 }
 
 /* Participants Section */

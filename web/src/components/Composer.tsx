@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, Square } from 'lucide-react'
 import { parseIdentity, providerLabelOf, type CodexModel, type ProviderCatalog } from '@/lib/models'
 import { TaskCostBanner, type TaskCostEvent } from './cards'
-import { Button } from '@/components/ui/button'
-import { ButtonGroup } from '@/components/ui/button-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ModeDropdown } from './composer/ModeDropdown'
 import { ModelPicker } from './composer/ModelPicker'
 import { PermissionPicker } from './composer/PermissionPicker'
 import { ParticipantsPopover } from './composer/ParticipantsPopover'
@@ -22,12 +23,6 @@ export type TaskCostState =
 import type { LibrarySelection } from './PromptLibrary'
 
 export type Mode = 'chat' | 'planning' | 'consensus'
-
-const MODES: Array<{ value: Mode; label: string }> = [
-  { value: 'chat', label: 'Chat' },
-  { value: 'planning', label: 'Planejamento' },
-  { value: 'consensus', label: 'Consenso' },
-]
 
 export { MAX_PARTICIPANTS, type ParticipantSeat }
 
@@ -268,26 +263,8 @@ export function Composer(props: Props) {
         </div>
 
         <div className="composer-controls-bar">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Modo é escolha por turno, mora aqui — não é config do produto (M4.1). */}
-            <ButtonGroup role="group" aria-label="Modo">
-              {MODES.map(({ value, label }) => (
-                <Button
-                  key={value}
-                  type="button"
-                  variant={mode === value ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={mode === value}
-                  disabled={!codexAvailable && value !== 'chat'}
-                  title={!codexAvailable && value !== 'chat' ? 'Codex indisponível · use Chat' : undefined}
-                  onClick={() => props.onModeChange(value)}
-                >
-                  {label}
-                </Button>
-              ))}
-            </ButtonGroup>
-
-            <ButtonGroup>
+          <div className="flex flex-wrap items-center gap-1">
+            <ModeDropdown mode={mode} codexAvailable={codexAvailable} onModeChange={props.onModeChange} />
             <ModelPicker
               catalog={catalog}
               models={models}
@@ -324,10 +301,7 @@ export function Composer(props: Props) {
                 }}
               />
             )}
-            </ButtonGroup>
-          </div>
 
-          <div className="composer-actions">
             <button
               className="attach-button prompt-library-button"
               id="prompt-library-button"
@@ -366,37 +340,35 @@ export function Composer(props: Props) {
                 if (fileInputRef.current) fileInputRef.current.value = ''
               }}
             />
-
-            <span className="composer-hint">
-              Enter envia · Shift+Enter quebra linha ·{' '}
-              <strong id="billing-hint">{`Cobrança: ${providerLabelOf(catalog, identity.providerId || 'primary')}`}</strong>
-            </span>
-
-            {busy ? (
-              <button
-                className="send-button stop-button"
-                id="send-button"
-                type="button"
-                aria-label="Parar"
-                onClick={event => {
-                  event.preventDefault()
-                  void props.onStop()
-                }}
-              >
-                <span>Parar</span>
-                <span aria-hidden="true" className="stop-icon">
-                  ■
-                </span>
-              </button>
-            ) : (
-              <button className="send-button" id="send-button" type="submit" aria-label="Enviar">
-                <span>Enviar</span>
-                <span aria-hidden="true" className="send-icon">
-                  ↑
-                </span>
-              </button>
-            )}
           </div>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {busy ? (
+                <button
+                  className="send-button stop-button"
+                  id="send-button"
+                  type="button"
+                  aria-label="Parar"
+                  onClick={event => {
+                    event.preventDefault()
+                    void props.onStop()
+                  }}
+                >
+                  <Square aria-hidden="true" className="size-3" fill="currentColor" />
+                </button>
+              ) : (
+                <button className="send-button" id="send-button" type="submit" aria-label="Enviar">
+                  <ArrowUp aria-hidden="true" className="size-4" />
+                </button>
+              )}
+            </TooltipTrigger>
+            <TooltipContent>
+              {busy
+                ? 'Parar'
+                : `Enter envia · Shift+Enter quebra linha · Cobrança: ${providerLabelOf(catalog, identity.providerId || 'primary')}`}
+            </TooltipContent>
+          </Tooltip>
         </div>
       </form>
     </footer>

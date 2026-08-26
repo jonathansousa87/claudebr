@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render as rtlRender, screen } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,6 +8,12 @@ import { Composer } from './Composer'
 import { EMPTY_SELECTION, PromptLibraryPanel, type LibrarySelection } from './PromptLibrary'
 import { MOCK_SKILLS, SKILL_STAGES } from '@/data/prompts'
 import { EMPTY_CATALOG } from '@/lib/models'
+import { TooltipProvider } from '@/components/ui/tooltip'
+
+/** O botão Enviar do Composer vive dentro de Tooltip (M4.2); precisa do provider. */
+function render(ui: ReactElement) {
+  return rtlRender(<TooltipProvider>{ui}</TooltipProvider>)
+}
 
 const baseComposerProps = {
   busy: false,
@@ -18,6 +25,7 @@ const baseComposerProps = {
   effort: '',
   permissionMode: 'default',
   mode: 'chat' as const,
+  onModeChange: () => {},
   seats: [],
   groundProof: 'off' as const,
   libraryOpen: true,

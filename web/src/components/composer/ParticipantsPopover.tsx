@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ModelPicker } from './ModelPicker'
-import { MAX_PARTICIPANTS, type ParticipantSeat } from './types'
+import { COMPOSER_TRIGGER_CLASS, MAX_PARTICIPANTS, type ParticipantSeat } from './types'
 import {
   EFFORT_LABELS,
   effortKey,
@@ -176,31 +176,25 @@ export function ParticipantsPopover({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          disabled={disabled}
-          className="inline-flex h-9 items-center gap-1.5 border border-line-strong bg-transparent px-3 text-sm text-ink-primary shadow-sm hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-50"
-        >
-          <span aria-hidden="true">◆</span>
+        <button type="button" disabled={disabled} className={COMPOSER_TRIGGER_CLASS}>
           <span>{seats.length} participante{seats.length === 1 ? '' : 's'}</span>
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-96">
+      <PopoverContent align="start" className="w-80 p-3">
         <div className="mb-2 flex items-center justify-between">
-          <PopoverTitle>Quem debate o plano</PopoverTitle>
+          <PopoverTitle className="text-sm">Quem debate o plano</PopoverTitle>
           <span className="text-xs text-muted-foreground">
             {seats.length} de {MAX_PARTICIPANTS}
           </span>
         </div>
 
         {seats.length === 0 ? (
-          <Empty className="gap-3 border-none p-0 py-4">
-            <EmptyHeader className="gap-1.5">
+          <Empty className="gap-2 border-none p-0 py-2">
+            <EmptyHeader className="gap-1">
               <EmptyTitle className="text-sm">Só o cérebro conduz este turno.</EmptyTitle>
-              <EmptyDescription>
-                Nenhum participante extra configurado. O cérebro principal conduz o turno sozinho; adicione um
-                quando quiser outra perspectiva.
+              <EmptyDescription className="text-xs leading-snug">
+                Nenhum participante extra configurado. Adicione um quando quiser outra perspectiva.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -268,27 +262,26 @@ export function ParticipantsPopover({
           </ItemGroup>
         )}
 
-        <div className="mt-2 flex flex-col gap-2">
+        <div className="mt-2 flex flex-col gap-1.5">
           <button
             type="button"
-            className="w-fit rounded-md border border-dashed border-line-strong px-3 py-1.5 text-sm text-ink-secondary hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-50"
+            className="w-fit rounded-md border border-dashed border-line-strong px-2.5 py-1 text-xs text-ink-secondary hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-50"
             disabled={disabled || seats.length >= MAX_PARTICIPANTS}
             onClick={addSeat}
           >
             ＋ Adicionar participante
           </button>
-          <p className="text-xs text-ink-muted">
-            Quem <strong className="text-ink-secondary">opina</strong> julga pelo texto que recebeu. Quem{' '}
-            <strong className="text-ink-secondary">lê o código</strong> abre o projeto — traz evidência melhor e
-            custa mais.
+          <p className="text-xs leading-snug text-ink-muted">
+            Quem <strong className="text-ink-secondary">opina</strong> julga pelo texto; quem{' '}
+            <strong className="text-ink-secondary">lê o código</strong> abre o projeto e custa mais.
           </p>
         </div>
 
         {showReviewer && (
           <>
-            <ItemSeparator className="my-3" />
+            <ItemSeparator className="my-2" />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm text-ink-secondary">Revisa o que foi implementado</span>
+              <span className="text-xs text-ink-secondary">Revisa o que foi implementado</span>
               <ReviewerDropdown
                 value={implementationReviewer}
                 options={reviewerOptions}

@@ -19,6 +19,7 @@ import {
   type CodexModel,
   type ProviderCatalog,
 } from '@/lib/models'
+import { COMPOSER_TRIGGER_CLASS } from './types'
 
 type Props = {
   catalog: ProviderCatalog
@@ -116,12 +117,8 @@ export function ModelPicker({
         <button
           type="button"
           disabled={disabled}
-          className={cn(
-            'inline-flex h-9 items-center gap-1.5 border border-line-strong bg-transparent px-3 text-sm text-ink-primary shadow-sm hover:bg-surface-hover disabled:pointer-events-none disabled:opacity-50',
-            triggerClassName,
-          )}
+          className={cn(COMPOSER_TRIGGER_CLASS, triggerClassName)}
         >
-          <span aria-hidden="true">◈</span>
           <span className="max-w-40 truncate">{selectedLabel}</span>
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
