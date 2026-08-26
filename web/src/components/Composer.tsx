@@ -26,6 +26,27 @@ export type Mode = 'chat' | 'planning' | 'consensus'
 
 export { MAX_PARTICIPANTS, type ParticipantSeat }
 
+export type CommandEntry = {
+  name: string
+  description?: string
+  argumentHint?: string
+}
+
+type SlashCommandMatch = {
+  start: number
+  end: number
+  query: string
+}
+
+function findSlashCommand(value: string): SlashCommandMatch | null {
+  const match = /(?:^|\s)\/([^\s]*)$/.exec(value)
+  if (!match || match.index === undefined) return null
+
+  const query = match[1] ?? ''
+  const start = match.index + match[0].indexOf('/')
+  return { start, end: start + query.length + 1, query }
+}
+
 export type TurnPayload = {
   prompt: string
   instructions: Array<{ title: string; prompt: string }>
@@ -49,6 +70,7 @@ type Props = {
   busy: boolean
   codexAvailable: boolean
   catalog: ProviderCatalog
+  commands?: CommandEntry[]
   models: Array<{ value: string; displayName?: string }>
   codexModels: CodexModel[]
   selectedModelValue: string
@@ -99,15 +121,48 @@ export function Composer(props: Props) {
   const [dragging, setDragging] = useState(false)
   const [reviewerOptions, setReviewerOptions] = useState<CodexModel[]>(codexModels)
   const [participantError, setParticipantError] = useState('')
+  const [commandMenuDismissed, setCommandMenuDismissed] = useState(false)
+  const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(0)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const commandSelectionRef = useRef<number | null>(null)
 
   useEffect(() => setReviewerOptions(codexModels), [codexModels])
 
   const { seats } = props
 
   const identity = useMemo(() => parseIdentity(selectedModelValue), [selectedModelValue])
+  const slashCommand = findSlashCommand(prompt)
+  const slashQuery = slashCommand?.query ?? null
+  const filteredCommands = useMemo(() => {
+    if (slashQuery === null) return []
+    const query = slashQuery.toLowerCase()
+    return (props.commands ?? []).filter(command =>
+      [command.name, command.description, command.argumentHint]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(query),
+    )
+  }, [props.commands, slashQuery])
+  const commandMenuOpen = slashCommand !== null && !commandMenuDismissed
   const enabled = !busy && codexAvailable && mode !== 'chat'
+
+  useEffect(() => {
+    setHighlightedCommandIndex(0)
+  }, [slashQuery])
+
+  useEffect(() => {
+    setHighlightedCommandIndex(current => Math.min(current, Math.max(filteredCommands.length - 1, 0)))
+  }, [filteredCommands.length])
+
+  useEffect(() => {
+    const caret = commandSelectionRef.current
+    if (caret === null || !textareaRef.current) return
+    textareaRef.current.focus()
+    textareaRef.current.setSelectionRange(caret, caret)
+    commandSelectionRef.current = null
+  }, [prompt])
 
   function addFiles(files: Iterable<File>) {
     setAttachments(current => {
@@ -194,6 +249,18 @@ export function Composer(props: Props) {
     await props.onSubmit(payload)
   }
 
+  function selectCommand(command: CommandEntry) {
+    const match = findSlashCommand(prompt)
+    if (!match) return
+
+    const before = prompt.slice(0, match.start)
+    const after = prompt.slice(match.end)
+    const nextPrompt = `${before}/${command.name} ${after}`
+    commandSelectionRef.current = before.length + command.name.length + 2
+    setPrompt(nextPrompt)
+    setCommandMenuDismissed(true)
+  }
+
   const showParticipants = mode !== 'chat'
   const showGroundProof = mode !== 'chat'
   const showReviewer = mode !== 'chat' && mode !== 'planning'
@@ -255,10 +322,40 @@ export function Composer(props: Props) {
             value={prompt}
             onChange={event => {
               setPrompt(event.target.value)
+              setCommandMenuDismissed(false)
+              setHighlightedCommandIndex(0)
               event.target.style.height = 'auto'
               event.target.style.height = `${Math.min(event.target.scrollHeight, 180)}px`
             }}
+            onFocus={() => setCommandMenuDismissed(false)}
+            onBlur={event => {
+              const nextTarget = event.relatedTarget
+              if (nextTarget && event.currentTarget.parentElement?.contains(nextTarget as Node)) return
+              setCommandMenuDismissed(true)
+            }}
             onKeyDown={event => {
+              if (commandMenuOpen && event.key === 'Escape') {
+                event.preventDefault()
+                setCommandMenuDismissed(true)
+                return
+              }
+              if (commandMenuOpen && filteredCommands.length > 0) {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  setHighlightedCommandIndex(current => (current + 1) % filteredCommands.length)
+                  return
+                }
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  setHighlightedCommandIndex(current => (current - 1 + filteredCommands.length) % filteredCommands.length)
+                  return
+                }
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  selectCommand(filteredCommands[highlightedCommandIndex] ?? filteredCommands[0]!)
+                  return
+                }
+              }
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
                 void submit()
@@ -272,7 +369,42 @@ export function Composer(props: Props) {
               event.preventDefault()
               addFiles(images)
             }}
+            aria-controls={commandMenuOpen ? 'slash-command-menu' : undefined}
+            aria-expanded={commandMenuOpen ? true : undefined}
+            aria-haspopup={commandMenuOpen ? 'listbox' : undefined}
+            aria-activedescendant={commandMenuOpen && filteredCommands.length > 0 ? `slash-command-${highlightedCommandIndex}` : undefined}
           />
+          {commandMenuOpen && (
+            <div
+              className="slash-command-menu absolute inset-x-3.5 bottom-full z-30 mb-2 overflow-hidden rounded-md border border-line-strong bg-surface shadow-panel"
+              id="slash-command-menu"
+              role="listbox"
+              aria-label="Comandos"
+            >
+              {filteredCommands.length > 0 ? (
+                <div className="max-h-64 overflow-y-auto p-1">
+                  {filteredCommands.map((command, index) => (
+                    <button
+                      className={`slash-command-item flex w-full items-center gap-2 rounded-sm px-2.5 py-2 text-left text-xs text-ink-secondary transition-colors hover:bg-surface-hover hover:text-ink-primary${index === highlightedCommandIndex ? ' bg-surface-active text-ink-primary' : ''}`}
+                      id={`slash-command-${index}`}
+                      key={command.name}
+                      type="button"
+                      role="option"
+                      aria-selected={index === highlightedCommandIndex}
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => selectCommand(command)}
+                    >
+                      <span className="shrink-0 font-mono text-[12px]">/{command.name}</span>
+                      {command.description && <span className="min-w-0 flex-1 truncate text-ink-muted">{command.description}</span>}
+                      {command.argumentHint && <span className="shrink-0 font-mono text-[11px] text-ink-muted">{command.argumentHint}</span>}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="px-3 py-2.5 text-xs text-ink-muted">Nenhum comando encontrado.</p>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="composer-controls-bar flex flex-wrap items-center justify-between gap-2 rounded-b-[inherit] border-t border-line bg-canvas px-3 py-2 max-[820px]:flex-col max-[820px]:items-stretch">

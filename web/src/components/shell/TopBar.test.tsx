@@ -24,11 +24,16 @@ const baseProps = {
   liveCostUsd: null,
   contextTokens: null,
   onOpenSessions: () => {},
-  onOpenPalette: () => {},
   onToggleRightDrawer: () => {},
 }
 
 describe('a barra superior (S1)', () => {
+  it('não exibe um botão separado para comandos', () => {
+    render(<TopBar {...baseProps} />)
+
+    expect(screen.queryByRole('button', { name: 'Abrir paleta de comandos' })).toBeNull()
+  })
+
   it('distribui identidade, métricas e runtime em grupos equilibrados', () => {
     const { container } = render(<TopBar {...baseProps} />)
 

@@ -3,7 +3,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { shortenPath } from '@/lib/format'
 
 /**
- * S1 — barra superior (U2). Projeto/sessão, modelo ativo e ⌘K. Custo ao vivo
+ * S1 — barra superior (U2). Projeto/sessão e modelo ativo. Custo ao vivo
  * e janela de contexto moram aqui, sempre visíveis — é o dado mais caro do
  * produto, não mora em modal. O seletor de modo (Chat/Planejamento/Consenso)
  * mora no composer (M4.1): é uma escolha por turno, não do produto inteiro.
@@ -20,7 +20,6 @@ export function TopBar({
   liveCostUsd,
   contextTokens,
   onOpenSessions,
-  onOpenPalette,
   onToggleRightDrawer,
 }: {
   workingDirectory: string
@@ -34,7 +33,6 @@ export function TopBar({
   liveCostUsd: number | null
   contextTokens: number | null
   onOpenSessions: () => void
-  onOpenPalette: () => void
   onToggleRightDrawer: () => void
 }) {
   return (
@@ -130,9 +128,6 @@ export function TopBar({
           <span className="meta-label text-xs font-bold tracking-[0.1em] text-ink-muted">MODELO</span>
           <span className="topbar-metric-value max-w-50 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[13px] tabular-nums text-ink-primary">{nextTurnLabel}</span>
         </span>
-        <button className="kbd-hint inline-flex items-center gap-1 rounded-sm border border-line-strong bg-surface px-2.5 py-1 font-mono text-xs text-ink-muted hover:text-ink-primary max-[820px]:hidden" type="button" onClick={onOpenPalette} aria-label="Abrir paleta de comandos">
-          <span aria-hidden="true">⌘</span>K
-        </button>
         <button
           className="kbd-hint mobile-only hidden items-center gap-1 rounded-sm border border-line-strong bg-surface px-2.5 py-1 font-mono text-xs text-ink-muted hover:text-ink-primary max-[820px]:inline-flex"
           type="button"

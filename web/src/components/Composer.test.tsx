@@ -60,6 +60,44 @@ async function openParticipants(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: /participante/ }))
 }
 
+describe('composer — comandos slash', () => {
+  const commands = [
+    { name: 'compact', description: 'Resume a sessão.' },
+    { name: 'context', description: 'Mostra o uso do contexto.' },
+  ]
+
+  it('lista e filtra comandos ao digitar / sem enviar a mensagem', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    render(<Composer {...baseProps} commands={commands} onSubmit={onSubmit} />)
+    const textarea = screen.getByLabelText('Mensagem ou instrução técnica')
+
+    await user.type(textarea, '/cont')
+
+    expect(screen.getByRole('listbox', { name: 'Comandos' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /\/context/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /\/compact/ })).toBeNull()
+
+    await user.keyboard('{Enter}')
+
+    expect(textarea).toHaveValue('/context ')
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.queryByRole('listbox', { name: 'Comandos' })).toBeNull()
+  })
+
+  it('navega pela lista e seleciona o comando mantendo o foco no composer', async () => {
+    const user = userEvent.setup()
+    render(<Composer {...baseProps} commands={commands} />)
+    const textarea = screen.getByLabelText('Mensagem ou instrução técnica')
+
+    await user.type(textarea, '/')
+    await user.keyboard('{ArrowDown}{Enter}')
+
+    expect(textarea).toHaveValue('/context ')
+    expect(document.activeElement).toBe(textarea)
+  })
+})
+
 describe('composer — participantes', () => {
   it('o primeiro assento nasce "Lê o código" e o segundo "Opina"', async () => {
     const user = userEvent.setup()

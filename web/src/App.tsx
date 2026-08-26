@@ -932,7 +932,6 @@ export function App() {
         liveCostUsd={liveMetrics.costUsd}
         contextTokens={liveMetrics.contextTokens}
         onOpenSessions={() => setModal('sessions')}
-        onOpenPalette={() => setPaletteOpen(true)}
         onToggleRightDrawer={() => setRightDrawerOpen(open => !open)}
       />
       <main className="app-center row-start-2 flex min-w-0 min-h-0 flex-col overflow-hidden">
@@ -1039,6 +1038,7 @@ export function App() {
             taskCost={taskCost}
             codexAvailable={codexAvailable}
             catalog={catalog}
+            commands={commands}
             models={models}
             codexModels={codexModels}
             selectedModelValue={selectedModelValue}
