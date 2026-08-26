@@ -26,6 +26,24 @@ globalThis.IntersectionObserver =
     }
   } as unknown as typeof IntersectionObserver)
 
+if (!window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: (media: string): MediaQueryList => ({
+      media,
+      matches: false,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return false
+      },
+    }),
+  })
+}
+
 // O jsdom não implementa scrollTo nem layout real; o hook de rolagem depende de
 // alturas. Preenchemos valores estáveis que os testes podem sobrescrever.
 Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {

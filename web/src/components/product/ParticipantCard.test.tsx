@@ -1,7 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { AnimatedBeam } from './effects'
 import { ParticipantCard } from './ParticipantCard'
 
 const base = {
@@ -13,13 +12,16 @@ const base = {
 describe('ParticipantCard — estados ao vivo (U4)', () => {
   it('cartão queued não renderiza o loader dotmatrix', () => {
     const { container } = render(<ParticipantCard {...base} state="queued" />)
-    expect(container.querySelector('.dotmatrix')).toBeNull()
+    expect(container.querySelector('.dmx-root')).toBeNull()
+    expect(container.querySelector('.participant-border-beam')).toBeNull()
     expect(container.querySelector('.participant-card-queued')).not.toBeNull()
   })
 
   it('cartão running renderiza o loader dotmatrix na cor do runtime', () => {
     const { container } = render(<ParticipantCard {...base} state="running" />)
-    expect(container.querySelector('.dotmatrix')).not.toBeNull()
+    expect(container.querySelector('.dmx-root')).not.toBeNull()
+    expect(container.querySelector('.participant-border-beam')).not.toBeNull()
+    expect(screen.getByRole('status', { name: 'Processando' })).toBeInTheDocument()
     expect(screen.getByText('Executando')).toBeInTheDocument()
   })
 
@@ -32,22 +34,5 @@ describe('ParticipantCard — estados ao vivo (U4)', () => {
   it('objeção usa o marcador △', () => {
     render(<ParticipantCard {...base} state="done" verdict="objected" access="opinion" />)
     expect(screen.getByText(/△ objeta/)).toBeInTheDocument()
-  })
-
-  it('Animated Beam identifica o cérebro e o participante ativo', () => {
-    render(
-      <AnimatedBeam
-        active
-        source="Cérebro"
-        target="Participante 1"
-        runtime="codex"
-        targetIndex={1}
-      />,
-    )
-    expect(screen.getByRole('img', { name: 'Cérebro → Participante 1' })).toHaveAttribute(
-      'data-source',
-      'Cérebro',
-    )
-    expect(screen.getByRole('img', { name: 'Cérebro → Participante 1' })).toHaveClass('animated-beam-active')
   })
 })

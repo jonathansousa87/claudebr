@@ -1,5 +1,8 @@
+import { forwardRef } from 'react'
+
+import { BorderBeam } from '@/components/ui/border-beam'
+import { DotmSquare3 } from '@/components/ui/dotm-square-3'
 import { cn } from '@/lib/utils'
-import { DotMatrixLoader } from './effects'
 
 /**
  * Separador de rodada (padrão componentry — circuit board): marca onde uma
@@ -45,29 +48,41 @@ export type ParticipantState = 'queued' | 'running' | 'done'
  * queued é apagado com ponto oco, running acende borda + loader na cor do
  * runtime, done mostra ponto cheio e a contagem de evidências ou objeções.
  */
-export function ParticipantCard({
-  label,
-  runtime,
-  access,
-  state,
-  verdict,
-  evidence = 0,
-}: {
+export type ParticipantCardProps = {
   label: string
   runtime: 'claude' | 'codex'
   access: 'opinion' | 'repo'
   state: ParticipantState
   verdict?: 'agreed' | 'objected'
   evidence?: number
-}) {
+}
+
+export const ParticipantCard = forwardRef<HTMLDivElement, ParticipantCardProps>(function ParticipantCard({
+  label,
+  runtime,
+  access,
+  state,
+  verdict,
+  evidence = 0,
+}, ref) {
   const runtimeColor = runtime === 'claude' ? 'claude' : 'codex'
   const accessLabel = access === 'repo' ? 'Lê o código' : 'Opina'
   return (
-    <div className={cn('participant-card relative min-w-[180px] overflow-hidden rounded-lg border border-line bg-surface', `participant-card-${state}`, `runtime-${runtimeColor}`, state === 'queued' && 'opacity-55', state === 'running' && 'border-line-strong animate-[card-breathe_2.4s_ease-in-out_infinite]')}>
+    <div ref={ref} className={cn('participant-card relative min-w-[180px] overflow-hidden rounded-lg border border-line bg-surface', `participant-card-${state}`, `runtime-${runtimeColor}`, state === 'queued' && 'opacity-55', state === 'running' && 'border-line-strong')}>
       <header className="participant-card-head flex items-center gap-2 border-b border-line px-3.5 py-2.5">
         <span className={cn('state-dot size-2 shrink-0 rounded-full border-[1.5px] border-ink-muted', state !== 'queued' && (runtime === 'claude' ? 'border-claude bg-claude' : 'border-codex bg-codex'))} aria-hidden="true" />
         <strong className="participant-card-label font-mono text-[12.5px] tracking-[0.02em] text-ink-primary">{label}</strong>
-        {state === 'running' && <DotMatrixLoader color={runtimeColor} />}
+        {state === 'running' && (
+          <DotmSquare3
+            size={16}
+            dotSize={2}
+            speed={1.35}
+            color={`var(--color-${runtimeColor})`}
+            ariaLabel="Processando"
+            pattern="full"
+            className="ml-auto shrink-0"
+          />
+        )}
       </header>
       <div className="participant-card-body flex items-center gap-2 px-4 py-2.5 text-sm text-ink-secondary">
         <span className="participant-card-role text-ink-muted">{accessLabel}</span>
@@ -80,9 +95,19 @@ export function ParticipantCard({
           </span>
         )}
       </div>
+      {state === 'running' && (
+        <BorderBeam
+          className="participant-border-beam"
+          size={72}
+          duration={2.8}
+          colorFrom={`var(--color-${runtimeColor})`}
+          colorTo="var(--color-consensus)"
+          borderWidth={1}
+        />
+      )}
     </div>
   )
-}
+})
 
 const BAND_VARIANTS = {
   warning: { icon: '△', label: 'Aviso', tone: 'warning' },
