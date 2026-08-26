@@ -226,16 +226,20 @@ describe('composer — modo (M4.2)', () => {
 })
 
 describe('composer — adaptação em telas estreitas (M8)', () => {
-  it('mantém envio e interrupção com área de toque de 44px', () => {
+  it('mantém área de toque de 44px com superfície visual de 40px', () => {
     const { rerender } = render(<Composer {...baseProps} />)
-    expect(screen.getByRole('button', { name: 'Enviar' })).toHaveClass('size-11')
+    const sendButton = screen.getByRole('button', { name: 'Enviar' })
+    expect(sendButton).toHaveClass('size-11')
+    expect(sendButton.querySelector('span')).toHaveClass('size-10')
 
     rerender(
       <TooltipProvider>
         <Composer {...baseProps} busy />
       </TooltipProvider>,
     )
-    expect(screen.getByRole('button', { name: 'Parar' })).toHaveClass('size-11')
+    const stopButton = screen.getByRole('button', { name: 'Parar' })
+    expect(stopButton).toHaveClass('size-11')
+    expect(stopButton.querySelector('span')).toHaveClass('size-10')
   })
 
   it('abre o seletor de modelo como Sheet em 390px', async () => {

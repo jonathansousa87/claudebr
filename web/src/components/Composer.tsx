@@ -362,7 +362,7 @@ export function Composer(props: Props) {
             <TooltipTrigger asChild>
               {busy ? (
                 <button
-                  className="send-button stop-button inline-flex size-11 items-center justify-center rounded-full border-0 bg-danger text-white transition hover:bg-[#e11d48] disabled:pointer-events-none disabled:opacity-50"
+                  className="send-button stop-button group inline-flex size-11 items-center justify-center rounded-full border-0 bg-transparent p-0 text-white transition disabled:pointer-events-none disabled:opacity-50"
                   id="send-button"
                   type="button"
                   aria-label="Parar"
@@ -371,11 +371,15 @@ export function Composer(props: Props) {
                     void props.onStop()
                   }}
                 >
-                  <Square aria-hidden="true" className="size-3" fill="currentColor" />
+                  <span className="grid size-10 place-items-center rounded-full bg-danger transition group-hover:bg-[#e11d48]">
+                    <Square aria-hidden="true" className="size-3" fill="currentColor" />
+                  </span>
                 </button>
               ) : (
-                <button className="send-button inline-flex size-11 items-center justify-center rounded-full border-0 bg-action text-white transition hover:bg-action-hover disabled:pointer-events-none disabled:opacity-50" id="send-button" type="submit" aria-label="Enviar">
-                  <ArrowUp aria-hidden="true" className="size-4" />
+                <button className="send-button group inline-flex size-11 items-center justify-center rounded-full border-0 bg-transparent p-0 text-white transition disabled:pointer-events-none disabled:opacity-50" id="send-button" type="submit" aria-label="Enviar">
+                  <span className="grid size-10 place-items-center rounded-full bg-action transition group-hover:bg-action-hover">
+                    <ArrowUp aria-hidden="true" className="size-4" />
+                  </span>
                 </button>
               )}
             </TooltipTrigger>
