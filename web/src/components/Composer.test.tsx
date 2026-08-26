@@ -17,6 +17,7 @@ const baseProps = {
   effort: '',
   permissionMode: 'default',
   mode: 'consensus' as const,
+  onModeChange: (_mode: 'chat' | 'planning' | 'consensus') => {},
   groundProof: 'off' as const,
   libraryOpen: false,
   librarySelection: EMPTY_SELECTION as LibrarySelection,
@@ -169,5 +170,27 @@ describe('composer — participantes', () => {
     const payload = onSubmit.mock.calls[0]![0]!
     expect(payload.mode).toBe('planning')
     expect(payload.consensus).toBe(true)
+  })
+})
+
+describe('composer — modo (M4.1)', () => {
+  it('os três modos são botões pressionáveis, nunca um <select>', async () => {
+    const user = userEvent.setup()
+    const onModeChange = vi.fn()
+    render(<Composer {...baseProps} onModeChange={onModeChange} />)
+    for (const label of ['Chat', 'Planejamento', 'Consenso']) {
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('combobox', { name: /modo/i })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Consenso' }).getAttribute('aria-pressed')).toBe('true')
+    await user.click(screen.getByRole('button', { name: 'Chat' }))
+    expect(onModeChange).toHaveBeenCalledWith('chat')
+  })
+
+  it('com o Codex indisponível, Planejamento e Consenso ficam desabilitados', () => {
+    render(<Composer {...baseProps} codexAvailable={false} />)
+    expect(screen.getByRole('button', { name: 'Chat' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Planejamento' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Consenso' })).toBeDisabled()
   })
 })

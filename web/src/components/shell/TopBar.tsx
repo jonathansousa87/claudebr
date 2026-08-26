@@ -1,31 +1,21 @@
 import { NumberTicker, formatTokensCompact, formatUsdTicker } from '@/components/product/NumberTicker'
-import { Button } from '@/components/ui/button'
-import { ButtonGroup } from '@/components/ui/button-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { Mode } from '@/components/Composer'
 import { shortenPath } from '@/lib/format'
 
-const MODES: Array<{ value: Mode; label: string }> = [
-  { value: 'chat', label: 'Chat' },
-  { value: 'planning', label: 'Planejamento' },
-  { value: 'consensus', label: 'Consenso' },
-]
-
 /**
- * S1 — barra superior (U2). Projeto/sessão, o modo como grupo de três botões,
- * modelo ativo e ⌘K. Custo ao vivo e janela de contexto moram aqui, sempre
- * visíveis — é o dado mais caro do produto, não mora em modal.
+ * S1 — barra superior (U2). Projeto/sessão, modelo ativo e ⌘K. Custo ao vivo
+ * e janela de contexto moram aqui, sempre visíveis — é o dado mais caro do
+ * produto, não mora em modal. O seletor de modo (Chat/Planejamento/Consenso)
+ * mora no composer (M4.1): é uma escolha por turno, não do produto inteiro.
  */
 export function TopBar({
   workingDirectory,
   activeSessionLabel,
   statusText,
-  mode,
   codexAvailable,
   codexStatusLabel,
   codexTitle,
   activeModelLabel,
-  onModeChange,
   nextTurnLabel,
   liveCostUsd,
   contextTokens,
@@ -36,12 +26,10 @@ export function TopBar({
   workingDirectory: string
   activeSessionLabel: string
   statusText: string
-  mode: Mode
   codexAvailable: boolean
   codexStatusLabel: string
   codexTitle: string
   activeModelLabel: string
-  onModeChange: (mode: Mode) => void
   nextTurnLabel: string
   liveCostUsd: number | null
   contextTokens: number | null
@@ -76,28 +64,6 @@ export function TopBar({
           {statusText}
         </span>
       </div>
-
-      {/* O modo é um ButtonGroup com aria-pressed, nunca um <select>. */}
-      <ButtonGroup role="group" aria-label="Modo">
-        {MODES.map(({ value, label }) => (
-          <Button
-            key={value}
-            type="button"
-            variant={mode === value ? 'secondary' : 'ghost'}
-            size="sm"
-            aria-pressed={mode === value}
-            disabled={!codexAvailable && value !== 'chat'}
-            title={
-              !codexAvailable && value !== 'chat'
-                ? 'Codex indisponível · use Chat'
-                : undefined
-            }
-            onClick={() => onModeChange(value)}
-          >
-            {label}
-          </Button>
-        ))}
-      </ButtonGroup>
 
       <div className="topbar-metrics">
         <Tooltip>

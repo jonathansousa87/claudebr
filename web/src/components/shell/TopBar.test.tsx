@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { applyLiveUsage } from '@/state/conversation'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { TopBar } from './TopBar'
-import type { Mode } from '@/components/Composer'
 
 /** As métricas do topo vivem dentro de Tooltip (M4); precisam do provider. */
 function render(ui: ReactElement) {
@@ -17,12 +16,10 @@ const baseProps = {
   workingDirectory: '/repo/consenso',
   activeSessionLabel: 'Nova conversa',
   statusText: 'Pronto',
-  mode: 'consensus' as Mode,
   codexAvailable: true,
   codexStatusLabel: 'Disponível · padrão · somente leitura',
   codexTitle: '',
   activeModelLabel: 'Opus',
-  onModeChange: (_mode: Mode) => {},
   nextTurnLabel: 'Assinatura Anthropic / Opus',
   liveCostUsd: null,
   contextTokens: null,
@@ -32,19 +29,6 @@ const baseProps = {
 }
 
 describe('a barra superior (S1)', () => {
-  it('os três modos são botões pressionáveis, nunca um <select>', async () => {
-    const user = userEvent.setup()
-    const onModeChange = vi.fn()
-    render(<TopBar {...baseProps} onModeChange={onModeChange} />)
-    for (const label of ['Chat', 'Planejamento', 'Consenso']) {
-      expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
-    }
-    expect(screen.queryByRole('combobox', { name: /modo/i })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Consenso' }).getAttribute('aria-pressed')).toBe('true')
-    await user.click(screen.getByRole('button', { name: 'Chat' }))
-    expect(onModeChange).toHaveBeenCalledWith('chat')
-  })
-
   it('um evento usage move o custo ao vivo na barra', () => {
     // Redução pura: o mesmo cálculo que o App aplica ao evento.
     let metrics = applyLiveUsage(
@@ -66,13 +50,6 @@ describe('a barra superior (S1)', () => {
     rerender(<TooltipProvider><TopBar {...baseProps} liveCostUsd={metrics.costUsd} /></TooltipProvider>)
     expect(screen.getByTestId('live-cost').getAttribute('data-value')).toBe('0.42')
     expect(screen.getByTestId('live-cost')).toHaveTextContent('US$')
-  })
-
-  it('com o Codex indisponível, Planejamento e Consenso ficam desabilitados', () => {
-    render(<TopBar {...baseProps} codexAvailable={false} />)
-    expect(screen.getByRole('button', { name: 'Chat' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Planejamento' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Consenso' })).toBeDisabled()
   })
 
   it('explica o próximo passo quando o Codex não está disponível', () => {

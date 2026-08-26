@@ -97,7 +97,10 @@
  */
 :root {
   --sidebar: var(--color-surface-subtle);
-  --sidebar-foreground: var(--color-ink-secondary);
+  /* ink-primary, não secondary: o shadcn Sidebar já aplica /70 de opacidade
+     em rótulos de grupo por cima disso — com ink-secondary a soma ficava
+     ilegível (M4 recebeu essa queixa em revisão visual). */
+  --sidebar-foreground: var(--color-ink-primary);
   --sidebar-primary: var(--color-consensus);
   --sidebar-primary-foreground: var(--color-canvas);
   --sidebar-accent: var(--color-surface-hover);

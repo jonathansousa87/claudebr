@@ -924,16 +924,10 @@ export function App() {
         workingDirectory={workingDirectory}
         activeSessionLabel={activeSessionLabel}
         statusText={status}
-        mode={mode}
         codexAvailable={codexAvailable}
         codexStatusLabel={codexStatusLabel}
         codexTitle={codexTitle}
         activeModelLabel={activeModelLabel}
-        onModeChange={next => {
-          setMode(next)
-          localStorage.setItem('claudebr:mode', next)
-          localStorage.setItem('claudebr:consensus', next === 'chat' ? 'off' : 'on')
-        }}
         nextTurnLabel={nextTurnLabel}
         liveCostUsd={liveMetrics.costUsd}
         contextTokens={liveMetrics.contextTokens}
@@ -1051,6 +1045,11 @@ export function App() {
             effort={effort}
             permissionMode={permissionMode}
             mode={mode}
+            onModeChange={next => {
+              setMode(next)
+              localStorage.setItem('claudebr:mode', next)
+              localStorage.setItem('claudebr:consensus', next === 'chat' ? 'off' : 'on')
+            }}
             seats={seats}
             onSeatsChange={changeSeats}
             groundProof={groundProof}

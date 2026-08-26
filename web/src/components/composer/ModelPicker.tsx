@@ -136,12 +136,14 @@ export function ModelPicker({
           onValueChange={value => {
             if (typeof value === 'string' && value) {
               onModelChange(value)
-              setOpen(false)
+              setQuery('')
+              const newSupported = supportedEffortsFor(catalog, codexModels, parseIdentity(value))
+              if (!showEffort || newSupported.length === 0) setOpen(false)
             }
           }}
         >
           <ComboboxInput autoFocus placeholder="Buscar modelo…" className="border-0 border-b border-border" />
-          <ComboboxList>
+          <ComboboxList className="max-h-64 overflow-y-auto">
             {renderedGroups.length === 0 && (
               <div className="px-2 py-4 text-center text-sm text-muted-foreground">Nenhum modelo encontrado.</div>
             )}
@@ -156,7 +158,10 @@ export function ModelPicker({
                 <button
                   key={level}
                   type="button"
-                  onClick={() => onEffortChange?.(level)}
+                  onClick={() => {
+                    onEffortChange?.(level)
+                    setOpen(false)
+                  }}
                   className={cn(
                     'rounded-md border px-2 py-1 text-xs',
                     level === effort

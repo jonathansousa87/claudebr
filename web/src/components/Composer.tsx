@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseIdentity, providerLabelOf, type CodexModel, type ProviderCatalog } from '@/lib/models'
 import { TaskCostBanner, type TaskCostEvent } from './cards'
+import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { ModelPicker } from './composer/ModelPicker'
 import { PermissionPicker } from './composer/PermissionPicker'
@@ -21,6 +22,12 @@ export type TaskCostState =
 import type { LibrarySelection } from './PromptLibrary'
 
 export type Mode = 'chat' | 'planning' | 'consensus'
+
+const MODES: Array<{ value: Mode; label: string }> = [
+  { value: 'chat', label: 'Chat' },
+  { value: 'planning', label: 'Planejamento' },
+  { value: 'consensus', label: 'Consenso' },
+]
 
 export { MAX_PARTICIPANTS, type ParticipantSeat }
 
@@ -53,6 +60,7 @@ type Props = {
   effort: string
   permissionMode: string
   mode: Mode
+  onModeChange: (mode: Mode) => void
   seats: ParticipantSeat[]
   onSeatsChange: (next: ParticipantSeat[]) => void
   groundProof: 'off' | 'on'
@@ -260,7 +268,26 @@ export function Composer(props: Props) {
         </div>
 
         <div className="composer-controls-bar">
-          <ButtonGroup>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Modo é escolha por turno, mora aqui — não é config do produto (M4.1). */}
+            <ButtonGroup role="group" aria-label="Modo">
+              {MODES.map(({ value, label }) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant={mode === value ? 'secondary' : 'ghost'}
+                  size="sm"
+                  aria-pressed={mode === value}
+                  disabled={!codexAvailable && value !== 'chat'}
+                  title={!codexAvailable && value !== 'chat' ? 'Codex indisponível · use Chat' : undefined}
+                  onClick={() => props.onModeChange(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </ButtonGroup>
+
+            <ButtonGroup>
             <ModelPicker
               catalog={catalog}
               models={models}
@@ -297,7 +324,8 @@ export function Composer(props: Props) {
                 }}
               />
             )}
-          </ButtonGroup>
+            </ButtonGroup>
+          </div>
 
           <div className="composer-actions">
             <button
