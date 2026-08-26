@@ -55,7 +55,7 @@ describe('U7 — skills por etapa', () => {
     )
 
     const skill = MOCK_SKILLS[0]!
-    const card = screen.getByRole('button', { name: new RegExp(skill.title) })
+    const card = screen.getByRole('option', { name: new RegExp(skill.title) })
     await user.click(card)
 
     expect(card).toHaveClass('selected')

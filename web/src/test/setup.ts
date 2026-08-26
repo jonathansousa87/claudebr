@@ -40,3 +40,9 @@ Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
     return this.__clientHeight ?? 0
   },
 })
+
+// O jsdom não implementa scrollIntoView; o cmdk chama isso ao montar (Command)
+// para acompanhar o item selecionado.
+if (!HTMLElement.prototype.scrollIntoView) {
+  HTMLElement.prototype.scrollIntoView = function scrollIntoView() {}
+}

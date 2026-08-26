@@ -10,11 +10,13 @@ export function CommandPalette({
   onOpenChange,
   commands,
   onPick,
+  onOpenSkills,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   commands: CommandEntry[]
   onPick: (name: string) => void
+  onOpenSkills: () => void
 }) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -32,6 +34,17 @@ export function CommandPalette({
       <CommandInput placeholder="Digite um comando…" />
       <CommandList>
         <CommandEmpty>Nenhum comando encontrado.</CommandEmpty>
+        <CommandGroup heading="Ações">
+          <CommandItem
+            value="Skills ações preparadas"
+            onSelect={() => {
+              onOpenSkills()
+              onOpenChange(false)
+            }}
+          >
+            ✦ Skills
+          </CommandItem>
+        </CommandGroup>
         <CommandGroup heading="Comandos">
           {commands.map(command => (
             <CommandItem

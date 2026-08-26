@@ -196,6 +196,13 @@
   cursor: pointer;
 }
 .command-item[data-selected='true'] { background: var(--bg-active); }
+.command-item.selected { color: var(--color-consensus, #10b981); }
+.command-footer {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--text-muted);
+}
 
 /* ----------------------------------------------- Borda animada (Eldora) */
 @property --border-angle {

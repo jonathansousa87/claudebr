@@ -33,7 +33,6 @@ export function LeftSidebar({
   onOpenSession,
   onOpenModels,
   onToggleGraph,
-  onOpenSkills,
 }: {
   workingDirectory: string
   recents: RecentSession[] | null
@@ -43,7 +42,6 @@ export function LeftSidebar({
   onOpenSession: (session: { sessionId: string; conversationId?: string | null }) => void
   onOpenModels: () => void
   onToggleGraph: () => void
-  onOpenSkills: () => void
 }) {
   return (
     <div className="left-content">
@@ -81,9 +79,6 @@ export function LeftSidebar({
           <span className="project-tool-icon-sm" aria-hidden="true">▸</span>
           <span className="session-recent-title">{shortenPath(workingDirectory)}</span>
         </span>
-        <button className="project-tool-item" type="button" onClick={onOpenSkills}>
-          <span className="project-tool-icon-sm" aria-hidden="true">✦</span> Skills
-        </button>
         <button className="project-tool-item" type="button" onClick={onOpenModels}>
           <span className="project-tool-icon-sm" aria-hidden="true">⇄</span> Modelos
         </button>

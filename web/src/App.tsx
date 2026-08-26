@@ -926,7 +926,6 @@ export function App() {
           }}
           onOpenModels={() => setModal('providerModels')}
           onToggleGraph={() => setGraphOpen(open => !open)}
-          onOpenSkills={() => setLibraryOpen(true)}
         />
       </aside>
 
@@ -1169,6 +1168,7 @@ export function App() {
             textarea.dispatchEvent(new Event('input', { bubbles: true }))
           }
         }}
+        onOpenSkills={() => setLibraryOpen(true)}
       />
 
       <Toaster position="bottom-right" closeButton visibleToasts={4} />

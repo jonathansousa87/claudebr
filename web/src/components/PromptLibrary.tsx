@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import { Check } from 'lucide-react'
+import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { MOCK_SKILLS, PROMPT_TEMPLATES, SKILL_STAGES } from '@/data/prompts'
 import type { PromptTemplate } from '@/data/prompts'
 
 /**
- * Ações preparadas e skills — portado de `web/prompt-library.js`.
- * Cards anexam chips removíveis fora da caixa de mensagem; nunca passam pelo
- * tradutor pt→en junto com o texto do usuário.
+ * Ações preparadas e skills — portado de `web/prompt-library.js`, redesenhado
+ * na M3 do PLANO-UI-MELHORIAS como `Command` (busca) em vez de mural fixo.
  *
  * A seleção é controlada pelo App porque o chip e o envio dependem dela.
  */
@@ -34,7 +36,6 @@ export function PromptLibraryPanel({
   onAttachPrompt: () => void
 }) {
   const [status, setStatus] = useState('')
-  const panelRef = useRef<HTMLElement | null>(null)
 
   function toggleTemplate(template: PromptTemplate) {
     const has = selection.templates.includes(template)
@@ -58,78 +59,75 @@ export function PromptLibraryPanel({
     onAttachPrompt()
   }
 
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        onOpenChange(false)
-      }
-    }
-    panelRef.current?.addEventListener('keydown', onKeyDown)
-    return () => panelRef.current?.removeEventListener('keydown', onKeyDown)
-  }, [open, onOpenChange])
+  const selectedCount = selection.templates.length + selection.skills.length
 
   return (
-    <aside
-      ref={panelRef}
-      className={`prompt-library${open ? '' : ' hidden'}`}
-      id="prompt-library"
-      aria-label="Ações preparadas e Skills"
-      hidden={!open}
-    >
-      <header>
-        <div>
-          <strong>Ações Preparadas &amp; Skills de Engenharia</strong>
-          <span>Anexe instruções padronizadas ou ative skills por etapa de fluxo.</span>
-        </div>
-      </header>
-      <p className="prompt-library-status" role="status">
+    <CommandDialog open={open} onOpenChange={onOpenChange}>
+      <CommandInput placeholder="Filtrar ações e skills…" />
+      <p className="sr-only" role="status">
         {status}
       </p>
-      <div className="prompt-library-list">
-        {PROMPT_TEMPLATES.map(template => (
-          <button
-            key={template.title}
-            type="button"
-            className={`prompt-template${selection.templates.includes(template) ? ' selected' : ''}`}
-            onClick={() => toggleTemplate(template)}
-          >
-            <strong>{template.title}</strong>
-            <span>{template.description}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Skills agrupadas por etapa */}
-      <div className="skills-library-container">
-        <header className="skills-library-header">
-          <div>
-            <strong>Skills por etapa</strong>
-            <span>Ative habilidades especializadas para cada etapa do fluxo.</span>
-          </div>
-        </header>
-        <div className="skills-stages-grid">
-          {SKILL_STAGES.map(stage => (
-            <div className="skills-stage-group" key={stage.id}>
-              <div className="skills-stage-title">{stage.label}</div>
-              {MOCK_SKILLS.filter(skill => skill.stage === stage.id).map(skill => (
-                <button
-                  key={skill.id}
-                  type="button"
-                  className={`prompt-template skill-template${selection.skills.includes(skill) ? ' selected' : ''}`}
-                  data-skill-id={skill.id}
-                  data-stage={stage.id}
-                  onClick={() => toggleSkill(skill)}
+      <CommandList>
+        <CommandEmpty>Nada encontrado.</CommandEmpty>
+        <CommandGroup heading="Ações preparadas">
+          {PROMPT_TEMPLATES.map(template => (
+            <HoverCard key={template.title} openDelay={250}>
+              <HoverCardTrigger asChild>
+                <CommandItem
+                  value={`${template.title} ${template.description}`}
+                  className={selection.templates.includes(template) ? 'selected' : undefined}
+                  onSelect={() => toggleTemplate(template)}
                 >
-                  <strong>{skill.title}</strong>
-                  <span>{skill.description}</span>
-                </button>
-              ))}
-            </div>
+                  {selection.templates.includes(template) ? (
+                    <Check aria-hidden="true" className="size-4 shrink-0" />
+                  ) : (
+                    <span className="size-4 shrink-0" aria-hidden="true" />
+                  )}
+                  {template.title}
+                </CommandItem>
+              </HoverCardTrigger>
+              <HoverCardContent side="right" align="start">
+                {template.description}
+              </HoverCardContent>
+            </HoverCard>
           ))}
-        </div>
+        </CommandGroup>
+
+        {SKILL_STAGES.map(stage => {
+          const stageSkills = MOCK_SKILLS.filter(skill => skill.stage === stage.id)
+          if (!stageSkills.length) return null
+          return (
+            <CommandGroup key={stage.id} heading={stage.label}>
+              {stageSkills.map(skill => (
+                <HoverCard key={skill.id} openDelay={250}>
+                  <HoverCardTrigger asChild>
+                    <CommandItem
+                      value={`${skill.title} ${skill.description}`}
+                      data-skill-id={skill.id}
+                      data-stage={stage.id}
+                      className={selection.skills.includes(skill) ? 'selected' : undefined}
+                      onSelect={() => toggleSkill(skill)}
+                    >
+                      {selection.skills.includes(skill) ? (
+                        <Check aria-hidden="true" className="size-4 shrink-0" />
+                      ) : (
+                        <span className="size-4 shrink-0" aria-hidden="true" />
+                      )}
+                      {skill.title}
+                    </CommandItem>
+                  </HoverCardTrigger>
+                  <HoverCardContent side="right" align="start">
+                    {skill.description}
+                  </HoverCardContent>
+                </HoverCard>
+              ))}
+            </CommandGroup>
+          )
+        })}
+      </CommandList>
+      <div className="command-footer">
+        {selectedCount} selecionada{selectedCount === 1 ? '' : 's'} · Enter alterna · Esc fecha
       </div>
-    </aside>
+    </CommandDialog>
   )
 }
