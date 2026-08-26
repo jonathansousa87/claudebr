@@ -68,8 +68,8 @@ export function TopBar({
       <div className="topbar-metrics ml-auto flex shrink-0 items-center gap-3.5 text-[13px] text-ink-muted max-[820px]:gap-1">
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="topbar-metric metric-cost inline-flex items-baseline gap-1 max-[820px]:hidden">
-              <span className="meta-label text-xs font-bold tracking-[0.1em] text-ink-muted">CUSTO</span>
+            <span className="topbar-metric metric-cost inline-flex items-baseline gap-1 max-[820px]:text-[11px]" aria-label={`Custo do turno: ${liveCostUsd === null ? 'indisponível' : formatUsdTicker(liveCostUsd)}`}>
+              <span className="meta-label text-xs font-bold tracking-[0.1em] text-ink-muted max-[820px]:hidden">CUSTO</span>
               <span
                 className={`topbar-metric-value max-w-50 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[13px] tabular-nums text-ink-primary${liveCostUsd === null ? ' text-ink-muted' : ''}`}
                 data-testid="live-cost"
@@ -92,8 +92,8 @@ export function TopBar({
         <span className="topbar-sep select-none text-ink-subtle max-[820px]:hidden" aria-hidden="true">·</span>
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="topbar-metric metric-context inline-flex items-baseline gap-1 max-[820px]:hidden">
-              <span className="meta-label text-xs font-bold tracking-[0.1em] text-ink-muted">CONTEXTO</span>
+            <span className="topbar-metric metric-context inline-flex items-baseline gap-1 max-[820px]:text-[11px]" aria-label={`Contexto do turno: ${contextTokens === null ? 'indisponível' : formatTokensCompact(contextTokens)}`}>
+              <span className="meta-label text-xs font-bold tracking-[0.1em] text-ink-muted max-[820px]:hidden">CONTEXTO</span>
               <span className={`topbar-metric-value max-w-50 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[13px] tabular-nums text-ink-primary${contextTokens === null ? ' text-ink-muted' : ''}`}>
                 {contextTokens === null ? (
                   formatTokensCompact(0)

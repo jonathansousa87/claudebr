@@ -74,10 +74,11 @@ function planDecisionItem(): Extract<ConversationItem, { kind: 'interaction' }> 
 }
 
 describe('plan_decision — U6: a decisão que pode gastar dinheiro', () => {
-  it('renderiza as três ações: Aprovar, Corrigir e Redirecionar', () => {
+  it('explicita que aprovar o plano não inicia a implementação', () => {
     render(<InteractionCard item={planDecisionItem()} onReply={vi.fn()} />)
     expect(screen.getByText('Fim do Planejamento · decisão sua')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Aprovar' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Aprovar plano' })).toBeInTheDocument()
+    expect(screen.getByText('Aprovar o plano encerra o planejamento; a implementação ainda não começa.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Corrigir' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Redirecionar' })).toBeInTheDocument()
   })
@@ -86,7 +87,7 @@ describe('plan_decision — U6: a decisão que pode gastar dinheiro', () => {
     const user = userEvent.setup()
     const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
     render(<InteractionCard item={planDecisionItem()} onReply={onReply} />)
-    await user.click(screen.getByRole('button', { name: 'Aprovar' }))
+    await user.click(screen.getByRole('button', { name: 'Aprovar plano' }))
     expect(onReply).toHaveBeenCalledTimes(1)
     expect(onReply.mock.calls[0]![0]!.payload).toEqual({ choice: 'approve' })
   })

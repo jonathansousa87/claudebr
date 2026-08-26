@@ -41,7 +41,7 @@ const FIELD_LABEL = 'field-label mt-2.5 mb-1 block text-[11px] font-semibold tex
 const FORM_FIELD =
   'w-full rounded-xs border border-line bg-canvas px-2 py-1.5 text-xs text-ink-primary outline-none transition-colors focus:border-action focus:ring-1 focus:ring-action'
 const CLOSE_BUTTON =
-  'interaction-close grid size-6 place-items-center rounded-xs border-0 bg-transparent p-0 text-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary'
+  'interaction-close grid size-11 place-items-center rounded-xs border-0 bg-transparent p-0 text-lg text-ink-muted hover:bg-surface-hover hover:text-ink-primary'
 
 /** Navegação por setas entre os controles do card, como no original. */
 function useArrowNavigation(selector: string, initialSelector?: string) {
@@ -675,6 +675,7 @@ function PlanDecisionBody({
 
       {!resolved && (
         <>
+          <p className="mt-2 text-xs text-ink-secondary">Aprovar o plano encerra o planejamento; a implementação ainda não começa.</p>
           <label className={FIELD_LABEL} htmlFor={`plan-decision-text-${event.id}`}>
             Se corrigir ou redirecionar, descreva aqui — o texto vai para o próximo turno
           </label>
@@ -701,7 +702,7 @@ function PlanDecisionBody({
             </div>
             {/* Aprovar encerra sem implementar: é o caminho barato e vem primeiro. */}
             <button className={PRIMARY_BUTTON} type="button" data-choice="approve" onClick={() => decide('approve')}>
-              Aprovar
+              Aprovar plano
             </button>
             <button className={INTERACTION_BUTTON} type="button" data-choice="revise" onClick={() => decide('revise')}>
               Corrigir

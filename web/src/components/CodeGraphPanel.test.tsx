@@ -53,4 +53,22 @@ describe('primeira execução — mapa do código', () => {
     expect(screen.getByRole('status', { name: 'Carregando mapa do código' })).toBeInTheDocument()
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(4)
   })
+
+  it('permite que o conteúdo se ajuste à largura da gaveta em telas estreitas', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+
+    const { container } = render(
+      <CodeGraphPanel
+        open
+        busy={() => false}
+        agentActivity={{ claude: 'Aguardando', codex: 'Aguardando' }}
+        onClose={() => {}}
+        onError={() => {}}
+      />,
+    )
+
+    const body = container.querySelector('.graph-panel-body')
+    expect(body).toHaveClass('min-w-0')
+    expect(body).not.toHaveClass('min-w-80')
+  })
 })

@@ -164,13 +164,13 @@ export function CodeGraphPanel({
           <h2 className="m-0 text-sm font-semibold">Mapa do código</h2>
           <p className="m-0 mt-0.5 text-[11px] text-ink-muted">Impacto das alterações atuais</p>
         </div>
-        <button className="graph-close grid size-[26px] place-items-center rounded-xs border border-line bg-transparent text-ink-muted hover:border-line-strong hover:text-ink-primary" id="code-graph-close" type="button" aria-label="Fechar mapa do código" onClick={onClose}>
+        <button className="graph-close grid size-11 place-items-center rounded-xs border border-line bg-transparent text-ink-muted hover:border-line-strong hover:text-ink-primary" id="code-graph-close" type="button" aria-label="Fechar mapa do código" onClick={onClose}>
           <svg className="size-[13px] stroke-current" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="m5 5 10 10M15 5 5 15"></path>
           </svg>
         </button>
       </header>
-      <div className="graph-panel-body min-w-80 overflow-y-auto px-4 py-3.5" id="code-graph-content">
+      <div className="graph-panel-body min-w-0 overflow-y-auto px-4 py-3.5" id="code-graph-content">
         {!snapshot || !graph ? (
           snapshot && snapshot.state !== 'missing' ? (
             <div className="graph-state-message failure grid gap-1.5 text-xs text-ink-secondary">

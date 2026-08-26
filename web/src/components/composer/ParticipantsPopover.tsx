@@ -164,6 +164,9 @@ export function ParticipantsPopover({
 }: Props) {
   const [open, setOpen] = useState(false)
   const options = selectorOptions(catalog, models, codexModels)
+  const configuredSeats = seats.filter(seat => Boolean(seat.model)).length
+  const pendingSeats = seats.length - configuredSeats
+  const pendingLabel = pendingSeats === 1 ? '1 pendente' : `${pendingSeats} pendentes`
 
   function updateSeat(index: number, next: ParticipantSeat) {
     onSeatsChange(seats.map((seat, seatIndex) => (seatIndex === index ? next : seat)))
@@ -181,13 +184,15 @@ export function ParticipantsPopover({
         <span className="flex items-center justify-between gap-3">
           <span>Quem debate o plano</span>
           <span className="text-xs font-normal text-muted-foreground">
-            {seats.length} de {MAX_PARTICIPANTS}
+            {configuredSeats} de {MAX_PARTICIPANTS}{pendingSeats > 0 ? ` · ${pendingLabel}` : ''}
           </span>
         </span>
       }
       trigger={
         <button type="button" disabled={disabled} className={COMPOSER_TRIGGER_CLASS}>
-          <span>{seats.length} participante{seats.length === 1 ? '' : 's'}</span>
+          <span>
+            {configuredSeats} participante{configuredSeats === 1 ? '' : 's'}{pendingSeats > 0 ? ` · ${pendingLabel}` : ''}
+          </span>
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
       }

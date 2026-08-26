@@ -114,7 +114,7 @@ export function ModalHeading({
         <h2 className="m-0 mb-1 text-lg font-semibold" id={id}>{title}</h2>
         <p className="m-0 mt-1 text-[13px] text-ink-secondary">{subtitle}</p>
       </div>
-      <button className="modal-close grid size-[26px] place-items-center rounded-xs border-0 bg-transparent p-0 text-xl text-ink-muted hover:bg-surface hover:text-ink-primary disabled:opacity-50" type="button" aria-label="Fechar" onClick={onClose} disabled={closeLocked}>
+      <button className="modal-close grid size-11 place-items-center rounded-xs border-0 bg-transparent p-0 text-xl text-ink-muted hover:bg-surface hover:text-ink-primary disabled:opacity-50" type="button" aria-label="Fechar" onClick={onClose} disabled={closeLocked}>
         ×
       </button>
     </div>

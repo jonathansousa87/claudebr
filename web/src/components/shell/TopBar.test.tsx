@@ -70,4 +70,10 @@ describe('a barra superior (S1)', () => {
     await user.click(screen.getByRole('button', { name: 'Abrir orquestração' }))
     expect(onToggleRightDrawer).toHaveBeenCalledOnce()
   })
+
+  it('mantém custo e contexto disponíveis no topo em telas estreitas', () => {
+    const { container } = render(<TopBar {...baseProps} />)
+    expect(container.querySelector('.metric-cost')).not.toHaveClass('max-[820px]:hidden')
+    expect(container.querySelector('.metric-context')).not.toHaveClass('max-[820px]:hidden')
+  })
 })

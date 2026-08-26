@@ -107,6 +107,20 @@ describe('composer — participantes', () => {
     ).toBeInTheDocument()
   })
 
+  it('não envia enquanto houver um assento sem modelo e explica como corrigir', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    render(<StatefulComposer onSubmit={onSubmit} />)
+    await openParticipants(user)
+    await user.click(screen.getByText('＋ Adicionar participante'))
+    expect(screen.getByRole('button', { name: '0 participantes · 1 pendente' })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'debata o plano')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Configure um modelo para cada participante ou remova os assentos pendentes.')
+  })
+
   it('explica como habilitar o OmniRoute quando o catálogo não tem modelos', async () => {
     const user = userEvent.setup()
     const catalog: ProviderCatalog = {
@@ -212,6 +226,18 @@ describe('composer — modo (M4.2)', () => {
 })
 
 describe('composer — adaptação em telas estreitas (M8)', () => {
+  it('mantém envio e interrupção com área de toque de 44px', () => {
+    const { rerender } = render(<Composer {...baseProps} />)
+    expect(screen.getByRole('button', { name: 'Enviar' })).toHaveClass('size-11')
+
+    rerender(
+      <TooltipProvider>
+        <Composer {...baseProps} busy />
+      </TooltipProvider>,
+    )
+    expect(screen.getByRole('button', { name: 'Parar' })).toHaveClass('size-11')
+  })
+
   it('abre o seletor de modelo como Sheet em 390px', async () => {
     setViewport(390)
     const user = userEvent.setup()

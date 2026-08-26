@@ -1096,9 +1096,9 @@ export function App() {
       </main>
 
       {desktopRightCollapsed && (
-        <div className="app-right-reopen fixed right-0 top-[calc(50vh+(var(--topbar-h)/2))] z-[15] flex h-14 w-2.5 -translate-y-1/2 items-center justify-center rounded-l-[5px] border border-r-0 border-line-strong bg-surface text-sm text-ink-primary transition-colors hover:bg-surface-active hover:text-codex" onClick={() => setRightCollapsed(false)} title="Expandir ( ] )">
+        <button className="app-right-reopen fixed right-0 top-[calc(50vh+(var(--topbar-h)/2))] z-[15] flex h-14 w-2.5 -translate-y-1/2 items-center justify-center rounded-l-[5px] border border-r-0 border-line-strong bg-surface p-0 text-sm text-ink-primary transition-colors hover:bg-surface-active hover:text-codex" type="button" onClick={() => setRightCollapsed(false)} aria-label="Expandir painel direito" title="Expandir ( ] )">
           ‹
-        </div>
+        </button>
       )}
       <aside
         className={`app-right relative row-start-2 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface-subtle transition-[width] duration-150 max-[820px]:fixed max-[820px]:right-0 max-[820px]:top-[var(--topbar-h)] max-[820px]:bottom-0 max-[820px]:z-20 max-[820px]:w-[min(320px,90vw)] max-[820px]:translate-x-full max-[820px]:transition-transform${narrow && rightDrawerOpen ? ' open max-[820px]:translate-x-0' : ''}${desktopRightCollapsed ? ' border-l-0' : ''}`}

@@ -98,6 +98,7 @@ export function Composer(props: Props) {
   )
   const [dragging, setDragging] = useState(false)
   const [reviewerOptions, setReviewerOptions] = useState<CodexModel[]>(codexModels)
+  const [participantError, setParticipantError] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -137,6 +138,11 @@ export function Composer(props: Props) {
     const instructions = props.librarySelection.templates
     const skills = props.librarySelection.skills.map(skill => skill.id)
     if (!text && !sentAttachments.length) return
+    if (mode !== 'chat' && seats.some(seat => !seat.model)) {
+      setParticipantError('Configure um modelo para cada participante ou remova os assentos pendentes.')
+      return
+    }
+    setParticipantError('')
 
     const payloadAttachments = await Promise.all(
       sentAttachments.map(async attachment => ({
@@ -229,6 +235,12 @@ export function Composer(props: Props) {
           }
         />
 
+        {participantError && (
+          <p className="px-3.5 pb-1 text-xs text-danger" role="alert">
+            {participantError}
+          </p>
+        )}
+
         <div className="composer-input-row relative px-3.5 pb-1 pt-3">
           <label className="sr-only" htmlFor="prompt">
             Mensagem ou instrução técnica
@@ -287,7 +299,10 @@ export function Composer(props: Props) {
             {showParticipants && (
               <ParticipantsPopover
                 seats={seats}
-                onSeatsChange={props.onSeatsChange}
+                onSeatsChange={next => {
+                  setParticipantError('')
+                  props.onSeatsChange(next)
+                }}
                 catalog={catalog}
                 models={models}
                 codexModels={codexModels}
@@ -347,7 +362,7 @@ export function Composer(props: Props) {
             <TooltipTrigger asChild>
               {busy ? (
                 <button
-                  className="send-button stop-button inline-flex size-[30px] items-center justify-center rounded-full border-0 bg-danger text-white transition hover:bg-[#e11d48] disabled:pointer-events-none disabled:opacity-50"
+                  className="send-button stop-button inline-flex size-11 items-center justify-center rounded-full border-0 bg-danger text-white transition hover:bg-[#e11d48] disabled:pointer-events-none disabled:opacity-50"
                   id="send-button"
                   type="button"
                   aria-label="Parar"
@@ -359,7 +374,7 @@ export function Composer(props: Props) {
                   <Square aria-hidden="true" className="size-3" fill="currentColor" />
                 </button>
               ) : (
-                <button className="send-button inline-flex size-[30px] items-center justify-center rounded-full border-0 bg-action text-white transition hover:bg-action-hover disabled:pointer-events-none disabled:opacity-50" id="send-button" type="submit" aria-label="Enviar">
+                <button className="send-button inline-flex size-11 items-center justify-center rounded-full border-0 bg-action text-white transition hover:bg-action-hover disabled:pointer-events-none disabled:opacity-50" id="send-button" type="submit" aria-label="Enviar">
                   <ArrowUp aria-hidden="true" className="size-4" />
                 </button>
               )}

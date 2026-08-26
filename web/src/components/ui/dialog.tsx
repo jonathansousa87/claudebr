@@ -41,8 +41,8 @@ function DialogContent({
       >
         {children}
         {!hideClose && (
-          <DialogPrimitive.Close className="dialog-close absolute right-2.5 top-2.5 grid size-[26px] place-items-center rounded-sm border-0 bg-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink-primary" aria-label="Fechar">
-            <X aria-hidden="true" />
+          <DialogPrimitive.Close className="dialog-close absolute right-2.5 top-2.5 grid size-11 place-items-center rounded-sm border-0 bg-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink-primary" aria-label="Fechar">
+            <X aria-hidden="true" className="size-4" />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
