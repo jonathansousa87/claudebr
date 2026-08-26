@@ -5103,6 +5103,8 @@ describe('the picked model is the one that opens the debate', () => {
       const first = events.find(event => event.type === 'codex_message')
       assert.ok(first, 'o Codex precisa ter falado')
       assert.equal(first?.round, 1)
+      assert.equal(typeof first?.text, 'string')
+      assert.equal(typeof first?.timestamp, 'number')
       assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
     } finally {
       await running.close()
@@ -5129,6 +5131,8 @@ describe('the picked model is the one that opens the debate', () => {
       assert.equal(turn?.model, 'gpt-5.6-luna')
       const message = events.find(event => event.type === 'codex_message')
       assert.equal(message?.model, 'gpt-5.6-luna')
+      assert.equal(typeof message?.text, 'string')
+      assert.equal(typeof message?.timestamp, 'number')
     } finally {
       await running.close()
     }
@@ -5162,6 +5166,8 @@ describe('the picked model is the one that opens the debate', () => {
       assert.ok(shown.length > 0, 'a resposta do Claude precisa aparecer')
       for (const message of shown) {
         assert.equal(String(message.html).includes('CONSENSO:'), false)
+        assert.equal(typeof message.text, 'string')
+        assert.equal(typeof message.timestamp, 'number')
       }
     } finally {
       await running.close()

@@ -9,15 +9,17 @@ function nextId() {
   return (id += 1)
 }
 
-const assistant = (html: string): ConversationItem => ({
+const assistant = (text: string): ConversationItem => ({
   kind: 'assistant',
   id: nextId(),
-  html,
+  html: `<p>${text}</p>`,
+  text,
 })
 const codex = (round: number): ConversationItem => ({
   kind: 'codex-message',
   id: nextId(),
   html: `<p>posição ${round}</p>`,
+  text: `posição ${round}`,
   round,
 })
 const reasoning = (): ConversationItem => ({
@@ -67,8 +69,8 @@ describe('groupDebateItems — U4: debatedores da mesma rodada', () => {
 describe('DebateRoundRow — renderização lado a lado', () => {
   it('duas posições na mesma rodada ficam no mesmo contêiner de fila', () => {
     const main: DebateMainItem[] = [
-      { kind: 'assistant', id: 1, html: '<p>Claude opina</p>' },
-      { kind: 'codex-message', id: 2, html: '<p>Codex opina</p>', round: 3 },
+      { kind: 'assistant', id: 1, html: '<p>Claude opina</p>', text: 'Claude opina' },
+      { kind: 'codex-message', id: 2, html: '<p>Codex opina</p>', text: 'Codex opina', round: 3 },
     ]
     const { container } = render(<DebateRoundRow main={main} />)
     const row = container.querySelector('.debate-round-row')!
@@ -88,6 +90,12 @@ describe('DebateRoundRow — renderização lado a lado', () => {
     const pre = plan.querySelector('pre')!
     expect(pre.textContent).toBe(text)
     expect(plan.classList.contains('plan-card')).toBe(true)
+  })
+
+  it('renderiza uma resposta histórica com HTML quando não há markdown bruto', () => {
+    render(<DebateRoundRow main={[{ kind: 'assistant', id: 1, html: '<p>Histórico</p>' }]} />)
+
+    expect(screen.getByText('Histórico')).toBeInTheDocument()
   })
 })
 

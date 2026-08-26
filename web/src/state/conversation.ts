@@ -99,8 +99,26 @@ export type ConversationItem =
       delivery?: string
       deliveryFailed?: boolean
     }
-  | { kind: 'assistant'; id: number; html: string; model?: string; requestedModel?: string }
-  | { kind: 'codex-message'; id: number; html: string; round?: number; model?: string }
+  | {
+      kind: 'assistant'
+      id: number
+      html: string
+      text?: string
+      live?: boolean
+      timestamp?: number
+      model?: string
+      requestedModel?: string
+    }
+  | {
+      kind: 'codex-message'
+      id: number
+      html: string
+      text?: string
+      live?: boolean
+      timestamp?: number
+      round?: number
+      model?: string
+    }
   | {
       kind: 'codex-reasoning'
       id: number
@@ -252,6 +270,9 @@ export function applyConversationEvent(
         kind: 'assistant',
         id: state.nextId,
         html: event.html,
+        ...(typeof event.text === 'string' ? { text: event.text } : {}),
+        ...(event.live === true ? { live: true } : {}),
+        ...(typeof event.timestamp === 'number' ? { timestamp: event.timestamp } : {}),
         model: event.model,
         requestedModel: event.requestedModel,
       })
@@ -277,6 +298,9 @@ export function applyConversationEvent(
         kind: 'codex-message',
         id: state.nextId,
         html: event.html,
+        ...(typeof event.text === 'string' ? { text: event.text } : {}),
+        ...(event.live === true ? { live: true } : {}),
+        ...(typeof event.timestamp === 'number' ? { timestamp: event.timestamp } : {}),
         round: event.round,
         model: event.model,
       })

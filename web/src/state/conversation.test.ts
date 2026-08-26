@@ -17,6 +17,22 @@ function reduce(state: ConversationState, events: Array<Record<string, unknown>>
 }
 
 describe('conversation reducer', () => {
+  it('preserva markdown bruto quando o evento novo o fornece', () => {
+    const state = reduce(initialConversation, [
+      { type: 'message', html: '<p>Resposta</p>', text: '**Resposta**', model: 'sonnet' },
+      { type: 'codex_message', html: '<p>Posição</p>', text: '```ts\nconst x = 1\n```', round: 1 },
+    ])
+
+    expect(state.items[0]).toMatchObject({ kind: 'assistant', text: '**Resposta**', html: '<p>Resposta</p>' })
+    expect(state.items[1]).toMatchObject({ kind: 'codex-message', text: '```ts\nconst x = 1\n```' })
+  })
+
+  it('mantém o caminho HTML para eventos históricos sem texto bruto', () => {
+    const state = reduce(initialConversation, [{ type: 'message', html: '<p>Histórico</p>' }])
+
+    expect(state.items[0]).toEqual({ kind: 'assistant', id: 1, html: '<p>Histórico</p>', model: undefined, requestedModel: undefined })
+  })
+
   it('o raciocínio do Codex é chaveado por rodada e substituído no lugar', () => {
     const state = reduce(initialConversation, [
       { type: 'codex_reasoning_delta', round: 1, delta: 'pensando' },

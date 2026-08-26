@@ -638,7 +638,7 @@ export function createWebServer(config: WebConfig) {
           if (block.type === 'activity') {
             history.push(block)
           } else if (block.type === 'assistant') {
-            history.push({ type: 'assistant', html: markdown.render(block.text), model: block.model })
+            history.push({ type: 'assistant', text: block.text, html: markdown.render(block.text), model: block.model })
           } else {
             history.push({ type: 'user', text: block.text, attachments: block.attachments })
           }
@@ -1781,9 +1781,10 @@ export function createWebServer(config: WebConfig) {
               }
               if (message.type === 'system' && message.subtype === 'local_command_output') {
                 roundText += `${roundText ? '\n' : ''}${message.content}`
-                emit({ type: 'message', role: 'assistant', html: markdown.render(message.content) })
+                const timestamp = Date.now()
+                emit({ type: 'message', role: 'assistant', text: message.content, html: markdown.render(message.content), timestamp })
                 await appendHistory(
-                  { type: 'assistant', html: markdown.render(message.content), model: activeModel },
+                  { type: 'assistant', text: message.content, html: markdown.render(message.content), model: activeModel, timestamp },
                   message.content,
                 )
                 roundPrinted = true
@@ -1798,10 +1799,11 @@ export function createWebServer(config: WebConfig) {
                     // Claude unable to ever accept a plan as the respondente,
                     // which is every round of a debate the Codex opens.
                     roundText += `${roundText ? '\n' : ''}${block.text}`
-                    emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
-                      model: message.message.model, requestedModel: requestedModelLabel })
+                    const timestamp = Date.now()
+                    emit({ type: 'message', role: 'assistant', text: visible, html: markdown.render(visible),
+                      model: message.message.model, requestedModel: requestedModelLabel, timestamp })
                     await appendHistory(
-                      { type: 'assistant', html: markdown.render(visible), model: message.message.model },
+                      { type: 'assistant', text: visible, html: markdown.render(visible), model: message.message.model, timestamp },
                       visible,
                     )
                     roundPrinted = true
@@ -1861,10 +1863,11 @@ export function createWebServer(config: WebConfig) {
                 if (fallback) {
                   const visible = extractConsensus(fallback).text
                   roundText = fallback
-                  emit({ type: 'message', role: 'assistant', html: markdown.render(visible),
-                    model: activeModel, requestedModel: requestedModelLabel })
+                  const timestamp = Date.now()
+                  emit({ type: 'message', role: 'assistant', text: visible, html: markdown.render(visible),
+                    model: activeModel, requestedModel: requestedModelLabel, timestamp })
                   await appendHistory(
-                    { type: 'assistant', html: markdown.render(visible), model: activeModel },
+                    { type: 'assistant', text: visible, html: markdown.render(visible), model: activeModel, timestamp },
                     visible,
                   )
                 }
@@ -2229,9 +2232,10 @@ export function createWebServer(config: WebConfig) {
                   emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
                 } else if (event.type === 'message') {
                   const html = markdown.render(event.text)
+                  const timestamp = Date.now()
                   persistThenEmit(
-                    { type: 'assistant', html, model: label, itemId: event.itemId },
-                    { type: 'message', role: 'assistant', html, model: label, itemId: event.itemId },
+                    { type: 'assistant', text: event.text, html, model: label, itemId: event.itemId, timestamp },
+                    { type: 'message', role: 'assistant', text: event.text, html, model: label, itemId: event.itemId, timestamp },
                     event.itemId,
                     event.text,
                   )

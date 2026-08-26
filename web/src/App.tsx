@@ -30,34 +30,20 @@ import {
 } from '@/lib/models'
 import { useConversationScroll } from '@/hooks/useConversationScroll'
 import { usePersistentFlag } from '@/hooks/usePersistentFlag'
-import {
-  AssistantCard,
-  ActivityCard,
-  CodexMessageCard,
-  CodexReasoningCard,
-  CompactionCard,
-  ConsensusStatusCard,
-  ErrorCard,
-  ImplementationReviewStatusCard,
-  NoticeCard,
-  PlanCard,
-  ReviewCard,
-  ReviewStatusCard,
-  TranslationWarning,
-  UsageCard,
-  UserCard,
-  DebateRoundRow,
-} from '@/components/cards'
+import { CodexReasoningCard, DebateRoundRow } from '@/components/cards'
 import { RoundSeparator } from '@/components/product/ParticipantCard'
 import { Composer, type Mode, type ParticipantSeat, type TurnPayload, type TaskCostState } from '@/components/Composer'
 import { TopBar } from '@/components/shell/TopBar'
 import { LeftSidebar } from '@/components/shell/LeftSidebar'
 import { RightPanel, type ParticipantStatusMap, type SeatSummary } from '@/components/shell/RightPanel'
 import { CommandPalette } from '@/components/shell/CommandPalette'
-import { InteractionCard, type ReplyOutcome } from '@/components/InteractionCard'
+import type { ReplyOutcome } from '@/components/InteractionCard'
+import { ConversationItemRenderer } from '@/components/ConversationItemRenderer'
 import { PromptLibraryPanel, EMPTY_SELECTION, type LibrarySelection } from '@/components/PromptLibrary'
 import { CodeGraphPanel } from '@/components/CodeGraphPanel'
 import { FirstRunWelcome } from '@/components/FirstRunWelcome'
+import { GenerationIndicator } from '@/components/GenerationIndicator'
+import { ConversationItemMotion } from '@/components/ConversationItemMotion'
 import { Toaster } from '@/components/ui/sonner'
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -122,6 +108,8 @@ export function App() {
   const [mode, setMode] = useState<Mode>('chat')
   const [groundProof, setGroundProof] = useState<'off' | 'on'>('off')
   const [busy, setBusy] = useState(false)
+  const [richMarkdown] = usePersistentFlag('claudebr:rich-markdown', true)
+  const [streamReveal] = usePersistentFlag('claudebr:stream-reveal', true)
   const [taskCost, setTaskCost] = useState<TaskCostState>({ kind: 'hidden' })
   const [activeSessionLabel, setActiveSessionLabel] = useState('Nova conversa')
   const [ledger, setLedger] = useState<LedgerEntry[] | null>(null)
@@ -307,7 +295,7 @@ export function App() {
           break
         }
         case 'message': {
-          dispatch(event)
+          dispatch({ ...event, live: true })
           updateAgentActivity('claude', 'Resposta recebida')
           break
         }
@@ -332,7 +320,7 @@ export function App() {
           break
         }
         case 'codex_message': {
-          dispatch(event)
+          dispatch({ ...event, live: true })
           updateAgentActivity('codex', `Posição concluída · rodada ${event.round}`)
           break
         }
@@ -707,10 +695,11 @@ export function App() {
       const detail = (event as CustomEvent).detail
       dispatch({ type: '_reset' })
       const history: StreamEvent[] = detail.history ?? []
-      for (const historyEvent of history) dispatch(historyEvent)
+      for (const historyEvent of history) dispatch({ ...historyEvent, live: false })
       if (!history.length) {
         dispatch({ type: 'session-empty' })
       }
+      window.requestAnimationFrame(() => scrollToBottom(true))
       setSessionLoaded(true)
       const session = detail.session
       setActiveSessionLabel(
@@ -720,7 +709,7 @@ export function App() {
     }
     window.addEventListener('consenso:resume-session', onResume)
     return () => window.removeEventListener('consenso:resume-session', onResume)
-  }, [activeSessionLabel])
+  }, [activeSessionLabel, scrollToBottom])
 
   // ---------------------------------------------------------------- boot
 
@@ -791,6 +780,7 @@ export function App() {
       : codexError || 'Codex não encontrado.'
 
   const showWelcome = !sessionLoaded && conversation.items.length === 0
+  const conversationGroups = useMemo(() => groupDebateItems(conversation.items), [conversation.items])
 
   // Conversas recentes da barra lateral (ponto de estado colorido por linha).
   useEffect(() => {
@@ -949,74 +939,47 @@ export function App() {
               <FirstRunWelcome />
             )}
 
-            {groupDebateItems(conversation.items).map(group => {
+            {conversationGroups.map(group => {
               if (group.kind === 'single') {
                 const item = group.item
-                switch (item.kind) {
-                case 'user':
-                  return <UserCard key={item.id} item={item} />
-                case 'assistant':
-                  return <AssistantCard key={item.id} item={item} />
-                case 'codex-message':
-                  return <CodexMessageCard key={item.id} item={item} />
-                case 'activity':
-                  return <ActivityCard key={item.id} item={item} />
-                case 'consensus-status':
-                  return <ConsensusStatusCard key={item.id} item={item} />
-                case 'review-status':
-                  return <ReviewStatusCard key={item.id} item={item} />
-                case 'implementation-review-status':
-                  return <ImplementationReviewStatusCard key={item.id} item={item} />
-                case 'review-card':
-                  return <ReviewCard key={item.id} item={item} />
-                case 'plan':
-                  return <PlanCard key={item.id} item={item} />
-                case 'usage':
-                  return <UsageCard key={item.id} item={item} />
-                case 'compaction':
-                  return <CompactionCard key={item.id} item={item} />
-                case 'interaction':
-                  return (
-                    <InteractionCardWrapper
-                      key={item.interactionId}
-                      item={item}
-                      onReply={handleInteractionReply}
-                      turnCostUsd={liveMetrics.costUsd}
-                    />
-                  )
-                case 'notice':
-                  return <NoticeCard key={item.id} item={item} />
-                case 'error':
-                  return <ErrorCard key={item.id} message={item.message} />
-                case 'translation-warning':
-                  return <TranslationWarning key={item.id} message={item.message} />
-                case 'session-empty':
-                  return (
-                    <div className="session-empty px-2 py-6 text-center text-sm text-ink-muted" key="session-empty">
-                      Esta sessão ainda não possui mensagens visíveis.
-                    </div>
-                  )
-                default:
-                  return null
-                }
+                return (
+                  <ConversationItemRenderer
+                    key={item.kind === 'interaction' ? item.interactionId : item.id}
+                    item={item}
+                    richMarkdown={richMarkdown}
+                    streamReveal={streamReveal}
+                    onInteractionReply={handleInteractionReply}
+                    turnCostUsd={liveMetrics.costUsd}
+                  />
+                )
               }
               // Fila de debate: separador de rodada + posições lado a lado.
               const key = `debate:${group.main[0]!.id}`
               return (
-                <Fragment key={key}>
-                  {group.round !== null && <RoundSeparator round={group.round} />}
-                  <DebateRoundRow main={group.main} />
-                  {group.aside.map(entry => (
-                    <CodexReasoningCard key={entry.key} item={entry} />
-                  ))}
-                </Fragment>
+                <ConversationItemMotion key={key}>
+                  <Fragment>
+                    {group.round !== null && <RoundSeparator round={group.round} />}
+                    <DebateRoundRow main={group.main} richMarkdown={richMarkdown} streamReveal={streamReveal} />
+                    {group.aside.map(entry => (
+                      <CodexReasoningCard key={entry.key} item={entry} />
+                    ))}
+                  </Fragment>
+                </ConversationItemMotion>
               )
             })}
+            <GenerationIndicator
+              busy={busy}
+              status={status}
+              responseRevealing={(() => {
+                const last = conversation.items[conversation.items.length - 1]
+                return Boolean(last && (last.kind === 'assistant' || last.kind === 'codex-message') && last.live)
+              })()}
+            />
           </section>
 
           {!following && (
             <button
-              className="new-content-button z-[4] col-start-1 row-start-1 mb-3 mr-6 self-end justify-self-end rounded-sm border border-action bg-action px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-panel hover:bg-action-hover"
+              className="new-content-button absolute bottom-3 left-1/2 z-[4] inline-flex -translate-x-1/2 items-center rounded-full border border-action bg-action px-3.5 py-1.5 text-[11.5px] font-semibold text-white shadow-panel transition hover:bg-action-hover"
               id="new-content-button"
               type="button"
               onClick={() => scrollToBottom(true)}
@@ -1164,23 +1127,5 @@ export function App() {
       <Toaster position="bottom-right" closeButton visibleToasts={4} />
     </div>
     </TooltipProvider>
-  )
-}
-
-function InteractionCardWrapper({
-  item,
-  onReply,
-  turnCostUsd,
-}: {
-  item: Extract<ConversationState['items'][number], { kind: 'interaction' }>
-  onReply: (item: Extract<StreamEvent, { type: 'interaction' }>, outcome: ReplyOutcome) => Promise<void>
-  turnCostUsd?: number | null
-}) {
-  return (
-    <InteractionCard
-      item={item}
-      turnCostUsd={turnCostUsd}
-      onReply={outcome => onReply({ ...item.event, id: item.interactionId } as unknown as Extract<StreamEvent, { type: 'interaction' }>, outcome)}
-    />
   )
 }

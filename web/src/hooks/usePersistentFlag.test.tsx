@@ -13,6 +13,11 @@ function Harness({ storageKey }: { storageKey: string }) {
   )
 }
 
+function InitialValueHarness() {
+  const [enabled] = usePersistentFlag('flag-nova', true)
+  return <output data-testid="initial-value">{String(enabled)}</output>
+}
+
 describe('o colapso das laterais persiste entre recargas', () => {
   it('lembrar o estado no localStorage sob a chave dada', async () => {
     localStorage.removeItem('test:flag')
@@ -28,5 +33,13 @@ describe('o colapso das laterais persiste entre recargas', () => {
     expect(second.getByRole('button').getAttribute('aria-pressed')).toBe('true')
     await act(async () => {})
     localStorage.removeItem('test:flag')
+  })
+
+  it('usa o valor inicial quando a preferência ainda não existe', () => {
+    localStorage.removeItem('flag-nova')
+    const { getByTestId } = render(<InitialValueHarness />)
+
+    expect(getByTestId('initial-value')).toHaveTextContent('true')
+    localStorage.removeItem('flag-nova')
   })
 })

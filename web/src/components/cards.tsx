@@ -1,6 +1,11 @@
+import { memo } from 'react'
+
 import { formatDurationMs, formatUsd } from '@/lib/format'
 import type { ConversationItem, DebateMainItem, UsageTotalData } from '@/state/conversation'
 import { DiffPreview } from './DiffPreview'
+import { Disclosure } from './Disclosure'
+import { RichMarkdown } from './RichMarkdown'
+import { ResponseActions } from './ResponseActions'
 
 /**
  * Renderizadores dos itens da conversa — portados de `web/app.js`
@@ -9,14 +14,13 @@ import { DiffPreview } from './DiffPreview'
  * addUsage, updateCompaction, addError, showTranslationWarning).
  */
 
-export function AssistantCard({ item }: { item: Extract<ConversationItem, { kind: 'assistant' }> }) {
+function AssistantCardBase({ item, richMarkdown = true, streamReveal = true }: { item: Extract<ConversationItem, { kind: 'assistant' }>; richMarkdown?: boolean; streamReveal?: boolean }) {
   const differs = Boolean(item.requestedModel && item.model && item.requestedModel !== item.model)
   return (
-    <div className="message-row assistant-row mx-auto mb-5 flex max-w-[var(--measure)] items-start gap-3">
+    <div className="message-row assistant-row group mx-auto mb-5 flex max-w-[var(--measure)] items-start gap-3">
       <div className="avatar mt-0.5 grid size-6 shrink-0 place-items-center rounded-xs bg-claude font-mono text-[11px] font-bold text-white">C</div>
       <div className="message-card min-w-0 flex-1 text-[14.5px] leading-[1.68]">
-        {/* HTML higienizado no servidor, como hoje. */}
-        <div dangerouslySetInnerHTML={{ __html: item.html }} />
+        <RichMarkdown text={item.text} html={item.html} enabled={richMarkdown} live={item.live} instant={!streamReveal} />
         {item.model && (
           <div className={`${differs ? 'response-model model-routing border-warning-soft text-warning' : 'response-model border-line text-ink-muted'} mt-2.5 inline-block rounded-xs border bg-surface px-1.75 py-0.5 font-mono text-[10.5px]`} title="Nome devolvido pela API. Proxies e roteadores podem encaminhar a solicitação para outro backend.">
             {differs
@@ -24,10 +28,19 @@ export function AssistantCard({ item }: { item: Extract<ConversationItem, { kind
               : `API reportou: ${item.model}`}
           </div>
         )}
+        {item.text !== undefined && (
+          <ResponseActions
+            text={item.text}
+            meta={`Claude${item.model ? ` · ${item.model}` : ''}`}
+            timestamp={item.timestamp}
+          />
+        )}
       </div>
     </div>
   )
 }
+
+export const AssistantCard = memo(AssistantCardBase)
 
 export function UserCard({ item }: { item: Extract<ConversationItem, { kind: 'user' }> }) {
   return (
@@ -70,25 +83,38 @@ export function UserCard({ item }: { item: Extract<ConversationItem, { kind: 'us
   )
 }
 
-export function CodexMessageCard({
+function CodexMessageCardBase({
   item,
+  richMarkdown = true,
+  streamReveal = true,
 }: {
   item: Extract<ConversationItem, { kind: 'codex-message' }>
+  richMarkdown?: boolean
+  streamReveal?: boolean
 }) {
   return (
-    <div className="message-row assistant-row codex-row mx-auto mb-5 flex max-w-[var(--measure)] items-start gap-3">
+    <div className="message-row assistant-row codex-row group mx-auto mb-5 flex max-w-[var(--measure)] items-start gap-3">
       <div className="avatar codex-avatar mt-0.5 grid size-6 shrink-0 place-items-center rounded-xs bg-codex font-mono text-[11px] font-bold text-white">X</div>
       <div className="message-card codex-message-card min-w-0 flex-1 rounded-sm border border-[rgba(129,140,248,0.2)] bg-[rgba(129,140,248,0.03)] px-4 py-3">
-        <div dangerouslySetInnerHTML={{ __html: item.html }} />
+        <RichMarkdown text={item.text} html={item.html} enabled={richMarkdown} live={item.live} instant={!streamReveal} />
         <div className="response-model codex-badge mt-2.5 inline-block rounded-xs border border-[rgba(129,140,248,0.25)] bg-codex-soft px-1.75 py-0.5 font-mono text-[10.5px] text-codex">
           Codex{item.model ? ` · ${item.model}` : ''} · rodada {item.round}
         </div>
+        {item.text !== undefined && (
+          <ResponseActions
+            text={item.text}
+            meta={`Codex${item.model ? ` · ${item.model}` : ''}${item.round !== undefined ? ` · rodada ${item.round}` : ''}`}
+            timestamp={item.timestamp}
+          />
+        )}
       </div>
     </div>
   )
 }
 
-export function CodexReasoningCard({
+export const CodexMessageCard = memo(CodexMessageCardBase)
+
+export const CodexReasoningCard = memo(function CodexReasoningCard({
   item,
 }: {
   item: Extract<ConversationItem, { kind: 'codex-reasoning' }>
@@ -96,13 +122,18 @@ export function CodexReasoningCard({
   // Sem rodada é o raciocínio da implementação.
   const roundLabel = item.round === undefined || item.round === null ? 'implementação' : `rodada ${item.round}`
   return (
-    <details className={`codex-reasoning ml-[38px] mb-3 max-w-[calc(var(--measure)-38px)] rounded-sm border border-[rgba(129,140,248,0.2)] bg-[rgba(129,140,248,0.04)] px-3 py-2${item.completed ? ' completed' : ''}`} open={!item.completed ? true : undefined}>
-      <summary className="cursor-pointer font-semibold text-[11.5px] text-ink-secondary hover:text-ink-primary">
-        <span className={`reasoning-pulse mr-1.5 inline-block size-1.25 rounded-full bg-codex shadow-[0_0_6px_rgba(129,140,248,0.6)]${item.completed ? ' bg-consensus animate-none' : ' animate-[pulse_1.1s_ease-in-out_infinite]'}`} aria-hidden="true" />
-        {item.completed
-          ? `Raciocínio do Codex · ${roundLabel}`
-          : `Raciocínio disponibilizado pelo Codex · ${roundLabel}`}
-      </summary>
+    <Disclosure
+      className={`codex-reasoning ml-[38px] mb-3 max-w-[calc(var(--measure)-38px)] rounded-sm border border-[rgba(129,140,248,0.2)] bg-[rgba(129,140,248,0.04)] px-3 py-2${item.completed ? ' completed' : ''}`}
+      initialOpen={!item.completed}
+      summary={(
+        <>
+          <span className={`reasoning-pulse mr-1.5 inline-block size-1.25 rounded-full bg-codex shadow-[0_0_6px_rgba(129,140,248,0.6)]${item.completed ? ' bg-consensus animate-none' : ' animate-[pulse_1.1s_ease-in-out_infinite]'}`} aria-hidden="true" />
+          {item.completed
+            ? `Raciocínio do Codex · ${roundLabel}`
+            : `Raciocínio disponibilizado pelo Codex · ${roundLabel}`}
+        </>
+      )}
+    >
       <section className="reasoning-section reasoning-summary mt-2">
         <strong className="mb-1 block text-[10px] uppercase tracking-[0.06em] text-ink-muted">Resumo</strong>
         <pre className="max-h-55 overflow-auto whitespace-pre-wrap text-[11px] leading-[1.5] text-ink-secondary" aria-live="off">{item.summary}</pre>
@@ -113,29 +144,26 @@ export function CodexReasoningCard({
           <pre className="max-h-55 overflow-auto whitespace-pre-wrap text-[11px] leading-[1.5] text-ink-secondary" aria-live="off">{item.rawText ?? item.raw}</pre>
         </section>
       )}
-    </details>
+    </Disclosure>
   )
-}
+})
 
-export function ActivityCard({ item }: { item: Extract<ConversationItem, { kind: 'activity' }> }) {
+export const ActivityCard = memo(function ActivityCard({ item }: { item: Extract<ConversationItem, { kind: 'activity' }> }) {
+  const summary = item.diff ? `${item.toolName} · ${item.diff.path}` : `${item.agent || 'Claude'} usou ${item.toolName}`
   return (
-    <details className={`activity-card ml-[38px] mb-3 max-w-[calc(var(--measure)-38px)] rounded-xs border border-line bg-surface px-2.5 py-1.5 text-[11.5px]${item.diff ? ' diff-activity overflow-hidden p-0' : ''}`} open={item.open || undefined}>
+    <Disclosure
+      className={`activity-card ml-[38px] mb-3 max-w-[calc(var(--measure)-38px)] rounded-xs border border-line bg-surface px-2.5 py-1.5 text-[11.5px]${item.diff ? ' diff-activity overflow-hidden p-0' : ''}`}
+      initialOpen={Boolean(item.open)}
+      summary={<span className={`${item.diff ? 'overflow-hidden text-ellipsis whitespace-nowrap font-mono font-medium' : 'font-semibold'} text-ink-secondary hover:text-ink-primary`}>{summary}</span>}
+    >
       {item.diff ? (
-        <>
-          <summary className="overflow-hidden text-ellipsis whitespace-nowrap px-2.5 py-1.5 font-mono font-medium text-ink-secondary hover:text-ink-primary">
-            {`${item.toolName} · ${item.diff.path}`}
-          </summary>
-          <DiffPreview diff={item.diff} />
-        </>
+        <DiffPreview diff={item.diff} />
       ) : (
-        <>
-          <summary className="cursor-pointer font-semibold text-ink-secondary hover:text-ink-primary">{`${item.agent || 'Claude'} usou ${item.toolName}`}</summary>
-          <pre className="mt-2 max-h-50 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-[1.45] text-ink-muted">{item.details}</pre>
-        </>
+        <pre className="mt-2 max-h-50 overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-[1.45] text-ink-muted">{item.details}</pre>
       )}
-    </details>
+    </Disclosure>
   )
-}
+})
 
 export function ConsensusStatusCard({
   item,
@@ -171,21 +199,19 @@ export function ImplementationReviewStatusCard({
 
 export function ReviewCard({ item }: { item: Extract<ConversationItem, { kind: 'review-card' }> }) {
   return (
-    <details className="review-card ml-[38px] mb-3 min-w-0 max-w-[calc(var(--measure)-38px)] rounded-sm border border-line bg-surface px-3 py-2.25" open>
-      <summary className="cursor-pointer font-semibold text-ink-secondary hover:text-ink-primary">{item.title}</summary>
+    <Disclosure className="review-card ml-[38px] mb-3 min-w-0 max-w-[calc(var(--measure)-38px)] rounded-sm border border-line bg-surface px-3 py-2.25" initialOpen summary={<span className="font-semibold text-ink-secondary hover:text-ink-primary">{item.title}</span>}>
       <div className="review-body">
         <pre className="mt-2 max-h-60 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.5] text-ink-primary">{item.parecer}</pre>
       </div>
-    </details>
+    </Disclosure>
   )
 }
 
 export function PlanCard({ item }: { item: Extract<ConversationItem, { kind: 'plan' }> }) {
   return (
-    <details className={`plan-card ml-[38px] mb-3 min-w-0 max-w-[calc(var(--measure)-38px)] rounded-sm border bg-surface px-3 py-2.25 ${item.agreed ? 'agreed border-consensus/35' : 'draft border-warning/30'}`} open>
-      <summary className={`cursor-pointer font-semibold ${item.agreed ? 'text-consensus' : 'text-warning'}`}>{item.agreed ? `Plano acordado · rodada ${item.round}` : `Rascunho sem consenso · rodada ${item.round}`}</summary>
+    <Disclosure className={`plan-card ml-[38px] mb-3 min-w-0 max-w-[calc(var(--measure)-38px)] rounded-sm border bg-surface px-3 py-2.25 ${item.agreed ? 'agreed border-consensus/35' : 'draft border-warning/30'}`} initialOpen summary={<span className={`font-semibold ${item.agreed ? 'text-consensus' : 'text-warning'}`}>{item.agreed ? `Plano acordado · rodada ${item.round}` : `Rascunho sem consenso · rodada ${item.round}`}</span>}>
       <pre className="mt-2 max-h-60 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.5] text-ink-primary">{item.text}</pre>
-    </details>
+    </Disclosure>
   )
 }
 
@@ -229,8 +255,7 @@ export function UsageCard({ item }: { item: Extract<ConversationItem, { kind: 'u
     ? `Custo estimado ${formatUsd(item.total.estimatedCostUsd)} de um teto de ${formatUsd(item.total.limitUsd)}`
     : `Consumo parcial · ${item.partialLabel ?? ''}`
   return (
-    <details className={`usage-card ml-[38px] mb-3 w-fit max-w-full rounded-xs border border-line bg-surface px-2.5 py-1.25 ${item.total ? 'total' : ''}`}>
-      <summary className={`cursor-pointer text-[11px] font-semibold ${item.total ? 'text-[#fde68a]' : 'text-ink-muted'}`}>{summary}</summary>
+    <Disclosure className={`usage-card ml-[38px] mb-3 w-fit max-w-full rounded-xs border border-line bg-surface px-2.5 py-1.25 ${item.total ? 'total' : ''}`} summary={<span className={`text-[11px] font-semibold ${item.total ? 'text-[#fde68a]' : 'text-ink-muted'}`}>{summary}</span>}>
       {item.rounds.length > 0 && (
         <div className="usage-rounds mt-1.5 grid gap-0.75">
           {item.rounds.map((line, index) => (
@@ -241,7 +266,7 @@ export function UsageCard({ item }: { item: Extract<ConversationItem, { kind: 'u
         </div>
       )}
       {item.total && <UsageTotalRows total={item.total} />}
-    </details>
+    </Disclosure>
   )
 }
 
@@ -362,16 +387,21 @@ export function TaskCostBanner({
 }
 
 /** U4 — fila de debate: as posições da mesma rodada, lado a lado. */
-export function DebateRoundRow({ main }: { main: DebateMainItem[] }) {
+function DebateRoundRowBase({ main, richMarkdown = true, streamReveal = true }: { main: DebateMainItem[]; richMarkdown?: boolean; streamReveal?: boolean }) {
   return (
     <div className="debate-round-row grid min-w-0 grid-cols-[repeat(auto-fit,minmax(300px,1fr))] items-start gap-2.5 mb-3.5 max-[720px]:grid-cols-1" role="list" aria-label={`Debate com ${main.length} participantes`}>
       {main.map(item =>
         item.kind === 'assistant' ? (
-          <AssistantCard key={item.id} item={item} />
+          <AssistantCard key={item.id} item={item} richMarkdown={richMarkdown} streamReveal={streamReveal} />
         ) : (
-          <CodexMessageCard key={item.id} item={item} />
+          <CodexMessageCard key={item.id} item={item} richMarkdown={richMarkdown} streamReveal={streamReveal} />
         ),
       )}
     </div>
   )
 }
+
+export const DebateRoundRow = memo(DebateRoundRowBase, (previous, next) => {
+  if (previous.richMarkdown !== next.richMarkdown || previous.streamReveal !== next.streamReveal || previous.main.length !== next.main.length) return false
+  return previous.main.every((item, index) => item === next.main[index])
+})

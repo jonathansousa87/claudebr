@@ -584,7 +584,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     const shown = extractConsensus(result.text).text
     if (shown) {
       const codexMessage = {
-        type: 'codex_message', html: markdown.render(shown), round,
+        type: 'codex_message', text: shown, html: markdown.render(shown), round, timestamp: Date.now(),
         model: spokenModel,
       }
       emit(codexMessage)
