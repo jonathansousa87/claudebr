@@ -53,6 +53,26 @@
   --color-danger: #f43f5e;
   --color-danger-soft: rgba(244, 63, 94, 0.12);
 
+  /* Tokens que ainda pertenciam à folha artesanal durante a migração. */
+  --color-accent: #3b82f6;
+  --color-accent-soft: rgba(59, 130, 246, 0.1);
+  --color-accent-hover: #60a5fa;
+  --color-claude-accent: var(--color-claude);
+  --color-codex-accent: var(--color-codex);
+  --color-consensus-accent: var(--color-consensus);
+  --color-warning-accent: var(--color-warning);
+  --color-danger-accent: var(--color-danger);
+
+  /* Geometria compartilhada pelos utilitários e pelos poucos estilos residuais. */
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-panel: 0 8px 32px -4px rgba(0, 0, 0, 0.5);
+  --measure: 920px;
+  --tap: 42px;
+
   /*
    * Ponte semântica shadcn → tokens do Consenso. Os componentes de registry
    * (popover, dropdown-menu, field, item, combobox, sheet, badge…) chegam

@@ -890,9 +890,9 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={200}>
-    <div className={`app-shell${desktopRightCollapsed ? ' right-collapsed' : ''}`}>
+    <div className={`app-shell relative grid h-screen min-h-0 grid-cols-[auto_minmax(0,1fr)_var(--right-w,280px)] grid-rows-[var(--topbar-h)_minmax(0,1fr)] bg-canvas [--topbar-h:45px] max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:[--topbar-h:80px]${desktopRightCollapsed ? ' right-collapsed [--right-w:0px]' : ''}`}>
       <div
-        className="drawer-scrim"
+        className="drawer-scrim fixed inset-0 z-[14] bg-[rgba(4,5,8,0.72)] backdrop-blur-[2px]"
         id="drawer-scrim"
         hidden={!(narrow && (graphOpen || rightDrawerOpen))}
         onClick={() => {
@@ -901,7 +901,7 @@ export function App() {
         }}
       />
 
-      <SidebarProvider defaultOpen={getInitialSidebarOpen()} className="app-left h-full min-h-0 w-auto">
+      <SidebarProvider defaultOpen={getInitialSidebarOpen()} className="app-left row-start-2 h-full min-h-0 w-auto">
         <LeftSidebar
           workingDirectory={workingDirectory}
           recents={recents}
@@ -917,7 +917,7 @@ export function App() {
           onOpenModels={() => setModal('providerModels')}
           onToggleGraph={() => setGraphOpen(open => !open)}
         />
-        <SidebarTrigger className="app-left-mobile-trigger mobile-only" />
+        <SidebarTrigger className="app-left-mobile-trigger mobile-only fixed left-2 top-[calc(var(--topbar-h)+8px)] z-[25] hidden max-[820px]:inline-flex" />
       </SidebarProvider>
 
       <TopBar
@@ -935,10 +935,10 @@ export function App() {
         onOpenPalette={() => setPaletteOpen(true)}
         onToggleRightDrawer={() => setRightDrawerOpen(open => !open)}
       />
-      <main className="app-center">
-        <div className={`workspace${graphOpen ? ' graph-open' : ''}`} id="workspace">
+      <main className="app-center row-start-2 flex min-w-0 min-h-0 flex-col overflow-hidden">
+        <div className={`workspace relative grid min-w-0 min-h-0 grid-cols-[minmax(0,1fr)_0] grid-rows-[minmax(0,1fr)_auto] transition-[grid-template-columns] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]${graphOpen ? ' graph-open grid-cols-[minmax(0,1fr)_minmax(340px,420px)]' : ''}`} id="workspace">
           <section
-            className="conversation"
+            className="conversation col-start-1 row-start-1 min-w-0 min-h-0 overflow-y-auto scroll-smooth px-[max(24px,calc((100%-var(--measure))/2))] pb-5 pt-6 text-sm max-[820px]:px-3 max-[820px]:pb-2.5 max-[820px]:pt-4"
             id="conversation"
             role="log"
             aria-label="Conversa"
@@ -1017,7 +1017,7 @@ export function App() {
 
           {!following && (
             <button
-              className="new-content-button"
+              className="new-content-button z-4 col-start-1 row-start-1 mb-3 mr-6 self-end justify-self-end rounded-sm border border-accent bg-accent px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-panel hover:bg-accent-hover"
               id="new-content-button"
               type="button"
               onClick={() => scrollToBottom(true)}
@@ -1096,12 +1096,12 @@ export function App() {
       </main>
 
       {desktopRightCollapsed && (
-        <div className="app-right-reopen" onClick={() => setRightCollapsed(false)} title="Expandir ( ] )">
+        <div className="app-right-reopen fixed right-0 top-[calc(50vh+(var(--topbar-h)/2))] z-[15] flex h-14 w-2.5 -translate-y-1/2 items-center justify-center rounded-l-[5px] border border-r-0 border-line-strong bg-surface text-sm text-ink-primary transition-colors hover:bg-surface-active hover:text-codex" onClick={() => setRightCollapsed(false)} title="Expandir ( ] )">
           ‹
         </div>
       )}
       <aside
-        className={`app-right${narrow ? (rightDrawerOpen ? ' open' : '') : desktopRightCollapsed ? '' : ' open'}`}
+        className={`app-right relative row-start-2 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface-subtle transition-[width] duration-150 max-[820px]:fixed max-[820px]:right-0 max-[820px]:top-[var(--topbar-h)] max-[820px]:bottom-0 max-[820px]:z-20 max-[820px]:w-[min(320px,90vw)] max-[820px]:translate-x-full max-[820px]:transition-transform${narrow && rightDrawerOpen ? ' open max-[820px]:translate-x-0' : ''}${desktopRightCollapsed ? ' border-l-0' : ''}`}
         aria-hidden={narrow && !rightDrawerOpen}
         inert={narrow && !rightDrawerOpen}
       >
@@ -1116,7 +1116,7 @@ export function App() {
             ›
           </button>
         )}
-        <div className="right-content">
+        <div className="right-content flex min-h-0 flex-1 flex-col px-3 py-3.5">
           <RightPanel
             seats={orchestrationSeats}
             statuses={participantStatuses}

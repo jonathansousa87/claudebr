@@ -89,8 +89,8 @@ export function LeftSidebar({
         <SidebarGroup className="group-data-[collapsible=icon]:hidden">
           <SidebarGroupLabel>Recentes</SidebarGroupLabel>
           <SidebarGroupContent>
-            {!recents && recentsLoading && <p className="empty-pane-note px-2">Carregando conversas…</p>}
-            {recents?.length === 0 && <p className="empty-pane-note px-2">Nenhuma conversa neste projeto ainda.</p>}
+            {!recents && recentsLoading && <p className="empty-pane-note px-2 py-2 text-[12.5px] text-ink-muted">Carregando conversas…</p>}
+            {recents?.length === 0 && <p className="empty-pane-note px-2 py-2 text-[12.5px] text-ink-muted">Nenhuma conversa neste projeto ainda.</p>}
             <SidebarMenu>
               {recents?.map(session => (
                 <SidebarMenuItem key={`${session.sessionId}:${session.conversationId ?? ''}`}>
@@ -100,7 +100,7 @@ export function LeftSidebar({
                     tooltip={session.title}
                   >
                     <span
-                      className={`session-dot ${session.active ? 'session-dot-active' : 'session-dot-idle'}`}
+                      className={`session-dot size-1.5 shrink-0 rounded-full ${session.active ? 'session-dot-active bg-consensus shadow-[0_0_6px_rgba(16,185,129,0.5)]' : 'session-dot-idle border-[1.5px] border-ink-muted'}`}
                       aria-hidden="true"
                     />
                     <span className="truncate">{session.title}</span>

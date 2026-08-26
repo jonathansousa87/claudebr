@@ -51,22 +51,22 @@ function OrchestrationPane({
     : undefined
   return (
     <div>
-      <dl className="orchestration-meta">
+      <dl className="orchestration-meta grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 py-2.5 pb-1 text-[13px] text-ink-muted">
         {!chat && (
           <>
-            <dt>RODADA</dt>
-            <dd>{round === null ? '—' : `${String(round).padStart(2, '0')} / 10`}</dd>
+            <dt className="tracking-[0.1em]">RODADA</dt>
+            <dd className="text-right font-mono tabular-nums text-ink-primary">{round === null ? '—' : `${String(round).padStart(2, '0')} / 10`}</dd>
           </>
         )}
-        <dt>CONTEXTO</dt>
-        <dd>{contextTokens === null ? '—' : formatTokens(contextTokens)}</dd>
-        <dt>CUSTO</dt>
-        <dd>{costUsd === null ? '—' : formatUsd(costUsd)}</dd>
+        <dt className="tracking-[0.1em]">CONTEXTO</dt>
+        <dd className="text-right font-mono tabular-nums text-ink-primary">{contextTokens === null ? '—' : formatTokens(contextTokens)}</dd>
+        <dt className="tracking-[0.1em]">CUSTO</dt>
+        <dd className="text-right font-mono tabular-nums text-ink-primary">{costUsd === null ? '—' : formatUsd(costUsd)}</dd>
       </dl>
       {chat ? (
-        <p className="orchestration-chat-note">Conversa direta com o modelo — sem debate entre agentes.</p>
+        <p className="orchestration-chat-note mt-3 text-[12.5px] leading-normal text-ink-muted">Conversa direta com o modelo — sem debate entre agentes.</p>
       ) : (
-        <div className="orchestration-list">
+        <div className="orchestration-list relative flex flex-col gap-2">
           {runningParticipant && (
             <AnimatedBeam
               active
@@ -90,7 +90,7 @@ function OrchestrationPane({
               />
             )
           })}
-          {!liveAvailable && <p className="live-unavailable-note">Estado ao vivo indisponível.</p>}
+          {!liveAvailable && <p className="live-unavailable-note mt-2.5 text-[13px] text-ink-muted">Estado ao vivo indisponível.</p>}
         </div>
       )}
     </div>
@@ -109,13 +109,13 @@ function formatTokens(value: number): string {
 /** S4 auxiliar — feed de atividade dos agentes. */
 function ActivityPane({ feed }: { feed: Array<{ agent: 'claude' | 'codex'; text: string }> }) {
   if (!feed.length) {
-    return <p className="empty-pane-note">Nenhuma atividade neste turno ainda.</p>
+    return <p className="empty-pane-note px-0.5 py-2 text-[12.5px] text-ink-muted">Nenhuma atividade neste turno ainda.</p>
   }
   return (
-    <div className="activity-feed">
+    <div className="activity-feed flex flex-col gap-1.5">
       {feed.map((entry, index) => (
-        <div className="activity-feed-row" key={index}>
-          <span className={`activity-feed-agent agent-${entry.agent}`}>{entry.agent === 'claude' ? 'Claude' : 'Codex'}</span>
+        <div className="activity-feed-row flex gap-2 rounded-sm border border-line bg-surface px-2.5 py-1.5 text-[13px] text-ink-secondary" key={index}>
+          <span className={`activity-feed-agent shrink-0 font-semibold ${entry.agent === 'claude' ? 'text-claude' : 'text-codex'}`}>{entry.agent === 'claude' ? 'Claude' : 'Codex'}</span>
           <span>{entry.text}</span>
         </div>
       ))}
@@ -126,12 +126,12 @@ function ActivityPane({ feed }: { feed: Array<{ agent: 'claude' | 'codex'; text:
 /** S4 auxiliar — arquivos tocados no turno. */
 function FilesPane({ files }: { files: string[] }) {
   if (!files.length) {
-    return <p className="empty-pane-note">Nenhum arquivo tocado neste turno.</p>
+    return <p className="empty-pane-note px-0.5 py-2 text-[12.5px] text-ink-muted">Nenhum arquivo tocado neste turno.</p>
   }
   return (
-    <div className="files-feed">
+    <div className="files-feed flex flex-col gap-1">
       {files.map(file => (
-        <code key={file} title={file}>
+        <code className="overflow-hidden text-ellipsis whitespace-nowrap rounded-xs border border-line bg-surface px-2 py-1 text-[11.5px] text-ink-secondary" key={file} title={file}>
           {file}
         </code>
       ))}
@@ -161,13 +161,13 @@ export function RightPanel({
   mode: Mode
 }) {
   return (
-    <Tabs defaultValue="orchestration" className="right-tabs">
+    <Tabs defaultValue="orchestration" className="right-tabs flex h-full flex-col">
       <TabsList>
         <TabsTrigger value="orchestration">Orquestração</TabsTrigger>
         <TabsTrigger value="activity">Atividade</TabsTrigger>
         <TabsTrigger value="files">Arquivos</TabsTrigger>
       </TabsList>
-      <TabsContent value="orchestration" className="right-tab-body" asChild>
+      <TabsContent value="orchestration" className="right-tab-body min-h-0 flex-1 overflow-y-auto pt-2.5 [scrollbar-width:thin]" asChild>
         <div>
           <OrchestrationPane
             seats={seats}
@@ -180,12 +180,12 @@ export function RightPanel({
           />
         </div>
       </TabsContent>
-      <TabsContent value="activity" className="right-tab-body" asChild>
+      <TabsContent value="activity" className="right-tab-body min-h-0 flex-1 overflow-y-auto pt-2.5 [scrollbar-width:thin]" asChild>
         <div>
           <ActivityPane feed={activityFeed} />
         </div>
       </TabsContent>
-      <TabsContent value="files" className="right-tab-body" asChild>
+      <TabsContent value="files" className="right-tab-body min-h-0 flex-1 overflow-y-auto pt-2.5 [scrollbar-width:thin]" asChild>
         <div>
           <FilesPane files={touchedFiles} />
         </div>
