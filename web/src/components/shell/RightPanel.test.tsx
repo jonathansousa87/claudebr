@@ -101,5 +101,6 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
       />,
     )
     expect(document.querySelector('.orchestration-beam')).toBeNull()
+    expect(document.querySelector('.orchestration-circuit')).toBeNull()
   })
 })

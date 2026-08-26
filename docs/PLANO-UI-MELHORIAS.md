@@ -543,11 +543,20 @@ produção pediu — registradas abaixo como M4.1 e M4.2, mesma disciplina de
   `<select>` dinâmicos de `InteractionCard.tsx` continuam como dívida isolada
   do M1, sem entrar nesta migração.
 
-### Próxima fase: M6 — efeitos reais
+- **M6 — feito.** `product/effects.tsx` e a folha `styles/components.css`
+  foram removidos. `AnimatedBeam` agora usa o `containerRef` e os refs reais
+  dos cartões; `BorderBeam` e `DotmSquare3` só aparecem no estado
+  `participant_status=running`. O diagrama do turno usa `CircuitBoard` quando
+  há estado ao vivo, e o vazio do contexto usa `DotPattern`. A galeria aponta
+  para os mesmos componentes reais. Sem `participant_status`, beam, borda,
+  circuito animado e loader ficam apagados. A prova visual em GIF não foi
+  capturada nesta sessão porque o navegador integrado estava indisponível;
+  build e testes automatizados ficaram verdes.
 
-Apagar `product/effects.tsx` e trocar os efeitos imperativos restantes pelos
-componentes reais já instalados. O débito de reprova manual do `⌘B` + reload
-continua independente desta fase.
+### Próxima fase: M7 — estados vazios e detalhe
+
+O débito de reprova manual do `⌘B` + reload continua independente das fases de
+efeitos.
 
 ---
 
