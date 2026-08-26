@@ -50,7 +50,7 @@ function TurnCircuit({
     from: nodes[0]!.id,
     to: node.id,
     animated: statuses[circuitSeats[index + 1]!.label]?.state === 'running',
-    color: 'rgba(148, 163, 184, 0.24)',
+    color: 'var(--color-graph-trace)',
     pulseColor: 'var(--color-consensus)',
   }))
 
@@ -63,10 +63,10 @@ function TurnCircuit({
       width={320}
       height={112}
       gridSize={16}
-      gridColor="rgba(148, 163, 184, 0.12)"
-      traceColor="rgba(148, 163, 184, 0.28)"
+      gridColor="var(--color-graph-grid)"
+      traceColor="var(--color-graph-trace-strong)"
       pulseColor="var(--color-consensus)"
-      nodeColor="rgba(148, 163, 184, 0.5)"
+      nodeColor="var(--color-graph-node)"
       pulseSpeed={2.8}
       traceWidth={1}
       variant="dark"

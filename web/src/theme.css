@@ -40,6 +40,10 @@
   --color-line: rgba(255, 255, 255, 0.07);
   --color-line-strong: rgba(255, 255, 255, 0.13);
   --color-line-focus: #3b82f6;
+  --color-graph-grid: rgba(148, 163, 184, 0.12);
+  --color-graph-trace: rgba(148, 163, 184, 0.24);
+  --color-graph-trace-strong: rgba(148, 163, 184, 0.28);
+  --color-graph-node: rgba(148, 163, 184, 0.5);
 
   /* Acentos semânticos e de agente */
   --color-claude: #e07a5f;
