@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check } from 'lucide-react'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
+import { EmptyState } from '@/components/product/EmptyState'
 import { MOCK_SKILLS, PROMPT_TEMPLATES, SKILL_STAGES } from '@/data/prompts'
 import type { PromptTemplate } from '@/data/prompts'
 
@@ -68,7 +69,9 @@ export function PromptLibraryPanel({
         {status}
       </p>
       <CommandList>
-        <CommandEmpty>Nada encontrado.</CommandEmpty>
+        <CommandEmpty>
+          <EmptyState kind="skills" className="min-h-[180px] border-0 bg-transparent p-4" />
+        </CommandEmpty>
         <CommandGroup heading="Ações preparadas">
           {PROMPT_TEMPLATES.map(template => (
             <HoverCard key={template.title} openDelay={250}>

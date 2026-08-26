@@ -1,8 +1,11 @@
 import { useRef } from 'react'
+import { Info } from 'lucide-react'
 
 import { AnimatedBeam } from '@/components/ui/animated-beam'
 import { CircuitBoard } from '@/components/ui/circuit-board'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { EmptyState } from '@/components/product/EmptyState'
 import { ParticipantCard, type ParticipantState } from '@/components/product/ParticipantCard'
 import type { Mode } from '@/components/Composer'
 
@@ -126,40 +129,60 @@ function OrchestrationPane({
         <dd className="text-right font-mono tabular-nums text-ink-primary">{costUsd === null ? '—' : formatUsd(costUsd)}</dd>
       </dl>
       {chat ? (
-        <p className="orchestration-chat-note mt-3 text-[12.5px] leading-normal text-ink-muted">Conversa direta com o modelo — sem debate entre agentes.</p>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              className="orchestration-chat-note mt-3 inline-flex items-center gap-1.5 rounded-xs border-0 bg-transparent p-0 text-[12.5px] leading-normal text-ink-muted hover:text-ink-primary"
+              type="button"
+              aria-label="Sobre o modo Chat"
+            >
+              <Info className="size-3.5" aria-hidden="true" />
+              <span>Chat direto</span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start">
+            Conversa direta com o modelo — sem debate entre agentes.
+          </TooltipContent>
+        </Tooltip>
       ) : (
         <div ref={orchestrationRef} className="orchestration-list relative flex flex-col gap-2 [--participant-row-step:82px]">
-          {runningParticipant && beamSource && (
-            <AnimatedBeam
-              className="orchestration-beam z-0"
-              containerRef={orchestrationRef}
-              fromRef={brainCardRef}
-              toRef={runningCardRef}
-              curvature={-24}
-              pathColor={`var(--color-${runningParticipant.seat.runtime})`}
-              pathOpacity={0.32}
-              pathWidth={1.5}
-              gradientStartColor={`var(--color-${runningParticipant.seat.runtime})`}
-              gradientStopColor="var(--color-consensus)"
-              duration={2.8}
-            />
+          {visibleSeats.length === 0 ? (
+            <EmptyState kind="participants" className="min-h-[180px] border-0 bg-transparent px-1" />
+          ) : (
+            <>
+              {runningParticipant && beamSource && (
+                <AnimatedBeam
+                  className="orchestration-beam z-0"
+                  containerRef={orchestrationRef}
+                  fromRef={brainCardRef}
+                  toRef={runningCardRef}
+                  curvature={-24}
+                  pathColor={`var(--color-${runningParticipant.seat.runtime})`}
+                  pathOpacity={0.32}
+                  pathWidth={1.5}
+                  gradientStartColor={`var(--color-${runningParticipant.seat.runtime})`}
+                  gradientStopColor="var(--color-consensus)"
+                  duration={2.8}
+                />
+              )}
+              {visibleSeats.map(seat => {
+                const status = liveAvailable ? statuses[seat.label] : undefined
+                return (
+                  <ParticipantCard
+                    key={seat.label}
+                    ref={seat.label === beamSource?.label ? brainCardRef : seat.label === runningParticipant?.seat.label ? runningCardRef : undefined}
+                    label={seat.label}
+                    runtime={seat.runtime}
+                    access={seat.access}
+                    state={status?.state ?? 'queued'}
+                    verdict={status?.verdict}
+                    evidence={status?.evidence ?? 0}
+                  />
+                )
+              })}
+              {!liveAvailable && <EmptyState kind="degraded" className="mt-1 min-h-0 border-0 bg-transparent px-1 py-3" />}
+            </>
           )}
-          {visibleSeats.map(seat => {
-            const status = liveAvailable ? statuses[seat.label] : undefined
-            return (
-              <ParticipantCard
-                key={seat.label}
-                ref={seat.label === beamSource?.label ? brainCardRef : seat.label === runningParticipant?.seat.label ? runningCardRef : undefined}
-                label={seat.label}
-                runtime={seat.runtime}
-                access={seat.access}
-                state={status?.state ?? 'queued'}
-                verdict={status?.verdict}
-                evidence={status?.evidence ?? 0}
-              />
-            )
-          })}
-          {!liveAvailable && <p className="live-unavailable-note mt-2.5 text-[13px] text-ink-muted">Estado ao vivo indisponível.</p>}
         </div>
       )}
     </div>
@@ -178,7 +201,7 @@ function formatTokens(value: number): string {
 /** S4 auxiliar — feed de atividade dos agentes. */
 function ActivityPane({ feed }: { feed: Array<{ agent: 'claude' | 'codex'; text: string }> }) {
   if (!feed.length) {
-    return <p className="empty-pane-note px-0.5 py-2 text-[12.5px] text-ink-muted">Nenhuma atividade neste turno ainda.</p>
+    return <EmptyState kind="activity" className="min-h-[180px] border-0 bg-transparent px-1 py-2" />
   }
   return (
     <div className="activity-feed flex flex-col gap-1.5">
@@ -195,7 +218,7 @@ function ActivityPane({ feed }: { feed: Array<{ agent: 'claude' | 'codex'; text:
 /** S4 auxiliar — arquivos tocados no turno. */
 function FilesPane({ files }: { files: string[] }) {
   if (!files.length) {
-    return <p className="empty-pane-note px-0.5 py-2 text-[12.5px] text-ink-muted">Nenhum arquivo tocado neste turno.</p>
+    return <EmptyState kind="files" className="min-h-[180px] border-0 bg-transparent px-1 py-2" />
   }
   return (
     <div className="files-feed flex flex-col gap-1">

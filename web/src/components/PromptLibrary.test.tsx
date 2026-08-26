@@ -90,4 +90,14 @@ describe('U7 — skills por etapa', () => {
 
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ skills: [MOCK_SKILLS[0]!.id] }))
   })
+
+  it('nomeia quando o filtro não encontra skills ou ações', async () => {
+    const user = userEvent.setup()
+    render(<StatefulLibrary />)
+
+    await user.type(screen.getByPlaceholderText('Filtrar ações e skills…'), 'resultado inexistente')
+
+    expect(await screen.findByText('Nenhuma skill encontrada')).toBeInTheDocument()
+    expect(document.querySelector('[data-empty-state="skills"]')).not.toBeNull()
+  })
 })

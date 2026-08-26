@@ -5,8 +5,9 @@ import { FIRST_RUN_NEXT_STEP, FirstRunWelcome } from './FirstRunWelcome'
 
 describe('primeira execução — conversa vazia', () => {
   it('explica o que acontece e aponta onde começar', () => {
-    render(<FirstRunWelcome />)
-    expect(screen.getByRole('heading', { name: 'Engenharia Colaborativa com Agentes' })).toBeInTheDocument()
+    const { container } = render(<FirstRunWelcome />)
+    expect(container.querySelector('[data-empty-state="conversation"]')).not.toBeNull()
+    expect(screen.getByText('Nova conversa')).toBeInTheDocument()
     expect(screen.getByText(FIRST_RUN_NEXT_STEP)).toBeInTheDocument()
   })
 })

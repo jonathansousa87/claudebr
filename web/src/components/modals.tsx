@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { postJson, readNdjson } from '@/lib/api'
 import type { ProviderCatalog, CodexModel } from '@/lib/models'
+import { EmptyState } from '@/components/product/EmptyState'
+import { Skeleton } from '@/components/ui/skeleton'
 
 const MODAL_BUTTON =
   'rounded-xs border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-primary transition-colors hover:border-line-strong hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50'
@@ -165,9 +167,20 @@ export function SessionsModal({
       </button>
       <div className="grid gap-1.5" aria-live="polite">
         {error && <p className="text-sm text-danger">{error}</p>}
-        {!error && !sessions && <p className="text-sm text-ink-muted">Carregando sessões…</p>}
+        {!error && !sessions && (
+          <div className="grid gap-2" role="status" aria-label="Carregando sessões">
+            {[0, 1, 2].map(index => (
+              <Skeleton className="h-14 rounded-xs" key={index} />
+            ))}
+          </div>
+        )}
         {sessions && sessions.length === 0 && (
-          <p className="text-sm text-ink-muted">Nenhuma sessão encontrada neste projeto.</p>
+          <EmptyState
+            kind="conversation"
+            title="Nenhuma sessão encontrada"
+            description="Inicie uma nova conversa para que ela apareça neste histórico."
+            className="min-h-[148px] border-0 bg-transparent p-2"
+          />
         )}
         {sessions?.map(session => (
           <SessionEntry

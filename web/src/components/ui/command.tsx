@@ -35,7 +35,7 @@ const CommandInput = ({
   ...props
 }: Omit<React.ComponentProps<typeof CommandPrimitive.Input>, 'defaultValue'>) => (
   <div className="command-input-wrap border-b border-line">
-    <CommandPrimitive className={cn('command-input w-full border-0 bg-transparent px-[15px] py-[13px] text-[14.5px] text-ink-primary outline-none placeholder:text-ink-muted', className)} {...props} />
+    <CommandPrimitive.Input className={cn('command-input w-full border-0 bg-transparent px-[15px] py-[13px] text-[14.5px] text-ink-primary outline-none placeholder:text-ink-muted', className)} {...props} />
   </div>
 )
 

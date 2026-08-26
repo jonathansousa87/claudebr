@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { readNdjson } from '@/lib/api'
+import { Skeleton } from '@/components/ui/skeleton'
 
 /**
  * Painel do mapa do código — portado de `web/code-graph-panel.js`.
@@ -189,11 +190,11 @@ export function CodeGraphPanel({
               </button>
             </div>
           ) : (
-            <div className="graph-skeleton grid gap-2.5 pt-1.5" aria-label="Carregando mapa do código">
-              <span className="h-9 rounded-xs bg-[linear-gradient(90deg,rgba(255,255,255,0.03),rgba(255,255,255,0.08),rgba(255,255,255,0.03))] bg-[length:200%_100%] animate-[graph-shimmer_1.25s_ease_infinite]"></span>
-              <span className="h-[72px] rounded-xs bg-[linear-gradient(90deg,rgba(255,255,255,0.03),rgba(255,255,255,0.08),rgba(255,255,255,0.03))] bg-[length:200%_100%] animate-[graph-shimmer_1.25s_ease_infinite]"></span>
-              <span className="h-[110px] rounded-xs bg-[linear-gradient(90deg,rgba(255,255,255,0.03),rgba(255,255,255,0.08),rgba(255,255,255,0.03))] bg-[length:200%_100%] animate-[graph-shimmer_1.25s_ease_infinite]"></span>
-              <span className="h-9 rounded-xs bg-[linear-gradient(90deg,rgba(255,255,255,0.03),rgba(255,255,255,0.08),rgba(255,255,255,0.03))] bg-[length:200%_100%] animate-[graph-shimmer_1.25s_ease_infinite]"></span>
+            <div className="graph-skeleton grid gap-2.5 pt-1.5" role="status" aria-label="Carregando mapa do código">
+              <Skeleton className="h-9 rounded-xs" />
+              <Skeleton className="h-[72px] rounded-xs" />
+              <Skeleton className="h-[110px] rounded-xs" />
+              <Skeleton className="h-9 rounded-xs" />
             </div>
           )
         ) : (

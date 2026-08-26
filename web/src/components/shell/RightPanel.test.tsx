@@ -1,7 +1,14 @@
-import { render, screen } from '@testing-library/react'
+import { render as rtlRender, screen } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { describe, expect, it } from 'vitest'
+import userEvent from '@testing-library/user-event'
 
 import { RightPanel } from './RightPanel'
+import { TooltipProvider } from '@/components/ui/tooltip'
+
+function render(ui: ReactElement) {
+  return rtlRender(<TooltipProvider delayDuration={0}>{ui}</TooltipProvider>)
+}
 
 const baseProps = {
   seats: [
@@ -18,13 +25,17 @@ const baseProps = {
 }
 
 describe('RightPanel — U3: painel direito acompanha o modo', () => {
-  it('em Chat mostra só contexto e custo — sem RODADA e sem cartões', () => {
+  it('em Chat mostra só contexto e custo — sem RODADA e sem cartões', async () => {
+    const user = userEvent.setup()
     render(<RightPanel {...baseProps} mode="chat" />)
     expect(screen.getByText('CONTEXTO')).toBeInTheDocument()
     expect(screen.getByText('CUSTO')).toBeInTheDocument()
     expect(screen.queryByText('RODADA')).toBeNull()
     expect(screen.queryByText('Padrão')).toBeNull()
-    expect(screen.getByText(/Conversa direta com o modelo/)).toBeInTheDocument()
+    const chatHelp = screen.getByRole('button', { name: 'Sobre o modo Chat' })
+    expect(chatHelp).toBeInTheDocument()
+    await user.hover(chatHelp)
+    expect(await screen.findByText(/Conversa direta com o modelo/)).toBeInTheDocument()
   })
 
   it('em Consenso mostra rodada e os cartões dos participantes', () => {
@@ -34,7 +45,8 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     expect(screen.getByText('Padrão')).toBeInTheDocument()
     expect(screen.getByText('GPT-5')).toBeInTheDocument()
     expect(screen.queryByText(/Conversa direta com o modelo/)).toBeNull()
-    expect(screen.getByText('Estado ao vivo indisponível.')).toBeInTheDocument()
+    expect(screen.getByText('Estado ao vivo indisponível')).toBeInTheDocument()
+    expect(document.querySelector('[data-empty-state="degraded"]')).not.toBeNull()
   })
 
   it('em Planejamento mostra os cartões (participantes visíveis, opcionais)', () => {
@@ -73,6 +85,24 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     )
     expect(document.querySelectorAll('.participant-card')).toHaveLength(0)
     expect(screen.queryByText('Padrão do settings.json')).toBeNull()
+    expect(screen.getByText('Nenhum participante extra')).toBeInTheDocument()
+    expect(document.querySelector('[data-empty-state="participants"]')).not.toBeNull()
+  })
+
+  it('nomeia a ausência de atividade no turno', async () => {
+    const user = userEvent.setup()
+    render(<RightPanel {...baseProps} mode="chat" />)
+    await user.click(screen.getByRole('tab', { name: 'Atividade' }))
+    expect(await screen.findByText('Nenhuma atividade neste turno')).toBeInTheDocument()
+    expect(document.querySelector('[data-empty-state="activity"]')).not.toBeNull()
+  })
+
+  it('nomeia a ausência de arquivos tocados no turno', async () => {
+    const user = userEvent.setup()
+    render(<RightPanel {...baseProps} mode="chat" />)
+    await user.click(screen.getByRole('tab', { name: 'Arquivos' }))
+    expect(await screen.findByText('Nenhum arquivo tocado')).toBeInTheDocument()
+    expect(document.querySelector('[data-empty-state="files"]')).not.toBeNull()
   })
 
   it('liga o cérebro ao primeiro participante que está executando', () => {

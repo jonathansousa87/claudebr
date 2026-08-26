@@ -12,6 +12,8 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from '@/components/ui/sidebar'
+import { Skeleton } from '@/components/ui/skeleton'
+import { EmptyState } from '@/components/product/EmptyState'
 import { ContextLedger, type LedgerEntry } from '@/components/Sidebar'
 import { shortenPath } from '@/lib/format'
 
@@ -89,8 +91,21 @@ export function LeftSidebar({
         <SidebarGroup className="group-data-[collapsible=icon]:hidden">
           <SidebarGroupLabel>Recentes</SidebarGroupLabel>
           <SidebarGroupContent>
-            {!recents && recentsLoading && <p className="empty-pane-note px-2 py-2 text-[12.5px] text-ink-muted">Carregando conversas…</p>}
-            {recents?.length === 0 && <p className="empty-pane-note px-2 py-2 text-[12.5px] text-ink-muted">Nenhuma conversa neste projeto ainda.</p>}
+            {!recents && recentsLoading && (
+              <div className="grid gap-2 px-2 py-2" role="status" aria-label="Carregando conversas">
+                {[0, 1, 2].map(index => (
+                  <Skeleton className="h-7 w-full rounded-sm" key={index} />
+                ))}
+              </div>
+            )}
+            {recents?.length === 0 && (
+              <EmptyState
+                kind="conversation"
+                title="Nenhuma conversa recente"
+                description="Inicie uma nova conversa para registrar decisões neste projeto."
+                className="min-h-[132px] border-0 bg-transparent p-2"
+              />
+            )}
             <SidebarMenu>
               {recents?.map(session => (
                 <SidebarMenuItem key={`${session.sessionId}:${session.conversationId ?? ''}`}>

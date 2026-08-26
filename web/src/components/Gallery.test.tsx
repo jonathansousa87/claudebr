@@ -19,6 +19,7 @@ describe('galeria de componentes', () => {
       'Borda animada — ligada e desligada, lado a lado',
       'Separador de rodada',
       'Faixa de estado do sistema',
+      'Estados vazios',
     ]) {
       expect(screen.getByRole('heading', { name: family })).toBeInTheDocument()
     }
@@ -54,5 +55,12 @@ describe('galeria de componentes', () => {
     expect(screen.getByText('Limite atingido')).toBeInTheDocument()
     expect(screen.getByText('Erro')).toBeInTheDocument()
     expect(screen.getByText('Impasse')).toBeInTheDocument()
+  })
+
+  it('mostra os seis estados vazios canônicos com o componente real', () => {
+    const { container } = render(<Gallery />)
+    for (const kind of ['conversation', 'participants', 'context', 'activity', 'skills', 'degraded']) {
+      expect(container.querySelector(`[data-empty-state="${kind}"]`)).not.toBeNull()
+    }
   })
 })

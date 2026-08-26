@@ -36,4 +36,21 @@ describe('primeira execução — mapa do código', () => {
     await waitFor(() => expect(screen.getByText(/O índice está atrás das alterações atuais/)).toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Atualizar grafo' })).toBeInTheDocument()
   })
+
+  it('usa Skeleton enquanto o mapa ainda carrega', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+
+    const { container } = render(
+      <CodeGraphPanel
+        open
+        busy={() => false}
+        agentActivity={{ claude: 'Aguardando', codex: 'Aguardando' }}
+        onClose={() => {}}
+        onError={() => {}}
+      />,
+    )
+
+    expect(screen.getByRole('status', { name: 'Carregando mapa do código' })).toBeInTheDocument()
+    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(4)
+  })
 })

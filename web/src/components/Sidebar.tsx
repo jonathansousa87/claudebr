@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import { DotPattern } from '@/components/ui/dot-pattern'
+import { EmptyState } from '@/components/product/EmptyState'
 
 export type LedgerEntry = {
   kind: string
@@ -26,14 +27,17 @@ export function ContextLedger({ entries }: { entries: LedgerEntry[] | null }) {
   const list = entries ?? []
   if (!list.length) {
     return (
-      <div className="context-ledger-container relative flex min-h-[72px] flex-col items-center justify-center gap-1 overflow-hidden rounded-sm border border-line bg-surface-subtle px-2">
+      <div className="context-ledger-container relative min-h-[112px] overflow-hidden rounded-sm border border-line bg-surface-subtle">
         <DotPattern
           className="context-ledger-dot-pattern text-ink-muted/20"
           width={18}
           height={18}
           glow={false}
         />
-        <p className="context-ledger-empty relative z-10 m-0 text-center text-[11px] leading-[1.4] text-ink-muted">Nenhum contexto registrado nesta conversa ainda.</p>
+        <EmptyState
+          kind="context"
+          className="relative z-10 min-h-[112px] border-0 bg-transparent p-2"
+        />
       </div>
     )
   }

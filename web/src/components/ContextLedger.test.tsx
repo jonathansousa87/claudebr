@@ -6,7 +6,8 @@ import { ContextLedger } from './Sidebar'
 describe('painel de contexto da conversa', () => {
   it('o estado vazio aparece sem nenhum evento e é nomeado', () => {
     const { container } = render(<ContextLedger entries={null} />)
-    expect(screen.getByText('Nenhum contexto registrado nesta conversa ainda.')).toBeInTheDocument()
+    expect(container.querySelector('[data-empty-state="context"]')).not.toBeNull()
+    expect(screen.getByText('Sem contexto registrado')).toBeInTheDocument()
     expect(container.querySelector('.context-ledger-dot-pattern')).not.toBeNull()
   })
 

@@ -35,6 +35,7 @@ import {
 import { DotPattern } from '@/components/ui/dot-pattern'
 import { DotmSquare3 } from '@/components/ui/dotm-square-3'
 import { NumberTicker, formatTokensCompact, formatUsdTicker } from '@/components/product/NumberTicker'
+import { EmptyState } from '@/components/product/EmptyState'
 import { ParticipantCard, RoundSeparator, StatusBand } from '@/components/product/ParticipantCard'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
@@ -415,9 +416,19 @@ export function Gallery() {
       {/* Fundo de pontos — estado vazio */}
       <section className={GALLERY_SECTION}>
         <h2 className={GALLERY_HEADING}>Fundo de pontos — estado vazio do contexto</h2>
-        <div className="relative flex min-h-[112px] items-center justify-center overflow-hidden rounded-lg border border-line bg-surface-subtle px-8 text-center text-sm text-ink-muted">
+        <div className="relative min-h-[112px] overflow-hidden rounded-lg border border-line bg-surface-subtle">
           <DotPattern className="gallery-dot-pattern text-ink-muted/20" width={18} height={18} />
-          <span className="relative z-10">Nenhum contexto registrado nesta conversa ainda.</span>
+          <EmptyState kind="context" className="relative z-10 min-h-[112px] border-0 bg-transparent p-3" />
+        </div>
+      </section>
+
+      {/* Estados vazios */}
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Estados vazios</h2>
+        <div className="grid grid-cols-3 gap-3 max-[820px]:grid-cols-1">
+          {(['conversation', 'participants', 'context', 'activity', 'skills', 'degraded'] as const).map(kind => (
+            <EmptyState key={kind} kind={kind} className="min-h-[176px] p-3" />
+          ))}
         </div>
       </section>
     </div>
