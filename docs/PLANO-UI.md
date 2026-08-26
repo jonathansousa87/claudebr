@@ -590,14 +590,29 @@ Esses débitos não devem ser tratados como resolvidos apenas porque o build e o
 testes passaram. Antes do acabamento visual, executar as duas provas e anexar os
 arquivos de captura aos commits correspondentes.
 
-## Próxima fase
+## Situação da Parte 5 — Bibliotecas de componente
 
-Depois de quitar ou aceitar formalmente os débitos acima, a próxima fase é a
-**Parte 8 — o passe do impeccable**. A ordem prevista é:
+A Parte 5 não é uma fase posterior à U8: é uma matriz transversal, aplicada nas
+tarefas U1–U5. A maior parte já está representada na galeria e nos wrappers
+locais vestidos com os tokens do produto, sem instalar seis bibliotecas inteiras.
+Ela ainda não está fechada, porém:
 
-1. `/impeccable init` para registrar produto, público e compromissos de marca.
-2. `/impeccable hooks on` para ativar o detector durante as edições.
-3. `/impeccable critique` e `/impeccable audit` por superfície.
-4. `/impeccable clarify` para rótulos, erros e confirmações.
-5. `/impeccable polish` e `/impeccable document` para o acabamento e o registro
-   final do sistema visual.
+- **Concluído:** primitivas shadcn/Radix, galeria, Number Ticker, borda animada,
+  loader dotmatrix, separador de rodada e transição entre modos.
+- **Pendente:** Animated Beam do cérebro ao participante em execução, previsto
+  para MagicUI/U2–U4.
+- **Pendente:** ligar o wrapper Sonner ao fluxo de avisos/notificações do produto;
+  o componente existe, mas não é usado pela casca atual.
+
+## Próxima fase corrigida
+
+A ordem correta agora é:
+
+1. **Fechar a Parte 5:** implementar ou aceitar formalmente as duas lacunas
+   acima e cobrir seus estados na galeria.
+2. **Cumprir a Parte 6:** executar o turno completo, produzir as capturas desktop
+   e 390px e quitar os débitos técnicos registrados.
+3. **Iniciar a Parte 8 — o passe do impeccable:**
+   `/impeccable init`, `/impeccable hooks on`, `/impeccable critique`,
+   `/impeccable audit`, `/impeccable clarify`, `/impeccable polish` e
+   `/impeccable document`.
