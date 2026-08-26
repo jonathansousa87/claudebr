@@ -33,6 +33,15 @@ describe('galeria de componentes', () => {
     expect(screen.getAllByText(/△ objeta/).length).toBeGreaterThan(0)
   })
 
+  it('galeria usa os efeitos reais instalados e não o wrapper artesanal', () => {
+    const { container } = render(<Gallery />)
+    expect(container.querySelector('.gallery-beam')).not.toBeNull()
+    expect(container.querySelector('.gallery-border-beam')).not.toBeNull()
+    expect(container.querySelector('.gallery-dotmatrix-loader')).not.toBeNull()
+    expect(container.querySelector('.gallery-dot-pattern')).not.toBeNull()
+    expect(container.querySelector('.animated-border')).toBeNull()
+  })
+
   it('o separador de rodada mostra RODADA 01 e RODADA 10', () => {
     render(<Gallery />)
     expect(screen.getByText('RODADA 01')).toBeInTheDocument()

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -21,6 +21,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { AnimatedBeam } from '@/components/ui/animated-beam'
+import { BorderBeam } from '@/components/ui/border-beam'
 import {
   Command,
   CommandDialog,
@@ -30,8 +32,9 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command'
+import { DotPattern } from '@/components/ui/dot-pattern'
+import { DotmSquare3 } from '@/components/ui/dotm-square-3'
 import { NumberTicker, formatTokensCompact, formatUsdTicker } from '@/components/product/NumberTicker'
-import { AnimatedBeam, AnimatedBorder, DotMatrixLoader } from '@/components/product/effects'
 import { ParticipantCard, RoundSeparator, StatusBand } from '@/components/product/ParticipantCard'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
@@ -56,6 +59,9 @@ export function Gallery() {
   const [selectOpen, setSelectOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [decisionText, setDecisionText] = useState('')
+  const beamContainerRef = useRef<HTMLDivElement>(null)
+  const beamSourceRef = useRef<HTMLDivElement>(null)
+  const beamTargetRef = useRef<HTMLDivElement>(null)
 
   return (
     <div className="gallery mx-auto max-w-[1080px] px-6 pb-24 pt-8">
@@ -75,11 +81,7 @@ export function Gallery() {
             Desabilitado
           </button>
           <Button disabled>
-            <span className="dotmatrix dotmatrix-claude" aria-hidden="true" style={{ color: 'currentColor' }}>
-              {[0, 1, 2].map(index => (
-                <span key={index} className="dotmatrix-dot" style={{ animationDelay: `${index * 120}ms` }} />
-              ))}
-            </span>
+            <DotmSquare3 size={16} dotSize={2} color="currentColor" ariaLabel="Carregando" pattern="full" />
             Carregando
           </Button>
         </div>
@@ -268,9 +270,7 @@ export function Gallery() {
         <h2 className={GALLERY_HEADING}>Cartão de participante</h2>
         <div className="gallery-row flex flex-wrap items-stretch gap-3.5">
           <ParticipantCard label="GLM 5.3" runtime="codex" access="repo" state="queued" />
-          <AnimatedBorder active>
-            <ParticipantCard label="Opus 5" runtime="claude" access="repo" state="running" />
-          </AnimatedBorder>
+          <ParticipantCard label="Opus 5" runtime="claude" access="repo" state="running" />
           <ParticipantCard label="SOL" runtime="claude" access="opinion" state="done" verdict="agreed" />
           <ParticipantCard label="Codex" runtime="codex" access="repo" state="done" verdict="objected" evidence={3} />
         </div>
@@ -282,10 +282,22 @@ export function Gallery() {
       {/* Animated Beam */}
       <section className={GALLERY_SECTION}>
         <h2 className={GALLERY_HEADING}>Animated Beam</h2>
-        <div className="orchestration-list gallery-beam-demo relative [--participant-row-step:82px]">
-          <AnimatedBeam active source="Cérebro" target="GLM 5.3" runtime="codex" targetIndex={1} />
-          <ParticipantCard label="Cérebro" runtime="claude" access="opinion" state="done" verdict="agreed" />
-          <ParticipantCard label="GLM 5.3" runtime="codex" access="repo" state="running" />
+        <div ref={beamContainerRef} className="orchestration-list gallery-beam-demo relative flex flex-col gap-2 overflow-hidden [--participant-row-step:82px]">
+          <AnimatedBeam
+            className="gallery-beam z-0"
+            containerRef={beamContainerRef}
+            fromRef={beamSourceRef}
+            toRef={beamTargetRef}
+            curvature={-24}
+            pathColor="var(--color-codex)"
+            pathOpacity={0.32}
+            pathWidth={1.5}
+            gradientStartColor="var(--color-codex)"
+            gradientStopColor="var(--color-consensus)"
+            duration={2.8}
+          />
+          <ParticipantCard ref={beamSourceRef} label="Cérebro" runtime="claude" access="opinion" state="done" verdict="agreed" />
+          <ParticipantCard ref={beamTargetRef} label="GLM 5.3" runtime="codex" access="repo" state="running" />
         </div>
         <p className="gallery-note mt-2 text-xs text-ink-muted">A luz percorre o caminho enquanto o participante está em execução.</p>
       </section>
@@ -324,11 +336,24 @@ export function Gallery() {
       <section className={GALLERY_SECTION}>
         <h2 className={GALLERY_HEADING}>Loader dotmatrix — cinco cores semânticas</h2>
         <div className={GALLERY_ROW}>
-          <DotMatrixLoader color="claude" />
-          <DotMatrixLoader color="codex" />
-          <DotMatrixLoader color="consensus" />
-          <DotMatrixLoader color="warning" />
-          <DotMatrixLoader color="danger" />
+          {[
+            ['Claude', 'var(--color-claude)'],
+            ['Codex', 'var(--color-codex)'],
+            ['Consenso', 'var(--color-consensus)'],
+            ['Aviso', 'var(--color-warning)'],
+            ['Erro', 'var(--color-danger)'],
+          ].map(([label, color]) => (
+            <DotmSquare3
+              key={label}
+              className="gallery-dotmatrix-loader"
+              size={24}
+              dotSize={3}
+              speed={1.35}
+              color={color}
+              ariaLabel={`Processando ${label}`}
+              pattern="full"
+            />
+          ))}
         </div>
       </section>
 
@@ -355,12 +380,17 @@ export function Gallery() {
       <section className={GALLERY_SECTION}>
         <h2 className={GALLERY_HEADING}>Borda animada — ligada e desligada, lado a lado</h2>
         <div className="gallery-row flex flex-wrap items-stretch gap-3.5">
-          <AnimatedBorder active>
-            <div className="p-[18px] text-[13px]">Em execução</div>
-          </AnimatedBorder>
-          <AnimatedBorder active={false}>
-            <div className="p-[18px] text-[13px]">Parado</div>
-          </AnimatedBorder>
+          <div className="relative overflow-hidden rounded-lg border border-line bg-surface p-[18px] text-[13px]">
+            Em execução
+            <BorderBeam
+              className="gallery-border-beam"
+              size={72}
+              duration={2.8}
+              colorFrom="var(--color-claude)"
+              colorTo="var(--color-consensus)"
+            />
+          </div>
+          <div className="relative rounded-lg border border-line bg-surface p-[18px] text-[13px]">Parado</div>
         </div>
       </section>
 
@@ -382,11 +412,12 @@ export function Gallery() {
         </div>
       </section>
 
-      {/* Fundo circuito — estado vazio */}
+      {/* Fundo de pontos — estado vazio */}
       <section className={GALLERY_SECTION}>
-        <h2 className={GALLERY_HEADING}>Fundo circuito — estado vazio do contexto</h2>
-        <div className="circuit-bg rounded-lg border border-line bg-[radial-gradient(circle_at_12px_12px,rgba(255,255,255,0.05)_1px,transparent_1.5px),linear-gradient(var(--color-line),var(--color-line))] bg-[length:48px_48px,100%_1px] bg-[repeat:repeat,no-repeat] p-8 text-center text-sm text-ink-muted">
-          Nenhum contexto registrado nesta conversa ainda.
+        <h2 className={GALLERY_HEADING}>Fundo de pontos — estado vazio do contexto</h2>
+        <div className="relative flex min-h-[112px] items-center justify-center overflow-hidden rounded-lg border border-line bg-surface-subtle px-8 text-center text-sm text-ink-muted">
+          <DotPattern className="gallery-dot-pattern text-ink-muted/20" width={18} height={18} />
+          <span className="relative z-10">Nenhum contexto registrado nesta conversa ainda.</span>
         </div>
       </section>
     </div>

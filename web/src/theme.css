@@ -53,15 +53,10 @@
   --color-danger: #f43f5e;
   --color-danger-soft: rgba(244, 63, 94, 0.12);
 
-  /* Tokens que ainda pertenciam à folha artesanal durante a migração. */
+  /* Ação azul fica separada de `accent`, reservado às superfícies shadcn. */
   --color-action: #3b82f6;
   --color-action-soft: rgba(59, 130, 246, 0.1);
   --color-action-hover: #60a5fa;
-  --color-claude-accent: var(--color-claude);
-  --color-codex-accent: var(--color-codex);
-  --color-consensus-accent: var(--color-consensus);
-  --color-warning-accent: var(--color-warning);
-  --color-danger-accent: var(--color-danger);
 
   /* Geometria compartilhada pelos utilitários e pelos poucos estilos residuais. */
   --radius-xs: 3px;
@@ -138,11 +133,6 @@
   --accent: var(--color-action);
   --accent-soft: var(--color-action-soft);
   --accent-hover: var(--color-action-hover);
-  --claude-accent: var(--color-claude);
-  --codex-accent: var(--color-codex);
-  --consensus-accent: var(--color-consensus);
-  --warning-accent: var(--color-warning);
-  --danger-accent: var(--color-danger);
   --text-inset: 38px;
   --sidebar: var(--color-surface-subtle);
   /* ink-primary, não secondary: o shadcn Sidebar já aplica /70 de opacidade

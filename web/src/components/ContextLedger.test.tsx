@@ -5,8 +5,9 @@ import { ContextLedger } from './Sidebar'
 
 describe('painel de contexto da conversa', () => {
   it('o estado vazio aparece sem nenhum evento e é nomeado', () => {
-    render(<ContextLedger entries={null} />)
+    const { container } = render(<ContextLedger entries={null} />)
     expect(screen.getByText('Nenhum contexto registrado nesta conversa ainda.')).toBeInTheDocument()
+    expect(container.querySelector('.context-ledger-dot-pattern')).not.toBeNull()
   })
 
   it('um context_ledger com uma entrada de cada kind renderiza os cinco grupos na ordem correta', () => {

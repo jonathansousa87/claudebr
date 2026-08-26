@@ -89,6 +89,7 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
       />,
     )
     expect(document.querySelector('.orchestration-beam')).not.toBeNull()
+    expect(document.querySelector('.orchestration-circuit')).not.toBeNull()
   })
 
   it('não liga efeitos visuais enquanto o evento participant_status não está disponível', () => {

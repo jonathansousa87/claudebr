@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 
 import { AnimatedBeam } from '@/components/ui/animated-beam'
+import { CircuitBoard } from '@/components/ui/circuit-board'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ParticipantCard, type ParticipantState } from '@/components/product/ParticipantCard'
 import type { Mode } from '@/components/Composer'
@@ -17,6 +18,58 @@ export type ParticipantStatusMap = Record<
   string,
   { state: ParticipantState; verdict?: 'agreed' | 'objected'; evidence?: number; round?: number }
 >
+
+function TurnCircuit({
+  seats,
+  statuses,
+}: {
+  seats: SeatSummary[]
+  statuses: ParticipantStatusMap
+}) {
+  const circuitSeats = seats.slice(0, 5)
+  const firstSeat = circuitSeats[0]
+  if (!firstSeat) return null
+
+  const nodes = circuitSeats.map((seat, index) => {
+    const status = statuses[seat.label]?.state
+    const x = circuitSeats.length === 1 ? 160 : 28 + (index * 264) / (circuitSeats.length - 1)
+    return {
+      id: `seat-${index}`,
+      x,
+      y: 54,
+      label: seat.label,
+      size: index === 0 ? 'lg' as const : 'sm' as const,
+      status: status === 'running' ? 'processing' as const : status === 'done' ? 'active' as const : 'inactive' as const,
+    }
+  })
+
+  const connections = nodes.slice(1).map((node, index) => ({
+    from: nodes[0]!.id,
+    to: node.id,
+    animated: statuses[circuitSeats[index + 1]!.label]?.state === 'running',
+    color: 'rgba(148, 163, 184, 0.24)',
+    pulseColor: 'var(--color-consensus)',
+  }))
+
+  return (
+    <CircuitBoard
+      aria-label="Diagrama do turno"
+      className="orchestration-circuit mb-2 rounded-md border border-line bg-surface-subtle"
+      nodes={nodes}
+      connections={connections}
+      width={320}
+      height={112}
+      gridSize={16}
+      gridColor="rgba(148, 163, 184, 0.12)"
+      traceColor="rgba(148, 163, 184, 0.28)"
+      pulseColor="var(--color-consensus)"
+      nodeColor="rgba(148, 163, 184, 0.5)"
+      pulseSpeed={2.8}
+      traceWidth={1}
+      variant="dark"
+    />
+  )
+}
 
 /**
  * S4 — painel de orquestração (U2). Alimentado por `participant_status`.
@@ -57,6 +110,9 @@ function OrchestrationPane({
     : undefined
   return (
     <div>
+      {!chat && liveAvailable && visibleSeats.length > 0 && (
+        <TurnCircuit seats={visibleSeats} statuses={statuses} />
+      )}
       <dl className="orchestration-meta grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 py-2.5 pb-1 text-[13px] text-ink-muted">
         {!chat && (
           <>
