@@ -1,7 +1,13 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { Gallery } from './Gallery'
+
+function setViewport(width: number) {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: width })
+}
+
+afterEach(() => setViewport(1024))
 
 describe('galeria de componentes', () => {
   it('mostra todas as famílias da U1 em seus estados', () => {
@@ -62,5 +68,53 @@ describe('galeria de componentes', () => {
     for (const kind of ['conversation', 'participants', 'context', 'activity', 'skills', 'degraded']) {
       expect(container.querySelector(`[data-empty-state="${kind}"]`)).not.toBeNull()
     }
+  })
+
+  it('mantém o inventário M0 visível com as primitivas reais instaladas', () => {
+    const { container } = render(<Gallery />)
+
+    for (const component of [
+      'badge',
+      'button-group',
+      'combobox',
+      'dropdown-menu',
+      'field',
+      'hover-card',
+      'input-group',
+      'input',
+      'item',
+      'label',
+      'popover',
+      'scroll-area',
+      'separator',
+      'sheet',
+      'sidebar',
+      'skeleton',
+      'spinner',
+      'textarea',
+      'tooltip',
+      'animated-list',
+      'circuit-board',
+    ]) {
+      expect(container.querySelector(`[data-gallery-component="${component}"]`)).not.toBeNull()
+    }
+  })
+
+  it('expõe os controles reais do composer e preserva a contenção estreita', () => {
+    const { container } = render(<Gallery />)
+    const gallery = container.querySelector('.gallery')
+
+    expect(container.querySelector('[data-gallery-component="composer-controls"]')).not.toBeNull()
+    expect(gallery).toHaveClass('min-w-0', 'max-[480px]:px-3')
+  })
+
+  it('abre o seletor real como Sheet quando a galeria está em 390px', async () => {
+    setViewport(390)
+    render(<Gallery />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Opus 4' }))
+
+    expect(await screen.findByRole('heading', { name: 'Selecionar modelo' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 })

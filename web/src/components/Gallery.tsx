@@ -1,6 +1,11 @@
 import { useRef, useState } from 'react'
+import { Check, CircleAlert, FileCode2, Info, PanelRight, Search, Sparkles } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { ButtonGroup, ButtonGroupSeparator, ButtonGroupText } from '@/components/ui/button-group'
+import { AnimatedList } from '@/components/ui/animated-list'
+import { Badge } from '@/components/ui/badge'
+import { CircuitBoard } from '@/components/ui/circuit-board'
 import {
   Dialog,
   DialogContent,
@@ -34,9 +39,70 @@ import {
 } from '@/components/ui/command'
 import { DotPattern } from '@/components/ui/dot-pattern'
 import { DotmSquare3 } from '@/components/ui/dotm-square-3'
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldLabel,
+  FieldLegend,
+  FieldSeparator,
+  FieldSet,
+} from '@/components/ui/field'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
+import { Input } from '@/components/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+  InputGroupText,
+} from '@/components/ui/input-group'
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemSeparator,
+  ItemTitle,
+} from '@/components/ui/item'
+import { Label } from '@/components/ui/label'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Separator } from '@/components/ui/separator'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+} from '@/components/ui/sidebar'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
+import { Textarea } from '@/components/ui/textarea'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { NumberTicker, formatTokensCompact, formatUsdTicker } from '@/components/product/NumberTicker'
 import { EmptyState } from '@/components/product/EmptyState'
 import { ParticipantCard, RoundSeparator, StatusBand } from '@/components/product/ParticipantCard'
+import { ModelPicker } from '@/components/composer/ModelPicker'
+import { ModeDropdown } from '@/components/composer/ModeDropdown'
+import { ParticipantsPopover } from '@/components/composer/ParticipantsPopover'
+import { PermissionPicker } from '@/components/composer/PermissionPicker'
+import { modelValue, type CodexModel, type ProviderCatalog } from '@/lib/models'
+import type { Mode } from './Composer'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
 
@@ -47,7 +113,29 @@ const DEMO_DANGER = `${DEMO_BUTTON} danger border-danger bg-danger font-semibold
 const GALLERY_SECTION = 'gallery-section mb-9'
 const GALLERY_HEADING =
   'mb-3 border-b border-line pb-1.5 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-ink-muted'
-const GALLERY_ROW = 'gallery-row flex flex-wrap items-center gap-3.5'
+const GALLERY_ROW = 'gallery-row flex min-w-0 flex-wrap items-center gap-3.5'
+
+const GALLERY_CATALOG: ProviderCatalog = {
+  groups: [
+    {
+      providerId: 'primary',
+      providerLabel: 'Assinatura Anthropic',
+      ready: true,
+      options: [
+        {
+          providerId: 'primary',
+          modelId: 'claude-opus-4',
+          label: 'Opus 4',
+          supportedEfforts: ['medium', 'high'],
+        },
+      ],
+    },
+  ],
+}
+
+const GALLERY_CODEX_MODELS: CodexModel[] = [
+  { id: 'gpt-5', displayName: 'GPT-5', isDefault: true, supportedEfforts: ['low', 'medium', 'high'] },
+]
 
 /**
  * Galeria de componentes (U1) — rota só de desenvolvimento (`/galeria`).
@@ -60,12 +148,15 @@ export function Gallery() {
   const [selectOpen, setSelectOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [decisionText, setDecisionText] = useState('')
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [galleryMode, setGalleryMode] = useState<Mode>('consensus')
   const beamContainerRef = useRef<HTMLDivElement>(null)
   const beamSourceRef = useRef<HTMLDivElement>(null)
   const beamTargetRef = useRef<HTMLDivElement>(null)
 
   return (
-    <div className="gallery mx-auto max-w-[1080px] px-6 pb-24 pt-8">
+    <TooltipProvider delayDuration={0}>
+      <div className="gallery mx-auto min-w-0 max-w-[1080px] px-6 pb-24 pt-8 max-[480px]:px-3">
       <h1 className="text-xl tracking-[0.02em] text-ink-primary">Galeria de componentes</h1>
       <p className="gallery-subtitle mb-7 text-[13px] text-ink-secondary">
         Referência viva do front do Consenso. Toda tela compõe a partir daqui.
@@ -75,18 +166,257 @@ export function Gallery() {
       <section className={GALLERY_SECTION}>
         <h2 className={GALLERY_HEADING}>Botão</h2>
         <div className={GALLERY_ROW}>
-          <button className={DEMO_BUTTON}>Padrão</button>
-          <button className={DEMO_PRIMARY}>Primário</button>
-          <button className={DEMO_DANGER}>Perigo</button>
-          <button className={DEMO_BUTTON} disabled>
+          <Button data-gallery-component="button" variant="outline">Padrão</Button>
+          <Button variant="default">Primário</Button>
+          <Button variant="destructive">Perigo</Button>
+          <Button variant="outline" disabled>
             Desabilitado
-          </button>
+          </Button>
           <Button disabled>
             <DotmSquare3 size={16} dotSize={2} color="currentColor" ariaLabel="Carregando" pattern="full" />
             Carregando
           </Button>
         </div>
         <p className="gallery-note mt-2 text-xs text-ink-muted">Carregando usa o loader da própria família — nunca um spinner genérico.</p>
+      </section>
+
+      {/* Controles reais do composer */}
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Controles reais do composer</h2>
+        <div
+          data-gallery-component="composer-controls"
+          className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-line bg-surface-subtle p-3 max-[480px]:flex-col max-[480px]:items-stretch"
+        >
+          <div data-gallery-component="popover" className="min-w-0 max-[480px]:w-full">
+            <ModelPicker
+              catalog={GALLERY_CATALOG}
+              models={[]}
+              codexModels={GALLERY_CODEX_MODELS}
+              selectedModelValue={modelValue('primary', 'claude-opus-4')}
+              effort="medium"
+              onModelChange={() => undefined}
+              onEffortChange={() => undefined}
+              triggerClassName="max-[480px]:w-full max-[480px]:justify-between"
+            />
+          </div>
+          <div data-gallery-component="combobox" className="min-w-0 max-[480px]:w-full">
+            <ModelPicker
+              catalog={GALLERY_CATALOG}
+              models={[]}
+              codexModels={GALLERY_CODEX_MODELS}
+              selectedModelValue={modelValue('codex', 'gpt-5')}
+              effort="medium"
+              onModelChange={() => undefined}
+              onEffortChange={() => undefined}
+              triggerClassName="max-[480px]:w-full max-[480px]:justify-between"
+            />
+          </div>
+          <div data-gallery-component="dropdown-menu" className="max-[480px]:w-full">
+            <ModeDropdown mode={galleryMode} codexAvailable onModeChange={setGalleryMode} />
+          </div>
+          <div className="max-[480px]:w-full">
+            <PermissionPicker
+              permissionMode="default"
+              onPermissionModeChange={() => undefined}
+              showGroundProof
+              groundProof="off"
+              onGroundProofChange={() => undefined}
+            />
+          </div>
+          <ParticipantsPopover
+            seats={[]}
+            onSeatsChange={() => undefined}
+            catalog={GALLERY_CATALOG}
+            models={[]}
+            codexModels={GALLERY_CODEX_MODELS}
+            disabled={false}
+            showReviewer
+            implementationReviewer=""
+            reviewerOptions={GALLERY_CODEX_MODELS}
+            onReviewerChange={() => undefined}
+          />
+        </div>
+        <p className="gallery-note mt-2 text-xs text-ink-muted">
+          Estes são os mesmos seletores do composer: toque em modelo ou participantes para conferir o Sheet em 390px.
+        </p>
+      </section>
+
+      {/* Primitivas instaladas */}
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Primitivas instaladas — estados úteis</h2>
+        <div className="grid min-w-0 gap-3 md:grid-cols-2">
+          <div data-gallery-component="badge" className="min-w-0 rounded-lg border border-line bg-surface-subtle p-3">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Badge>Em execução</Badge>
+              <Badge variant="outline">Aguardando</Badge>
+              <Badge variant="destructive">Falhou</Badge>
+            </div>
+            <ButtonGroup className="max-w-full" data-gallery-component="button-group">
+              <Button variant="outline" size="sm">
+                <Check aria-hidden="true" /> Aprovar
+              </Button>
+              <ButtonGroupSeparator />
+              <ButtonGroupText>US$ 0,42</ButtonGroupText>
+            </ButtonGroup>
+          </div>
+
+          <div data-gallery-component="field" className="min-w-0 rounded-lg border border-line bg-surface-subtle p-3">
+            <FieldSet className="gap-3">
+              <FieldLegend variant="label">Entrada de contexto</FieldLegend>
+              <Field orientation="responsive">
+                <FieldLabel htmlFor="gallery-target">Arquivo</FieldLabel>
+                <FieldContent>
+                  <Input data-gallery-component="input" id="gallery-target" defaultValue="src/App.tsx" />
+                  <FieldDescription>O caminho fica disponível para quem lê o código.</FieldDescription>
+                </FieldContent>
+              </Field>
+              <FieldSeparator>ou</FieldSeparator>
+              <InputGroup data-gallery-component="input-group">
+                <InputGroupAddon>
+                  <InputGroupText><Search aria-hidden="true" /> Buscar</InputGroupText>
+                </InputGroupAddon>
+                <InputGroupInput aria-label="Buscar arquivo" placeholder="Nome do arquivo" />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton aria-label="Limpar busca">Limpar</InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+              <Label data-gallery-component="label" htmlFor="gallery-notes">Notas</Label>
+              <Textarea data-gallery-component="textarea" id="gallery-notes" placeholder="Uma instrução curta…" />
+            </FieldSet>
+          </div>
+
+          <div data-gallery-component="item" className="min-w-0 rounded-lg border border-line bg-surface-subtle p-3">
+            <ItemGroup>
+              <Item variant="outline" size="sm">
+                <ItemMedia variant="icon"><FileCode2 aria-hidden="true" /></ItemMedia>
+                <ItemContent>
+                  <ItemTitle>App.tsx</ItemTitle>
+                  <ItemDescription>Arquivo incluído na prova do plano.</ItemDescription>
+                </ItemContent>
+                <ItemActions><Badge variant="secondary">3 KB</Badge></ItemActions>
+              </Item>
+              <ItemSeparator />
+              <Item variant="muted" size="sm">
+                <ItemMedia variant="icon"><Sparkles aria-hidden="true" /></ItemMedia>
+                <ItemContent>
+                  <ItemTitle>Contexto pronto</ItemTitle>
+                  <ItemDescription>Uma linha de estado, sem ruído adicional.</ItemDescription>
+                </ItemContent>
+              </Item>
+            </ItemGroup>
+          </div>
+
+          <div data-gallery-component="scroll-area" className="min-w-0 rounded-lg border border-line bg-surface-subtle p-3">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-ink-muted">Atividade recente</div>
+            <ScrollArea className="h-24 rounded-md border border-line bg-surface px-2">
+              <div className="space-y-2 py-2 text-xs text-ink-secondary">
+                <p>Turno 04 · consenso alcançado</p>
+                <p>Turno 03 · prova do plano concluída</p>
+                <p>Turno 02 · Codex entrou na rodada</p>
+                <p>Turno 01 · conversa iniciada</p>
+              </div>
+            </ScrollArea>
+            <Separator data-gallery-component="separator" className="my-3" />
+            <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+              <SheetTrigger asChild>
+                <Button variant="outline" size="sm" data-gallery-component="sheet">
+                  <PanelRight aria-hidden="true" /> Abrir Sheet
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="right">
+                <SheetHeader>
+                  <SheetTitle>Detalhes da rodada</SheetTitle>
+                  <SheetDescription>Superfície lateral para contexto secundário.</SheetDescription>
+                </SheetHeader>
+                <div className="px-4 text-sm text-ink-secondary">O painel pode ser fechado sem perder o rascunho.</div>
+              </SheetContent>
+            </Sheet>
+          </div>
+
+          <div data-gallery-component="skeleton" className="min-w-0 rounded-lg border border-line bg-surface-subtle p-3">
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-8 rounded-full" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <Skeleton className="h-3 w-2/3" />
+                <Skeleton className="h-3 w-full" />
+              </div>
+              <span data-gallery-component="spinner"><Spinner aria-label="Carregando atividade" /></span>
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <div data-gallery-component="tooltip">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="Sobre a atividade"><Info aria-hidden="true" /></Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Dados chegam em tempo real.</TooltipContent>
+                </Tooltip>
+              </div>
+              <div data-gallery-component="hover-card">
+                <HoverCard openDelay={0}>
+                  <HoverCardTrigger asChild>
+                    <button type="button" className="text-xs text-ink-secondary underline underline-offset-2">ver prova</button>
+                  </HoverCardTrigger>
+                  <HoverCardContent align="start" className="text-xs">A prova guarda o resultado antes da aprovação.</HoverCardContent>
+                </HoverCard>
+              </div>
+            </div>
+          </div>
+
+          <div data-gallery-component="animated-list" className="min-w-0 rounded-lg border border-line bg-surface-subtle p-3">
+            <AnimatedList delay={160} className="gap-1.5">
+              <div className="w-full rounded-md border border-line bg-surface px-3 py-2 text-xs">Cérebro · consenso</div>
+              <div className="w-full rounded-md border border-line bg-surface px-3 py-2 text-xs">Codex · prova concluída</div>
+              <div className="w-full rounded-md border border-line bg-surface px-3 py-2 text-xs">SOL · concorda</div>
+            </AnimatedList>
+          </div>
+
+          <div data-gallery-component="circuit-board" className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface-subtle p-3">
+            <CircuitBoard
+              width={320}
+              height={140}
+              variant="light"
+              className="max-w-full rounded-md border border-line bg-surface"
+              nodes={[
+                { id: 'plan', x: 52, y: 70, label: 'Plano', status: 'active', size: 'sm' },
+                { id: 'proof', x: 160, y: 35, label: 'Prova', status: 'processing' },
+                { id: 'consensus', x: 268, y: 70, label: 'Consenso', status: 'active', size: 'sm' },
+              ]}
+              connections={[
+                { from: 'plan', to: 'proof', animated: true },
+                { from: 'proof', to: 'consensus', animated: true },
+              ]}
+            />
+          </div>
+
+          <div data-gallery-component="sidebar" className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface-subtle">
+            <SidebarProvider
+              defaultOpen
+              className="h-44 !min-h-0 overflow-hidden"
+              style={{ minHeight: '176px' }}
+            >
+              <Sidebar collapsible="none" className="w-full">
+                <SidebarHeader className="p-2">
+                  <div className="text-xs font-semibold text-sidebar-foreground">Consenso</div>
+                </SidebarHeader>
+                <SidebarContent>
+                  <SidebarGroup className="p-1.5">
+                    <SidebarGroupLabel className="h-6 px-1.5 text-[10px]">Workspace</SidebarGroupLabel>
+                    <SidebarGroupContent>
+                      <SidebarMenu>
+                        <SidebarMenuItem>
+                          <SidebarMenuButton isActive size="sm"><FileCode2 aria-hidden="true" /><span>Debate atual</span></SidebarMenuButton>
+                        </SidebarMenuItem>
+                        <SidebarMenuItem>
+                          <SidebarMenuButton size="sm"><CircleAlert aria-hidden="true" /><span>Modelos</span></SidebarMenuButton>
+                        </SidebarMenuItem>
+                      </SidebarMenu>
+                    </SidebarGroupContent>
+                  </SidebarGroup>
+                </SidebarContent>
+              </Sidebar>
+            </SidebarProvider>
+          </div>
+        </div>
       </section>
 
       {/* Select e Command */}
@@ -431,6 +761,7 @@ export function Gallery() {
           ))}
         </div>
       </section>
-    </div>
+      </div>
+    </TooltipProvider>
   )
 }

@@ -564,10 +564,24 @@ produção pediu — registradas abaixo como M4.1 e M4.2, mesma disciplina de
   capturada nesta sessão porque o navegador integrado continua indisponível;
   testes focados e `npm run check` ficaram verdes.
 
-### Próxima fase: M8 — galeria em dia e telas estreitas
+- **M8 — feito.** A galeria passou a importar os controles reais do composer
+  (`ModelPicker`, `ModeDropdown`, `PermissionPicker` e
+  `ParticipantsPopover`) e ganhou uma prova renderizada de todo o inventário
+  instalado na M0, incluindo estados de loading, detalhe, vazio, erro e
+  conteúdo secundário. `ModelPicker` e `ParticipantsPopover` compartilham o
+  conteúdo entre desktop e mobile: abaixo de 768px o overlay é `Sheet` de
+  baixo, preservando estado, teclado e acessibilidade; em desktop continua
+  `Popover`. A galeria também usa contenção específica até 480px e o teste de
+  viewport confirma o seletor real aberto em 390px. Capturas visuais não foram
+  geradas nesta sessão porque nenhum navegador foi exposto pelo ambiente;
+  `npm run check` ficou verde.
+
+### Próxima fase: pós-M8 — prova visual quando houver navegador disponível
 
 O débito de reprova manual do `⌘B` + reload continua independente das fases de
-efeitos.
+efeitos. A única pendência de M8 é repetir as capturas desktop e 390px do
+portão visual quando a sessão tiver navegador disponível; o contrato
+automatizado e a adaptação responsiva já estão implementados.
 
 ---
 
