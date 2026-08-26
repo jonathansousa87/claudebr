@@ -444,7 +444,8 @@ markdown renderizado e reset de impressão.
 Faça arquivo a arquivo, com `npm run check` entre cada um. Não misture com
 mudança de layout.
 
-**Prova:** `wc -l src/styles/*.css` soma < 500 (hoje 3.840).
+**Prova:** `wc -l src/styles/*.css` soma < 500 (pré-M5: 3.465; após M5:
+370 linhas).
 
 ### M6 — Efeitos reais · 1 dia
 
@@ -484,7 +485,7 @@ Todo componente instalado na M0 aparece nela, com os estados reais. Revisar
 
 ## Situação atual — consolidado em 2026-08-26
 
-M0–M4 estão implementados e commitados, com `npm run check` verde em cada
+M0–M5 estão implementados e commitados, com `npm run check` verde em cada
 commit. M4 levou duas rodadas extras de correção que a revisão visual em
 produção pediu — registradas abaixo como M4.1 e M4.2, mesma disciplina de
 "cada tarefa é um commit" da Parte 7.
@@ -534,18 +535,19 @@ produção pediu — registradas abaixo como M4.1 e M4.2, mesma disciplina de
     participantes não abre. O comportamento de item desabilitado do
     `ModeDropdown` nesse mesmo cenário foi confirmado correto.
 
-### Próxima fase: M5 — trocar CSS artesanal por Tailwind
+- **M5 — feito.** Os componentes de produto passaram a vestir utilitários
+  Tailwind e tokens sem mudança de layout. `app.css` ficou com 201 linhas,
+  `components.css` com 164 e `shell.css` com 5; juntas, as três folhas somam
+  370 linhas. O CSS restante é global, markdown renderizado, impressão,
+  keyframes e os efeitos imperativos que serão substituídos na M6. Os dois
+  `<select>` dinâmicos de `InteractionCard.tsx` continuam como dívida isolada
+  do M1, sem entrar nesta migração.
 
-Arquivo por arquivo, `npm run check` entre cada um, **sem misturar com
-mudança de layout** (regra explícita do M5, e ainda mais importante agora
-depois de duas rodadas de correção visual em cima de mudanças de layout).
-Gate: `wc -l src/styles/*.css` soma < 500 (linha de base pré-M5 a medir no
-início da tarefa).
+### Próxima fase: M6 — efeitos reais
 
-Antes ou junto com M5, vale fechar os dois débitos abertos acima que são
-baratos e vêm mordendo a cada revisão nova:
-1. Os dois `<select>` de `InteractionCard.tsx` (débito do M1).
-2. Reprova manual do `⌘B` + reload (débito do M4).
+Apagar `product/effects.tsx` e trocar os efeitos imperativos restantes pelos
+componentes reais já instalados. O débito de reprova manual do `⌘B` + reload
+continua independente desta fase.
 
 ---
 

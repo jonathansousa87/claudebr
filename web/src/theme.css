@@ -54,9 +54,9 @@
   --color-danger-soft: rgba(244, 63, 94, 0.12);
 
   /* Tokens que ainda pertenciam à folha artesanal durante a migração. */
-  --color-accent: #3b82f6;
-  --color-accent-soft: rgba(59, 130, 246, 0.1);
-  --color-accent-hover: #60a5fa;
+  --color-action: #3b82f6;
+  --color-action-soft: rgba(59, 130, 246, 0.1);
+  --color-action-hover: #60a5fa;
   --color-claude-accent: var(--color-claude);
   --color-codex-accent: var(--color-codex);
   --color-consensus-accent: var(--color-consensus);
@@ -121,6 +121,29 @@
  * sidebar usa os mesmos tokens de superfície do resto do produto (M4).
  */
 :root {
+  /* Aliases de compatibilidade para a integração Sonner e efeitos do M6. */
+  --bg-canvas: var(--color-canvas);
+  --bg-subtle: var(--color-surface-subtle);
+  --bg-surface: var(--color-surface);
+  --bg-elevated: var(--color-surface-elevated);
+  --bg-active: var(--color-surface-active);
+  --bg-hover: var(--color-surface-hover);
+  --text-primary: var(--color-ink-primary);
+  --text-secondary: var(--color-ink-secondary);
+  --text-muted: var(--color-ink-muted);
+  --text-subtle: var(--color-ink-subtle);
+  --line: var(--color-line);
+  --line-strong: var(--color-line-strong);
+  --line-focus: var(--color-line-focus);
+  --accent: var(--color-action);
+  --accent-soft: var(--color-action-soft);
+  --accent-hover: var(--color-action-hover);
+  --claude-accent: var(--color-claude);
+  --codex-accent: var(--color-codex);
+  --consensus-accent: var(--color-consensus);
+  --warning-accent: var(--color-warning);
+  --danger-accent: var(--color-danger);
+  --text-inset: 38px;
   --sidebar: var(--color-surface-subtle);
   /* ink-primary, não secondary: o shadcn Sidebar já aplica /70 de opacidade
      em rótulos de grupo por cima disso — com ink-secondary a soma ficava

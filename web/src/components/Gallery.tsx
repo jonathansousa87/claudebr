@@ -36,6 +36,15 @@ import { ParticipantCard, RoundSeparator, StatusBand } from '@/components/produc
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
 
+const DEMO_BUTTON =
+  'gallery-demo-button inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-transparent px-4 text-sm text-ink-primary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45'
+const DEMO_PRIMARY = `${DEMO_BUTTON} primary border-consensus bg-consensus font-semibold text-[#04110a] hover:brightness-105`
+const DEMO_DANGER = `${DEMO_BUTTON} danger border-danger bg-danger font-semibold text-white hover:brightness-105`
+const GALLERY_SECTION = 'gallery-section mb-9'
+const GALLERY_HEADING =
+  'mb-3 border-b border-line pb-1.5 text-[11.5px] font-semibold uppercase tracking-[0.1em] text-ink-muted'
+const GALLERY_ROW = 'gallery-row flex flex-wrap items-center gap-3.5'
+
 /**
  * Galeria de componentes (U1) — rota só de desenvolvimento (`/galeria`).
  * Cada componente que o produto vai usar, vestido com os tokens do projeto e
@@ -49,20 +58,20 @@ export function Gallery() {
   const [decisionText, setDecisionText] = useState('')
 
   return (
-    <div className="gallery">
-      <h1>Galeria de componentes</h1>
-      <p className="gallery-subtitle">
+    <div className="gallery mx-auto max-w-[1080px] px-6 pb-24 pt-8">
+      <h1 className="text-xl tracking-[0.02em] text-ink-primary">Galeria de componentes</h1>
+      <p className="gallery-subtitle mb-7 text-[13px] text-ink-secondary">
         Referência viva do front do Consenso. Toda tela compõe a partir daqui.
       </p>
 
       {/* Botão */}
-      <section className="gallery-section">
-        <h2>Botão</h2>
-        <div className="gallery-row">
-          <button className="gallery-demo-button">Padrão</button>
-          <button className="gallery-demo-button primary">Primário</button>
-          <button className="gallery-demo-button danger">Perigo</button>
-          <button className="gallery-demo-button" disabled>
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Botão</h2>
+        <div className={GALLERY_ROW}>
+          <button className={DEMO_BUTTON}>Padrão</button>
+          <button className={DEMO_PRIMARY}>Primário</button>
+          <button className={DEMO_DANGER}>Perigo</button>
+          <button className={DEMO_BUTTON} disabled>
             Desabilitado
           </button>
           <Button disabled>
@@ -74,13 +83,13 @@ export function Gallery() {
             Carregando
           </Button>
         </div>
-        <p className="gallery-note">Carregando usa o loader da própria família — nunca um spinner genérico.</p>
+        <p className="gallery-note mt-2 text-xs text-ink-muted">Carregando usa o loader da própria família — nunca um spinner genérico.</p>
       </section>
 
       {/* Select e Command */}
-      <section className="gallery-section">
-        <h2>Select e Command (⌘K)</h2>
-        <div className="gallery-row">
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Select e Command (⌘K)</h2>
+        <div className={GALLERY_ROW}>
           <Select defaultValue="opus">
             <SelectTrigger aria-label="Seletor fechado">
               <SelectValue />
@@ -99,7 +108,7 @@ export function Gallery() {
             </SelectContent>
           </Select>
 
-          <button className="gallery-demo-button" onClick={() => setSelectOpen(true)}>
+          <button className={DEMO_BUTTON} onClick={() => setSelectOpen(true)}>
             Abrir select
           </button>
           {selectOpen && (
@@ -133,14 +142,14 @@ export function Gallery() {
             </Dialog>
           )}
 
-          <Command shouldFilter={false} className="command-inline">
+          <Command shouldFilter={false} className="command-inline min-w-[260px] rounded-md border border-line-strong bg-surface">
             <CommandInput placeholder="Filtrando…" value="grafo" />
             <CommandList>
               <CommandEmpty>Nenhum comando encontrado.</CommandEmpty>
             </CommandList>
           </Command>
 
-          <button className="gallery-demo-button" onClick={() => setCommandOpen(true)}>
+          <button className={DEMO_BUTTON} onClick={() => setCommandOpen(true)}>
             Abrir ⌘K
           </button>
           <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
@@ -158,12 +167,12 @@ export function Gallery() {
       </section>
 
       {/* Diálogo e faixa de decisão */}
-      <section className="gallery-section">
-        <h2>Diálogo e faixa de decisão</h2>
-        <div className="gallery-row">
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Diálogo e faixa de decisão</h2>
+        <div className={GALLERY_ROW}>
           <Dialog>
             <DialogTrigger asChild>
-              <button className="gallery-demo-button">Uma ação</button>
+              <button className={DEMO_BUTTON}>Uma ação</button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
@@ -171,42 +180,42 @@ export function Gallery() {
                 <DialogDescription>Adiciona orientação de design ao Claude Code e ao Codex neste projeto.</DialogDescription>
               </DialogHeader>
               <DialogFooter>
-                <button className="gallery-demo-button primary">Instalar</button>
+                <button className={DEMO_PRIMARY}>Instalar</button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
 
           <Dialog>
             <DialogTrigger asChild>
-              <button className="gallery-demo-button">Três ações</button>
+              <button className={DEMO_BUTTON}>Três ações</button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>Fim do Planejamento</DialogTitle>
                 <DialogDescription>O plano está pronto. Decidir aqui é decidir gasto.</DialogDescription>
               </DialogHeader>
-              <div className="status-band status-band-warning" role="status">
+              <div className="status-band flex items-center gap-2.5 rounded-md border border-warning/35 bg-warning-soft px-4 py-2.5 text-sm" role="status">
                 <span aria-hidden="true">◇</span>
-                Custo acumulado do turno: <strong className="ticker-figure" style={{ fontSize: 14 }}>US$ 0,42</strong>
+                Custo acumulado do turno: <strong className="ticker-figure font-mono text-sm tabular-nums text-ink-primary">US$ 0,42</strong>
               </div>
               <DialogFooter>
-                <button className="gallery-demo-button danger">Redirecionar</button>
-                <button className="gallery-demo-button">Corrigir</button>
-                <button className="gallery-demo-button primary">Aprovar</button>
+                <button className={DEMO_DANGER}>Redirecionar</button>
+                <button className={DEMO_BUTTON}>Corrigir</button>
+                <button className={DEMO_PRIMARY}>Aprovar</button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
 
           <Dialog>
             <DialogTrigger asChild>
-              <button className="gallery-demo-button">Texto obrigatório</button>
+              <button className={DEMO_BUTTON}>Texto obrigatório</button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>Redirecionar o debate</DialogTitle>
                 <DialogDescription>Diga ao debate para onde ir. O texto vai junto com a decisão.</DialogDescription>
               </DialogHeader>
-              <label className="field-label" htmlFor="gallery-decision-text">
+              <label className="mb-1 block text-xs font-semibold text-ink-secondary" htmlFor="gallery-decision-text">
                 Sua correção
               </label>
               <input
@@ -214,18 +223,10 @@ export function Gallery() {
                 type="text"
                 value={decisionText}
                 onChange={event => setDecisionText(event.target.value)}
-                style={{
-                  width: '100%',
-                  height: 34,
-                  padding: '0 10px',
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--line-strong)',
-                  borderRadius: 'var(--radius-md)',
-                  color: 'var(--text-primary)',
-                }}
+                className="h-[34px] w-full rounded-md border border-line-strong bg-surface px-2.5 text-ink-primary outline-none focus:border-action"
               />
               <DialogFooter>
-                <button className="gallery-demo-button" disabled={decisionText.trim().length === 0}>
+                <button className={DEMO_BUTTON} disabled={decisionText.trim().length === 0}>
                   Enviar
                 </button>
               </DialogFooter>
@@ -235,8 +236,8 @@ export function Gallery() {
       </section>
 
       {/* Abas */}
-      <section className="gallery-section">
-        <h2>Abas</h2>
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Abas</h2>
         <Tabs defaultValue="a">
           <TabsList>
             <TabsTrigger value="a">Orquestração</TabsTrigger>
@@ -245,7 +246,7 @@ export function Gallery() {
           <TabsContent value="a">Duas abas.</TabsContent>
           <TabsContent value="b">Conteúdo da segunda.</TabsContent>
         </Tabs>
-        <div style={{ height: 10 }} />
+        <div className="h-2.5" />
         <Tabs defaultValue="one">
           <TabsList>
             <TabsTrigger value="one">Arquivos</TabsTrigger>
@@ -263,9 +264,9 @@ export function Gallery() {
       </section>
 
       {/* Cartão de participante */}
-      <section className="gallery-section">
-        <h2>Cartão de participante</h2>
-        <div className="gallery-row" style={{ alignItems: 'stretch' }}>
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Cartão de participante</h2>
+        <div className="gallery-row flex flex-wrap items-stretch gap-3.5">
           <ParticipantCard label="GLM 5.3" runtime="codex" access="repo" state="queued" />
           <AnimatedBorder active>
             <ParticipantCard label="Opus 5" runtime="claude" access="repo" state="running" />
@@ -273,56 +274,56 @@ export function Gallery() {
           <ParticipantCard label="SOL" runtime="claude" access="opinion" state="done" verdict="agreed" />
           <ParticipantCard label="Codex" runtime="codex" access="repo" state="done" verdict="objected" evidence={3} />
         </div>
-        <p className="gallery-note">
+        <p className="gallery-note mt-2 text-xs text-ink-muted">
           A borda animada existe num evento só: `participant_status` vira `running`. Loader some quando vira `done`.
         </p>
       </section>
 
       {/* Animated Beam */}
-      <section className="gallery-section">
-        <h2>Animated Beam</h2>
-        <div className="orchestration-list gallery-beam-demo">
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Animated Beam</h2>
+        <div className="orchestration-list gallery-beam-demo relative [--participant-row-step:82px]">
           <AnimatedBeam active source="Cérebro" target="GLM 5.3" runtime="codex" targetIndex={1} />
           <ParticipantCard label="Cérebro" runtime="claude" access="opinion" state="done" verdict="agreed" />
           <ParticipantCard label="GLM 5.3" runtime="codex" access="repo" state="running" />
         </div>
-        <p className="gallery-note">A luz percorre o caminho enquanto o participante está em execução.</p>
+        <p className="gallery-note mt-2 text-xs text-ink-muted">A luz percorre o caminho enquanto o participante está em execução.</p>
       </section>
 
       {/* Sonner */}
-      <section className="gallery-section">
-        <h2>Sonner</h2>
-        <div className="gallery-row">
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Sonner</h2>
+        <div className={GALLERY_ROW}>
           <button
-            className="gallery-demo-button"
+            className={DEMO_BUTTON}
             type="button"
             onClick={() => toast.warning('A conexão foi interrompida.')}
           >
             Mostrar aviso
           </button>
           <button
-            className="gallery-demo-button danger"
+            className={DEMO_DANGER}
             type="button"
             onClick={() => toast.error('O turno falhou.')}
           >
             Mostrar erro
           </button>
           <button
-            className="gallery-demo-button"
+            className={DEMO_BUTTON}
             type="button"
             onClick={() => toast.info('Transferindo para OmniRoute…')}
           >
             Mostrar informação
           </button>
         </div>
-        <p className="gallery-note">Avisos transitórios saem da conversa e aparecem sem interromper o fluxo.</p>
+        <p className="gallery-note mt-2 text-xs text-ink-muted">Avisos transitórios saem da conversa e aparecem sem interromper o fluxo.</p>
         <Toaster position="bottom-right" />
       </section>
 
       {/* Loader dotmatrix */}
-      <section className="gallery-section">
-        <h2>Loader dotmatrix — cinco cores semânticas</h2>
-        <div className="gallery-row">
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Loader dotmatrix — cinco cores semânticas</h2>
+        <div className={GALLERY_ROW}>
           <DotMatrixLoader color="claude" />
           <DotMatrixLoader color="codex" />
           <DotMatrixLoader color="consensus" />
@@ -332,48 +333,48 @@ export function Gallery() {
       </section>
 
       {/* Number Ticker */}
-      <section className="gallery-section">
-        <h2>Number Ticker</h2>
-        <div className="gallery-row">
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Number Ticker</h2>
+        <div className={GALLERY_ROW}>
           <div>
-            <div className="ticker-figure">
+            <div className="ticker-figure font-mono text-xl tabular-nums text-ink-primary">
               <NumberTicker value={0.42} format={formatUsdTicker} />
             </div>
-            <small className="gallery-note">Custo ao vivo — sobe quando `usage` chega</small>
+            <small className="gallery-note mt-2 text-xs text-ink-muted">Custo ao vivo — sobe quando `usage` chega</small>
           </div>
           <div>
-            <div className="ticker-figure">
+            <div className="ticker-figure font-mono text-xl tabular-nums text-ink-primary">
               <NumberTicker value={18400} format={formatTokensCompact} />
             </div>
-            <small className="gallery-note">Janela de contexto</small>
+            <small className="gallery-note mt-2 text-xs text-ink-muted">Janela de contexto</small>
           </div>
         </div>
       </section>
 
       {/* Borda animada */}
-      <section className="gallery-section">
-        <h2>Borda animada — ligada e desligada, lado a lado</h2>
-        <div className="gallery-row" style={{ alignItems: 'stretch' }}>
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Borda animada — ligada e desligada, lado a lado</h2>
+        <div className="gallery-row flex flex-wrap items-stretch gap-3.5">
           <AnimatedBorder active>
-            <div style={{ padding: 18, fontSize: 13 }}>Em execução</div>
+            <div className="p-[18px] text-[13px]">Em execução</div>
           </AnimatedBorder>
           <AnimatedBorder active={false}>
-            <div style={{ padding: 18, fontSize: 13 }}>Parado</div>
+            <div className="p-[18px] text-[13px]">Parado</div>
           </AnimatedBorder>
         </div>
       </section>
 
       {/* Separador de rodada */}
-      <section className="gallery-section">
-        <h2>Separador de rodada</h2>
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Separador de rodada</h2>
         <RoundSeparator round={1} participants={[{ label: 'GLM 5.3', role: 'Lê o código' }, { label: 'SOL', role: 'Opina' }]} />
         <RoundSeparator round={10} participants={[{ label: 'Opus 5', role: 'Sintetizando' }]} />
       </section>
 
       {/* Faixa de estado do sistema */}
-      <section className="gallery-section">
-        <h2>Faixa de estado do sistema</h2>
-        <div style={{ display: 'grid', gap: 8 }}>
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Faixa de estado do sistema</h2>
+        <div className="grid gap-2">
           <StatusBand variant="warning" message="A prova do plano não pôde ser executada." />
           <StatusBand variant="limit" message="Teto configurado atingido na rodada 4." />
           <StatusBand variant="error" message="Não foi possível conversar com o Claude." />
@@ -382,9 +383,11 @@ export function Gallery() {
       </section>
 
       {/* Fundo circuito — estado vazio */}
-      <section className="gallery-section">
-        <h2>Fundo circuito — estado vazio do contexto</h2>
-        <div className="circuit-bg">Nenhum contexto registrado nesta conversa ainda.</div>
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Fundo circuito — estado vazio do contexto</h2>
+        <div className="circuit-bg rounded-lg border border-line bg-[radial-gradient(circle_at_12px_12px,rgba(255,255,255,0.05)_1px,transparent_1.5px),linear-gradient(var(--color-line),var(--color-line))] bg-[length:48px_48px,100%_1px] bg-[repeat:repeat,no-repeat] p-8 text-center text-sm text-ink-muted">
+          Nenhum contexto registrado nesta conversa ainda.
+        </div>
       </section>
     </div>
   )

@@ -1,258 +1,64 @@
 /*
- * Componentes da galeria (U1). Gramática visual do produto: superfície com
- * camada e borda de 1px luminosa, raio pequeno de ferramenta, movimento curto
- * que reporta estado. Toda cor vem dos tokens semânticos.
+ * Efeitos que ainda são deliberadamente imperativos (M6). Geometria,
+ * superfícies e estados dos componentes pertencem aos utilitários Tailwind.
  */
 
-/* ------------------------------------------------------------- Diálogo */
-.dialog-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: rgba(4, 5, 8, 0.72);
-  backdrop-filter: blur(2px);
-}
-.dialog-content {
-  position: fixed;
-  z-index: 41;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: min(560px, calc(100vw - 32px));
-  max-height: min(80vh, 640px);
-  overflow: auto;
-  background: var(--bg-elevated);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-panel);
-  padding: 20px;
-  animation: dialog-in 140ms ease-out;
-}
-@keyframes dialog-in {
-  from { opacity: 0; transform: translate(-50%, -50%) scale(0.98); }
-  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-}
-.dialog-close {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  color: var(--text-secondary);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-}
-.dialog-close:hover { color: var(--text-primary); background: var(--bg-hover); }
-.dialog-header { margin-bottom: 12px; }
-.dialog-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.dialog-title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
-.dialog-description { font-size: 13px; color: var(--text-secondary); margin-top: 4px; }
-
-/* -------------------------------------------------------------- Select */
-.select-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 160px;
-  height: 36px;
-  padding: 0 12px;
-  font-size: 14px;
-  color: var(--text-primary);
-  background: var(--bg-surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-}
-.select-trigger:hover { border-color: rgba(255, 255, 255, 0.2); }
-.select-trigger:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 1px; }
-.select-icon { width: 14px; height: 14px; opacity: 0.6; }
-.select-content {
-  z-index: 50;
-  min-width: var(--radix-select-trigger-width);
-  background: var(--bg-elevated);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-panel);
-  padding: 4px;
-}
-.select-viewport { max-height: 280px; overflow: auto; }
-.select-label {
-  padding: 6px 8px 2px;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-}
-.select-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  font-size: 14px;
-  color: var(--text-primary);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.select-item[data-highlighted] { background: var(--bg-active); outline: none; }
-.select-item-indicator svg { width: 13px; height: 13px; color: var(--consensus-accent); }
-.select-separator { height: 1px; margin: 4px 0; background: var(--line); }
-
-/* ---------------------------------------------------------------- Abas */
-.tabs-list {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-}
-.tabs-trigger {
-  min-width: 0;
-  padding: 4px 8px;
-  font-size: 12.5px;
-  text-align: center;
-  color: var(--text-secondary);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.tabs-trigger:hover { color: var(--text-primary); }
-/* Hover só em aba não ativa: a selecionada não muda ao passar o mouse. */
-.tabs-trigger:not([data-state='active']):hover { background: var(--bg-hover); }
-.tabs-trigger[data-state='active'] {
-  color: var(--text-primary);
-  background: var(--bg-active);
-}
-.tabs-trigger:disabled { opacity: 0.4; cursor: not-allowed; }
-.tabs-content { padding: 12px 2px; font-size: 13px; color: var(--text-secondary); }
-
-/* ------------------------------------------------------------- Tooltip */
-.tooltip-content {
-  z-index: 60;
-  max-width: 260px;
-  padding: 7px 10px;
-  font-size: 13px;
-  color: var(--text-primary);
-
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-}
-
-/* ---------------------------------------------------------- ScrollArea */
-.scroll-area { position: relative; overflow: hidden; }
-.scroll-area-viewport { width: 100%; height: 100%; overflow-y: scroll; scrollbar-width: none; }
-.scroll-area-viewport::-webkit-scrollbar { display: none; }
-.scroll-area-bar {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 8px;
-  display: flex;
-  justify-content: center;
-}
-.scroll-area-thumb {
-  width: 5px;
-
-  border-radius: 3px;
-}
-
-/* ------------------------------------------------------------ Command */
-.command-dialog .dialog-content { padding: 0; overflow: visible; }
-.command { width: 100%; }
-.command-input-wrap { border-bottom: 1px solid var(--line); }
-.command-input {
-  width: 100%;
-  padding: 13px 15px;
-  font-size: 14.5px;
-  color: var(--text-primary);
-  background: transparent;
-  border: 0;
-  outline: none;
-}
-.command-input::placeholder { color: var(--text-muted); }
-.command-list { max-height: 300px; overflow-y: auto; padding: 6px; }
-.command-empty { padding: 16px; text-align: center; font-size: 13px; color: var(--text-muted); }
-.command-group [cmdk-group-heading] {
-  padding: 6px 8px 2px;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-}
-.command-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  font-size: 14px;
-  color: var(--text-primary);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-.command-item[data-selected='true'] { background: var(--bg-active); }
-.command-item.selected { color: var(--color-consensus, #10b981); }
-.command-footer {
-  padding: 8px 12px;
-  border-top: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-/* ----------------------------------------------- Borda animada (Eldora) */
 @property --border-angle {
   syntax: '<angle>';
   initial-value: 0deg;
   inherits: false;
 }
-.animated-border { position: relative; border-radius: var(--radius-lg); }
+
+.animated-border {
+  position: relative;
+  border-radius: var(--radius-lg);
+}
+
 .animated-border::before {
-  content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
   padding: 1px;
-  background:
-    conic-gradient(
-      from var(--border-angle),
-      var(--line) 0%,
-      var(--codex-accent) 22%,
-      var(--consensus-accent) 38%,
-      var(--line) 60%
-    );
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--border-angle),
+    var(--line) 0%,
+    var(--codex-accent) 22%,
+    var(--consensus-accent) 38%,
+    var(--line) 60%
+  );
+  content: '';
+  opacity: 0;
+  pointer-events: none;
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  opacity: 0;
 }
+
 .animated-border-active::before {
-  opacity: 1;
   animation: border-spin 3.2s linear infinite;
+  opacity: 1;
 }
+
 @keyframes border-spin {
   to { --border-angle: 360deg; }
 }
+
 .animated-border-inner {
   position: relative;
-  background: var(--bg-surface);
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: inherit;
-  overflow: hidden;
+  background: var(--bg-surface);
 }
 
-/* ------------------------------------------------------ Loader dotmatrix */
 .dotmatrix {
   display: inline-flex;
+  height: 14px;
   align-items: flex-end;
   gap: 3px;
-  height: 14px;
 }
+
 .dotmatrix-dot {
   width: 4px;
   height: 4px;
@@ -260,309 +66,50 @@
   background: currentColor;
   animation: dotmatrix-wave 900ms ease-in-out infinite;
 }
+
 .dotmatrix-claude { color: var(--claude-accent); }
 .dotmatrix-codex { color: var(--codex-accent); }
 .dotmatrix-consensus { color: var(--consensus-accent); }
 .dotmatrix-warning { color: var(--warning-accent); }
 .dotmatrix-danger { color: var(--danger-accent); }
+
 @keyframes dotmatrix-wave {
   0%, 100% { transform: translateY(0); opacity: 0.35; }
   50% { transform: translateY(-5px); opacity: 1; }
 }
 
-/* ------------------------------------------- Separador de rodada (circuito) */
-.round-separator {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 0;
-  color: var(--text-muted);
-}
-.round-separator-circuit { display: inline-flex; width: 120px; height: 24px; }
-.round-separator-circuit svg { width: 100%; height: 100%; }
-.round-separator-label {
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 12.5px;
-  letter-spacing: 0.14em;
-  color: var(--text-secondary);
-}
-.round-separator-participants { display: inline-flex; gap: 8px; margin-left: auto; }
-.round-participant {
-  display: inline-flex;
-  flex-direction: column;
-  font-size: 11px;
-  color: var(--text-secondary);
-  padding: 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xs);
-  background: var(--bg-subtle);
-}
-.round-participant small { color: var(--text-muted); }
-
-/* ------------------------------------------------ Cartão de participante */
-.participant-card {
-  --runtime-color: var(--accent);
-  min-width: 180px;
-  background: var(--bg-surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  position: relative;
-}
 .participant-card.runtime-claude { --runtime-color: var(--claude-accent); }
 .participant-card.runtime-codex { --runtime-color: var(--codex-accent); }
-.participant-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-}
-.participant-card-label {
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 12.5px;
-  letter-spacing: 0.02em;
-  color: var(--text-primary);
-}
-.state-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--text-muted);
-  flex-shrink: 0;
-}
-.participant-card-running .state-dot,
-.state-dot-filled {
-  background: var(--runtime-color);
-  border-color: var(--runtime-color);
-}
-.participant-card-body {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  font-size: 14px;
-  color: var(--text-secondary);
-}
-.participant-card-role { color: var(--text-muted); }
-.participant-card-verdict.verdict-agreed { color: var(--consensus-accent); }
-.participant-card-verdict.verdict-objected { color: var(--warning-accent); }
-.participant-card-queued { opacity: 0.55; }
-.participant-card-running {
-  border-color: var(--line-strong);
-  animation: card-breathe 2.4s ease-in-out infinite;
-}
-@keyframes card-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
-  50% { box-shadow: 0 0 14px -6px var(--runtime-color); }
-}
 
-/* --------------------------------------------------- Faixa de estado do sistema */
-.status-band {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
-  font-size: 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-strong);
-  background: var(--bg-surface);
-}
-.status-band-icon { font-size: 13px; }
-.status-band-warning {
-  border-color: rgba(245, 158, 11, 0.35);
-  background: linear-gradient(0deg, var(--warning-soft), var(--warning-soft)), var(--bg-surface);
-}
-.status-band-warning .status-band-icon,
-.status-band-warning strong { color: var(--warning-accent); }
-.status-band-danger {
-  border-color: rgba(244, 63, 94, 0.35);
-  background: linear-gradient(0deg, var(--danger-soft), var(--danger-soft)), var(--bg-surface);
-}
-.status-band-danger .status-band-icon,
-.status-band-danger strong { color: var(--danger-accent); }
-.status-band-message { color: var(--text-secondary); }
-
-/* -------------------------------------------------- Transição de modo (Watermelon) */
-.mode-fade-enter { animation: mode-fade-in 220ms ease-out; }
-@keyframes mode-fade-in {
-  from { opacity: 0; transform: translateY(-3px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-/* --------------------------------------------------------------- Galeria */
-.gallery {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 32px 24px 96px;
-}
-.gallery h1 {
-  font-size: 20px;
-  color: var(--text-primary);
-  letter-spacing: 0.02em;
-}
-.gallery-subtitle { font-size: 13px; color: var(--text-secondary); margin-bottom: 28px; }
-.gallery-section { margin-bottom: 36px; }
-.gallery-section > h2 {
-  font-size: 11.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--text-muted);
-  margin-bottom: 12px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--line);
-}
-.gallery-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px;
-}
-.gallery-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
-.gallery-demo-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 16px;
-  font-size: 14px;
-  color: var(--text-primary);
-
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-}
-.gallery-demo-button:hover { background: var(--bg-hover); }
-.gallery-demo-button.primary { background: var(--consensus-accent); border-color: var(--consensus-accent); color: #04110a; font-weight: 600; }
-.gallery-demo-button.primary:hover { filter: brightness(1.08); }
-.gallery-demo-button.danger { background: var(--danger-accent); border-color: var(--danger-accent); color: #fff; font-weight: 600; }
-.gallery-demo-button.danger:hover { filter: brightness(1.08); }
-.gallery-demo-button:disabled { opacity: 0.45; cursor: not-allowed; }
-.ticker-figure {
-  font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  font-size: 20px;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-.circuit-bg {
-  position: relative;
-  padding: 32px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background-image:
-    radial-gradient(circle at 12px 12px, rgba(255, 255, 255, 0.05) 1px, transparent 1.5px),
-    linear-gradient(var(--line), var(--line));
-  background-size: 48px 48px, 100% 1px;
-  background-repeat: repeat, no-repeat;
-  color: var(--text-muted);
-  font-size: 14px;
-  text-align: center;
-}
-
-/* Command embutido na galeria */
-.gallery .command {
-  min-width: 260px;
-  background: var(--bg-surface);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-}
-
-/* ─── U3: transição animada ao trocar de modo ─────────────────────────
-   As seções condicionais do composer (prova do plano, participantes,
-   revisor) entram com fade + slide curto quando o modo muda. Um efeito
-   preso a um evento real: a troca de modo. */
-@keyframes mode-reveal-in {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-.mode-reveal {
-  animation: mode-reveal-in 220ms ease-out both;
-}
-@media (prefers-reduced-motion: reduce) {
-  .mode-reveal {
-    animation: none;
-  }
-}
-
-/* ─── U3: nota do painel direito em Chat (só contexto e custo) ─── */
-.orchestration-chat-note {
-  margin-top: 12px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--text-muted);
-}
-
-/* ─── U4: fila de debate — posições da mesma rodada lado a lado ─────── */
-.debate-round-row {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 10px;
-  align-items: start;
-  margin-bottom: 14px;
-}
-.debate-round-row .message-row {
-  margin-bottom: 0;
-  height: 100%;
-}
-@media (max-width: 720px) {
-  .debate-round-row {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* ─── U4: cartão running — borda com gradiente animado ─────────────────
-   Conic-gradient girando na cor do runtime, via @property. Navegadores
-   sem suporte caem no brilho card-breathe que já existia. */
-@property --border-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
-}
-@keyframes rotate-border {
-  to { --border-angle: 360deg; }
-}
 .participant-card-running::before {
-  content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
   padding: 1.5px;
+  border-radius: inherit;
   background: conic-gradient(
     from var(--border-angle),
     transparent 0%,
     var(--runtime-color) 18%,
     transparent 42%
   );
+  content: '';
+  pointer-events: none;
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
   mask-composite: exclude;
   animation: rotate-border 3s linear infinite;
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .participant-card-running::before,
-  .participant-card-running {
-    animation: none;
-  }
 }
 
-/* ------------------------------------------------------------- Animated Beam */
-.orchestration-list {
-  position: relative;
-  --participant-row-step: 82px;
+@keyframes rotate-border {
+  to { --border-angle: 360deg; }
 }
+
 .orchestration-list > .participant-card {
   position: relative;
   z-index: 1;
 }
+
 .animated-beam {
   --beam-color: var(--accent);
   position: absolute;
@@ -573,8 +120,10 @@
   height: calc(var(--beam-target-index, 1) * var(--participant-row-step));
   pointer-events: none;
 }
+
 .animated-beam-claude { --beam-color: var(--claude-accent); }
 .animated-beam-codex { --beam-color: var(--codex-accent); }
+
 .animated-beam-track {
   position: absolute;
   inset: 0 3px;
@@ -582,6 +131,7 @@
   background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--beam-color) 72%, transparent), transparent);
   opacity: 0.65;
 }
+
 .animated-beam-pulse {
   position: absolute;
   top: -12px;
@@ -593,55 +143,22 @@
   box-shadow: 0 0 12px var(--beam-color);
   animation: beam-travel 1.25s linear infinite;
 }
+
 @keyframes beam-travel {
   0% { transform: translateY(0); opacity: 0; }
-  15% { opacity: 1; }
-  85% { opacity: 1; }
+  15%, 85% { opacity: 1; }
   100% { transform: translateY(calc(var(--beam-target-index, 1) * var(--participant-row-step))); opacity: 0; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .animated-beam-pulse { animation: none; opacity: 1; }
-}
 
-/* ─── U6: decisão de plano — faixa de custo e texto do humano ──────── */
-.plan-decision-plan pre {
-  max-height: 280px;
-  overflow: auto;
-  white-space: pre-wrap;
-  font-size: 13px;
-}
-.plan-decision-text {
-  width: 100%;
-  margin-top: 6px;
-  padding: 8px 10px;
-  font: inherit;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  background: var(--bg-canvas);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  resize: vertical;
-}
-.plan-decision-error {
-  margin-top: 6px;
-  font-size: 12.5px;
-  color: var(--danger, #d64545);
-}
-.plan-decision-actions {
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.decision-cost-band {
-  margin-right: auto;
-  padding: 5px 10px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  background: var(--bg-canvas);
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius-sm);
-}
-.decision-cost-band strong {
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
+@media (prefers-reduced-motion: reduce) {
+  .animated-border-active::before,
+  .participant-card-running::before,
+  .animated-beam-pulse,
+  .dotmatrix-dot {
+    animation: none;
+  }
+
+  .animated-beam-pulse {
+    opacity: 1;
+  }
 }

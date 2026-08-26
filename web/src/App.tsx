@@ -993,7 +993,7 @@ export function App() {
                   return <TranslationWarning key={item.id} message={item.message} />
                 case 'session-empty':
                   return (
-                    <div className="session-empty" key="session-empty">
+                    <div className="session-empty px-2 py-6 text-center text-sm text-ink-muted" key="session-empty">
                       Esta sessão ainda não possui mensagens visíveis.
                     </div>
                   )
@@ -1017,7 +1017,7 @@ export function App() {
 
           {!following && (
             <button
-              className="new-content-button z-4 col-start-1 row-start-1 mb-3 mr-6 self-end justify-self-end rounded-sm border border-accent bg-accent px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-panel hover:bg-accent-hover"
+              className="new-content-button z-[4] col-start-1 row-start-1 mb-3 mr-6 self-end justify-self-end rounded-sm border border-action bg-action px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-panel hover:bg-action-hover"
               id="new-content-button"
               type="button"
               onClick={() => scrollToBottom(true)}
@@ -1107,7 +1107,7 @@ export function App() {
       >
         {!desktopRightCollapsed && (
           <button
-            className="collapse-button collapse-button-right"
+            className="collapse-button collapse-button-right absolute left-0 top-1/2 z-[5] grid h-14 w-2.5 -translate-y-1/2 place-items-center rounded-r-[5px] border border-l-0 border-line-strong bg-surface p-0 text-sm leading-none text-ink-primary transition-colors hover:bg-surface-active hover:text-claude max-[820px]:hidden"
             type="button"
             aria-label="Recolher painel direito"
             title="Recolher ( ] )"

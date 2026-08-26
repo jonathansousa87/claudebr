@@ -193,12 +193,12 @@ export function Composer(props: Props) {
   const showReviewer = mode !== 'chat' && mode !== 'planning'
 
   return (
-    <footer className="composer-wrap">
+    <footer className="composer-wrap col-start-1 row-start-2 min-w-0 bg-gradient-to-b from-transparent via-canvas via-40% to-canvas px-[max(24px,calc((100%-var(--measure))/2))] pb-4 pt-1.5 max-[820px]:px-2 max-[820px]:pb-3">
       {props.taskCost.kind === 'shown' && (
         <TaskCostBanner event={props.taskCost.event as unknown as TaskCostEvent} />
       )}
       <form
-        className={`composer${dragging ? ' dragging' : ''}`}
+        className={`composer rounded-md border border-line-strong bg-surface-subtle shadow-panel transition-[border-color,box-shadow] duration-150 focus-within:border-line-focus${dragging ? ' dragging border-action bg-action-soft' : ''}`}
         id="composer"
         onSubmit={event => void submit(event)}
         onDragOver={event => {
@@ -229,13 +229,14 @@ export function Composer(props: Props) {
           }
         />
 
-        <div className="composer-input-row">
+        <div className="composer-input-row relative px-3.5 pb-1 pt-3">
           <label className="sr-only" htmlFor="prompt">
             Mensagem ou instrução técnica
           </label>
           <textarea
             id="prompt"
             ref={textareaRef}
+            className="block max-h-40 w-full resize-none border-0 bg-transparent p-0 text-sm leading-normal text-ink-primary outline-none placeholder:text-ink-muted"
             rows={1}
             placeholder="Instrua o Consenso ou digite / para ver comandos…"
             autoComplete="off"
@@ -262,7 +263,7 @@ export function Composer(props: Props) {
           />
         </div>
 
-        <div className="composer-controls-bar">
+        <div className="composer-controls-bar flex flex-wrap items-center justify-between gap-2 rounded-b-[inherit] border-t border-line bg-canvas px-3 py-2 max-[820px]:flex-col max-[820px]:items-stretch">
           <div className="flex flex-wrap items-center gap-1">
             <ModeDropdown mode={mode} codexAvailable={codexAvailable} onModeChange={props.onModeChange} />
             <ModelPicker
@@ -303,7 +304,7 @@ export function Composer(props: Props) {
             )}
 
             <button
-              className="attach-button prompt-library-button"
+              className="attach-button prompt-library-button inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface px-2.25 py-1.25 text-[11px] font-medium text-ink-secondary transition hover:border-line-strong hover:bg-surface-elevated hover:text-ink-primary"
               id="prompt-library-button"
               type="button"
               aria-controls="prompt-library"
@@ -316,7 +317,7 @@ export function Composer(props: Props) {
             </button>
 
             <button
-              className="attach-button"
+              className="attach-button inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface px-2.25 py-1.25 text-[11px] font-medium text-ink-secondary transition hover:border-line-strong hover:bg-surface-elevated hover:text-ink-primary disabled:pointer-events-none disabled:opacity-50"
               id="attach-button"
               type="button"
               title="Anexar arquivos"
@@ -346,7 +347,7 @@ export function Composer(props: Props) {
             <TooltipTrigger asChild>
               {busy ? (
                 <button
-                  className="send-button stop-button"
+                  className="send-button stop-button inline-flex size-[30px] items-center justify-center rounded-full border-0 bg-danger text-white transition hover:bg-[#e11d48] disabled:pointer-events-none disabled:opacity-50"
                   id="send-button"
                   type="button"
                   aria-label="Parar"
@@ -358,7 +359,7 @@ export function Composer(props: Props) {
                   <Square aria-hidden="true" className="size-3" fill="currentColor" />
                 </button>
               ) : (
-                <button className="send-button" id="send-button" type="submit" aria-label="Enviar">
+                <button className="send-button inline-flex size-[30px] items-center justify-center rounded-full border-0 bg-action text-white transition hover:bg-action-hover disabled:pointer-events-none disabled:opacity-50" id="send-button" type="submit" aria-label="Enviar">
                   <ArrowUp aria-hidden="true" className="size-4" />
                 </button>
               )}

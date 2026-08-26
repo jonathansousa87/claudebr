@@ -9,28 +9,28 @@ const OPERATION_LABELS: Record<string, string> = {
 /** Prévia de diff — portada de `createDiffPreview` em `web/app.js`. */
 export function DiffPreview({ diff }: { diff: DiffPreviewData }) {
   return (
-    <section className="diff-preview">
-      <div className="diff-heading">
+    <section className="diff-preview overflow-hidden rounded-sm border border-line bg-canvas">
+      <div className="diff-heading flex items-center justify-between gap-3 border-b border-line bg-surface-subtle px-2.5 py-1.5 text-[11px] text-ink-muted">
         <span>{OPERATION_LABELS[diff.operation ?? ''] ?? 'Alteração'}</span>
-        <code title={diff.path}>{diff.path}</code>
+        <code className="overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11px] text-ink-primary" title={diff.path}>{diff.path}</code>
       </div>
-      <div className="diff-code" aria-live="off">
+      <div className="diff-code grid max-h-[380px] grid-cols-[42px_20px_minmax(max-content,1fr)] content-start overflow-auto py-1" aria-live="off">
         {(diff.removed ?? []).map((line, index) => (
-          <div className="diff-line removed" key={`r${index}`}>
-            <span className="diff-number">{index + 1}</span>
-            <span className="diff-marker">−</span>
-            <code>{line || ' '}</code>
+          <div className="diff-line removed contents" key={`r${index}`}>
+            <span className="diff-number min-h-5 border-r border-line px-1.5 py-0.25 text-right font-mono text-[11.5px] leading-[1.5] text-ink-subtle select-none [background:rgba(244,63,94,0.1)]">{index + 1}</span>
+            <span className="diff-marker min-h-5 px-1 py-0.25 text-center font-mono text-[11.5px] font-bold leading-[1.5] text-[#fca5a5] select-none [background:rgba(244,63,94,0.1)]">−</span>
+            <code className="min-h-5 whitespace-pre px-1 py-0.25 pr-2.5 font-mono text-[11.5px] leading-[1.5] text-[#fca5a5] [background:rgba(244,63,94,0.1)]">{line || ' '}</code>
           </div>
         ))}
         {(diff.added ?? []).map((line, index) => (
-          <div className="diff-line added" key={`a${index}`}>
-            <span className="diff-number">{index + 1}</span>
-            <span className="diff-marker">+</span>
-            <code>{line || ' '}</code>
+          <div className="diff-line added contents" key={`a${index}`}>
+            <span className="diff-number min-h-5 border-r border-line px-1.5 py-0.25 text-right font-mono text-[11.5px] leading-[1.5] text-ink-subtle select-none [background:rgba(16,185,129,0.1)]">{index + 1}</span>
+            <span className="diff-marker min-h-5 px-1 py-0.25 text-center font-mono text-[11.5px] font-bold leading-[1.5] text-[#6ee7b7] select-none [background:rgba(16,185,129,0.1)]">+</span>
+            <code className="min-h-5 whitespace-pre px-1 py-0.25 pr-2.5 font-mono text-[11.5px] leading-[1.5] text-[#6ee7b7] [background:rgba(16,185,129,0.1)]">{line || ' '}</code>
           </div>
         ))}
       </div>
-      {diff.truncated && <p className="diff-truncated">Prévia limitada às primeiras 300 linhas.</p>}
+      {diff.truncated && <p className="diff-truncated m-0 border-t border-line px-2.5 py-1.5 text-[10.5px] text-ink-muted">Prévia limitada às primeiras 300 linhas.</p>}
     </section>
   )
 }

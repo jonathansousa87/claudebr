@@ -15,7 +15,7 @@ function TooltipContent({
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content
-        className={cn('tooltip-content', className)}
+        className={cn('tooltip-content z-[60] max-w-[260px] rounded-sm border border-line-strong bg-surface-elevated px-2.5 py-1.75 text-[13px] text-ink-primary shadow-panel', className)}
         sideOffset={sideOffset}
         {...props}
       />

@@ -56,7 +56,7 @@ export function CommandPalette({
               }}
             >
               /{command.name}
-              {command.description ? <small style={{ color: 'var(--text-muted)' }}>{command.description}</small> : null}
+              {command.description ? <small className="text-xs text-ink-muted">{command.description}</small> : null}
             </CommandItem>
           ))}
         </CommandGroup>

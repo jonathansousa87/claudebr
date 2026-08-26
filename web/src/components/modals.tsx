@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { postJson, readNdjson } from '@/lib/api'
 import type { ProviderCatalog, CodexModel } from '@/lib/models'
 
+const MODAL_BUTTON =
+  'rounded-xs border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-primary transition-colors hover:border-line-strong hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50'
+const MODAL_PRIMARY =
+  `${MODAL_BUTTON} border-action bg-action text-white hover:border-action-hover hover:bg-action-hover`
+const MODAL_INPUT =
+  'min-w-0 rounded-xs border border-line bg-canvas px-2 py-1.5 text-xs text-ink-primary outline-none focus:border-action focus:ring-1 focus:ring-action'
+
 /** Casca do modal — foco preso, fechamento por Esc e clique fora. */
 export function Modal({
   labelledBy,
@@ -28,14 +35,14 @@ export function Modal({
 
   return (
     <div
-      className="modal-backdrop"
+      className="modal-backdrop fixed inset-0 z-[20] grid place-items-center bg-[rgba(4,5,8,0.75)] p-5 backdrop-blur"
       id="modal-backdrop"
       ref={backdropRef}
       onClick={event => {
         if (event.target === backdropRef.current && !closeLocked) onClose()
       }}
     >
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby={labelledBy} ref={sectionRef}>
+      <section className="modal max-h-[min(720px,90vh)] w-full max-w-[580px] overflow-y-auto rounded-md border border-line-strong bg-surface-subtle p-5 shadow-panel" role="dialog" aria-modal="true" aria-labelledby={labelledBy} ref={sectionRef}>
         {children}
       </section>
     </div>
@@ -56,12 +63,12 @@ export function ModalHeading({
   closeLocked?: boolean
 }) {
   return (
-    <div className="session-modal-heading">
+    <div className="session-modal-heading mb-3 flex justify-between">
       <div>
-        <h2 id={id}>{title}</h2>
-        <p className="modal-subtitle">{subtitle}</p>
+        <h2 className="m-0 mb-1 text-lg font-semibold" id={id}>{title}</h2>
+        <p className="m-0 mt-1 text-[13px] text-ink-secondary">{subtitle}</p>
       </div>
-      <button className="modal-close" type="button" aria-label="Fechar" onClick={onClose} disabled={closeLocked}>
+      <button className="modal-close grid size-[26px] place-items-center rounded-xs border-0 bg-transparent p-0 text-xl text-ink-muted hover:bg-surface hover:text-ink-primary disabled:opacity-50" type="button" aria-label="Fechar" onClick={onClose} disabled={closeLocked}>
         ×
       </button>
     </div>
@@ -153,14 +160,14 @@ export function SessionsModal({
         subtitle="Histórico deste projeto, incluindo sessões do Claude Code."
         onClose={onClose}
       />
-      <button className="new-session-button" type="button" onClick={() => startNew()}>
+      <button className={`${MODAL_PRIMARY} mb-3 w-full border-dashed bg-action-soft text-left text-action-hover`} type="button" onClick={() => startNew()}>
         ＋ Iniciar nova conversa
       </button>
-      <div className="session-list" aria-live="polite">
-        {error && <p className="session-loading error-text">{error}</p>}
-        {!error && !sessions && <p className="session-loading">Carregando sessões…</p>}
+      <div className="grid gap-1.5" aria-live="polite">
+        {error && <p className="text-sm text-danger">{error}</p>}
+        {!error && !sessions && <p className="text-sm text-ink-muted">Carregando sessões…</p>}
         {sessions && sessions.length === 0 && (
-          <p className="session-loading">Nenhuma sessão encontrada neste projeto.</p>
+          <p className="text-sm text-ink-muted">Nenhuma sessão encontrada neste projeto.</p>
         )}
         {sessions?.map(session => (
           <SessionEntry
@@ -222,19 +229,19 @@ function SessionEntry({
   }
 
   return (
-    <div className="session-row">
-      <button className={`session-entry${active ? ' active' : ''}`} disabled={resuming} onClick={onResume}>
-        <span className="session-entry-title">{title}</span>
-        <span className="session-entry-meta">
+    <div className="flex items-stretch gap-1.5">
+      <button className={`session-entry block min-w-0 flex-1 rounded-xs border bg-surface px-3 py-2.25 text-left text-ink-primary transition-colors hover:border-action hover:bg-surface-elevated ${active ? 'border-action bg-surface-elevated' : 'border-line'}`} disabled={resuming} onClick={onResume}>
+        <span className="block overflow-hidden text-xs font-semibold text-ellipsis whitespace-nowrap">{title}</span>
+        <span className="mt-1 flex gap-2 text-[10.5px] text-ink-muted">
           <span>{modified}</span>
           {session.gitBranch ? <span>ramo {session.gitBranch}</span> : ''}
-          {active ? <span className="current-session">ativa</span> : ''}
+          {active ? <span className="font-semibold text-consensus">ativa</span> : ''}
         </span>
       </button>
       {/* Só uma conversa que este servidor possui pode ser apagada. */}
       {session.conversationId && (
         <button
-          className={`session-delete${confirming ? ' confirming' : ''}`}
+          className={`${MODAL_BUTTON} shrink-0 px-2.5 text-[11px] ${confirming ? 'border-danger bg-danger text-white' : 'text-ink-muted hover:border-danger hover:text-danger'}`}
           type="button"
           disabled={disabled}
           title={`Apagar “${title}” definitivamente`}
@@ -330,20 +337,20 @@ export function ProviderModelsModal({
         onClose={onClose}
       />
       {!localOptions.length && (
-        <div className="provider-model-empty" role="status">
-          <strong>Nenhum modelo do OmniRoute está registrado ainda.</strong>
+        <div className="provider-model-empty mb-3 grid gap-1 rounded-xs border border-warning/30 bg-warning-soft p-2.5 text-xs text-ink-secondary" role="status">
+          <strong className="text-warning">Nenhum modelo do OmniRoute está registrado ainda.</strong>
           <span>Adicione um identificador de rota e salve o registro para habilitá-lo.</span>
         </div>
       )}
-      <div className="provider-model-list">
+      <div className="grid gap-1.5">
         {rows.map((row, index) => (
-          <div className="provider-model-row" key={index}>
+          <div className="grid min-w-0 grid-cols-[minmax(6rem,1fr)_minmax(8rem,2fr)_auto] gap-1.5 max-[640px]:grid-cols-1" key={index}>
             <label className="sr-only" htmlFor={`pm-id-${index}`}>
               Identificador
             </label>
             <input
               id={`pm-id-${index}`}
-              className="provider-model-id"
+              className={MODAL_INPUT}
               value={row.id}
               placeholder="deepseek/deepseek-v4-flash"
               onChange={event =>
@@ -359,7 +366,7 @@ export function ProviderModelsModal({
             </label>
             <input
               id={`pm-label-${index}`}
-              className="provider-model-label"
+              className={MODAL_INPUT}
               value={row.label}
               placeholder="DeepSeek Flash V4"
               onChange={event =>
@@ -372,7 +379,7 @@ export function ProviderModelsModal({
             />
             <button
               type="button"
-              className="provider-model-remove"
+              className={`${MODAL_BUTTON} px-2.5 text-[11px]`}
               aria-label={`Remover ${row.id || 'modelo'}`}
               onClick={() => setRows(current => current.filter((_, itemIndex) => itemIndex !== index))}
             >
@@ -381,18 +388,18 @@ export function ProviderModelsModal({
           </div>
         ))}
       </div>
-      <div className="provider-model-actions">
-        <button type="button" className="secondary-button" onClick={() => setRows(current => [...current, { id: '', label: '' }])}>
+      <div className="mt-4 flex flex-wrap justify-end gap-1.5">
+        <button type="button" className={MODAL_BUTTON} onClick={() => setRows(current => [...current, { id: '', label: '' }])}>
           ＋ Adicionar modelo
         </button>
-        <button type="button" className="secondary-button" onClick={() => reload()}>
+        <button type="button" className={MODAL_BUTTON} onClick={() => reload()}>
           Recarregar catálogo
         </button>
-        <button type="button" className="new-session-button" disabled={saving} onClick={() => save()}>
+        <button type="button" className={MODAL_PRIMARY} disabled={saving} onClick={() => save()}>
           Salvar registro
         </button>
       </div>
-      <p className="provider-model-result" role="status">
+      <p className="mt-3 min-h-4 text-xs text-ink-secondary" role="status">
         {result}
       </p>
     </Modal>
@@ -468,8 +475,8 @@ export function ImpeccableModal({
         onClose={onClose}
         closeLocked={running}
       />
-      <div className="impeccable-project">{cwd}</div>
-      <ul className="impeccable-summary">
+      <div className="mb-3 break-words rounded-xs bg-canvas p-2 font-mono text-[11px] text-ink-muted">{cwd}</div>
+      <ul className="mb-4 grid gap-2 pl-5 text-xs text-ink-secondary">
         <li>Instala somente no projeto aberto, nunca globalmente.</li>
         <li>
           Preserva skills e hooks não relacionados; não usa <code>--force</code>.
@@ -479,16 +486,16 @@ export function ImpeccableModal({
         </li>
       </ul>
       {(running || log) && (
-        <pre className={`impeccable-log${running || log ? '' : ' hidden'}`} aria-live="polite" ref={logRef}>
+        <pre className={`impeccable-log max-h-64 overflow-auto whitespace-pre-wrap rounded-xs border border-line bg-canvas p-2 font-mono text-[11px] text-ink-secondary${running || log ? '' : ' hidden'}`} aria-live="polite" ref={logRef}>
           {log}
         </pre>
       )}
-      {result && <p className={`impeccable-result ${result.tone}`} aria-live="polite">{result.text}</p>}
-      <div className="impeccable-actions">
+      {result && <p className={`impeccable-result mt-3 text-xs ${result.tone === 'success' ? 'text-consensus' : 'text-danger'}`} aria-live="polite">{result.text}</p>}
+      <div className="mt-4 flex justify-end">
         <button
           type="button"
           data-impeccable-install
-          className="primary"
+          className={`${MODAL_PRIMARY} primary`}
           disabled={running}
           onClick={() => install()}
         >

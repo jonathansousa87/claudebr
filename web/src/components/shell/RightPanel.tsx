@@ -66,7 +66,7 @@ function OrchestrationPane({
       {chat ? (
         <p className="orchestration-chat-note mt-3 text-[12.5px] leading-normal text-ink-muted">Conversa direta com o modelo — sem debate entre agentes.</p>
       ) : (
-        <div className="orchestration-list relative flex flex-col gap-2">
+        <div className="orchestration-list relative flex flex-col gap-2 [--participant-row-step:82px]">
           {runningParticipant && (
             <AnimatedBeam
               active

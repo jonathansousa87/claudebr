@@ -125,7 +125,7 @@ export function PromptLibraryPanel({
           )
         })}
       </CommandList>
-      <div className="command-footer">
+      <div className="command-footer border-t border-line px-3 py-2 text-xs text-ink-muted">
         {selectedCount} selecionada{selectedCount === 1 ? '' : 's'} · Enter alterna · Esc fecha
       </div>
     </CommandDialog>

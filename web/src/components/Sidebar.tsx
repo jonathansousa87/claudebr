@@ -24,8 +24,8 @@ export function ContextLedger({ entries }: { entries: LedgerEntry[] | null }) {
   const list = entries ?? []
   if (!list.length) {
     return (
-      <div className="context-ledger-container">
-        <p className="context-ledger-empty">Nenhum contexto registrado nesta conversa ainda.</p>
+      <div className="context-ledger-container flex flex-col gap-1 overflow-y-auto">
+        <p className="context-ledger-empty m-0 px-1 py-1.5 text-[11px] leading-[1.4] text-ink-muted">Nenhum contexto registrado nesta conversa ainda.</p>
       </div>
     )
   }
@@ -40,22 +40,22 @@ export function ContextLedger({ entries }: { entries: LedgerEntry[] | null }) {
   }).filter(group => group.matching.length > 0)
 
   return (
-    <div className="context-ledger-container">
-      <div className="context-ledger-groups">
+    <div className="context-ledger-container flex flex-col gap-1 overflow-y-auto">
+      <div className="context-ledger-groups flex flex-col gap-1">
         {groups.map(({ kind, label, matching }) => {
           const allSuperseded = matching.every(entry => entry.superseded)
           return (
             <details
               key={kind}
-              className={`context-ledger-group context-ledger-${kind}`}
+              className={`context-ledger-group context-ledger-${kind} overflow-hidden rounded-sm border border-line bg-surface`}
               open={!allSuperseded}
             >
-              <summary>{`${label} (${matching.length})`}</summary>
-              <ul className="context-ledger-items">
+              <summary className="cursor-pointer select-none bg-white/[0.02] px-2 py-1 text-[10.5px] font-semibold text-ink-secondary hover:text-ink-primary">{`${label} (${matching.length})`}</summary>
+              <ul className="context-ledger-items m-0 flex list-disc flex-col gap-0.75 px-2 pb-1.5 pl-5 pt-1">
                 {matching.map((item, index) => (
                   <li
                     key={index}
-                    className={`context-ledger-item ${item.superseded ? 'superseded' : 'active'}`}
+                    className={`context-ledger-item text-[10.5px] leading-[1.35] text-ink-primary ${item.superseded ? 'superseded line-through text-ink-muted opacity-65' : 'active'}`}
                   >
                     {item.text}
                   </li>
@@ -87,17 +87,17 @@ export function CommandsSection({
   }, [commands, filter])
 
   return (
-    <section className="side-section commands-section">
-      <div className="section-heading">
-        <div className="section-label">Comandos</div>
-        <span className="count">{commands.length}</span>
+    <section className="side-section commands-section mt-auto flex min-h-0 flex-1 flex-col border-t border-line pt-2.5">
+      <div className="section-heading mb-2 flex items-center justify-between gap-2 px-0.5">
+        <div className="section-label text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">Comandos</div>
+        <span className="count min-w-[18px] rounded-xs bg-surface px-1.25 py-px text-center font-mono text-[10px] text-ink-secondary">{commands.length}</span>
       </div>
       <label className="sr-only" htmlFor="command-search">
         Buscar comando
       </label>
-      <div className="search-wrap">
+      <div className="search-wrap mb-1.5">
         <input
-          className="command-search"
+          className="command-search w-full rounded-sm border border-line bg-surface px-2 py-1.5 text-[11.5px] text-ink-primary outline-none focus-visible:border-action"
           id="command-search"
           type="search"
           placeholder="Filtrar /comando"
@@ -106,16 +106,16 @@ export function CommandsSection({
           onChange={event => setFilter(event.target.value)}
         />
       </div>
-      <div className="command-list">
+      <div className="command-list flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
         {!visible.length ? (
-          <p className="empty-note">
+          <p className="empty-note px-2 py-1.5 text-xs text-ink-muted">
             {commands.length ? 'Nenhum comando encontrado.' : 'Envie a primeira mensagem para carregar os comandos.'}
           </p>
         ) : (
           visible.map(command => (
             <button
               key={command.name}
-              className="command-button"
+              className="command-button block w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-xs border-0 bg-transparent px-2 py-1.25 text-left font-mono text-[11px] text-ink-secondary hover:bg-surface-elevated hover:text-ink-primary"
               title={command.description || command.argumentHint || command.name}
               onClick={() => onPick(command.name)}
             >
