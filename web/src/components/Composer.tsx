@@ -341,7 +341,7 @@ export function Composer(props: Props) {
           addFiles([...(event.dataTransfer?.files ?? [])])
         }}
       >
-        {props.librarySelection.templates.length > 0 && (
+        {(props.librarySelection.templates.length > 0 || props.librarySelection.skills.length > 0) && (
           <div className="instruction-list" id="instruction-list">
             {props.librarySelection.templates.map(template => (
               <InstructionChip

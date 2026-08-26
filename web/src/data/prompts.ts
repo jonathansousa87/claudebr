@@ -1,5 +1,5 @@
 /**
- * Catálogo estático provisório de skills para a interface (U5).
+ * Catálogo estático provisório de skills para a interface (U7).
  * O endpoint definitivo será GET /api/skills (tarefa B8).
  */
 export const MOCK_SKILLS = [
