@@ -553,7 +553,18 @@ produção pediu — registradas abaixo como M4.1 e M4.2, mesma disciplina de
   capturada nesta sessão porque o navegador integrado estava indisponível;
   build e testes automatizados ficaram verdes.
 
-### Próxima fase: M7 — estados vazios e detalhe
+- **M7 — feito.** `EmptyState` centraliza a composição oficial `Empty` para
+  conversa nova, participantes, contexto, atividade, skills e estado ao vivo
+  degradado; o painel de arquivos e o histórico de sessões também ganharam
+  vazios nomeados. Os carregamentos visíveis de conversas recentes, mapa do
+  código e sessões usam `Skeleton` com estado acessível. A explicação do modo
+  Chat passou para `Tooltip`, e a busca de skills passou a alcançar seu vazio
+  real após a correção do wrapper `CommandInput`. A galeria agora prova os
+  seis vazios canônicos lado a lado. A prova visual em navegador não foi
+  capturada nesta sessão porque o navegador integrado continua indisponível;
+  testes focados e `npm run check` ficaram verdes.
+
+### Próxima fase: M8 — galeria em dia e telas estreitas
 
 O débito de reprova manual do `⌘B` + reload continua independente das fases de
 efeitos.
