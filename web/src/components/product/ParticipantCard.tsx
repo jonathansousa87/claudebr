@@ -68,7 +68,7 @@ export const ParticipantCard = forwardRef<HTMLDivElement, ParticipantCardProps>(
   const runtimeColor = runtime === 'claude' ? 'claude' : 'codex'
   const accessLabel = access === 'repo' ? 'Lê o código' : 'Opina'
   return (
-    <div ref={ref} className={cn('participant-card relative min-w-[180px] overflow-hidden rounded-lg border border-line bg-surface', `participant-card-${state}`, `runtime-${runtimeColor}`, state === 'queued' && 'opacity-55', state === 'running' && 'border-line-strong')}>
+    <div ref={ref} className={cn('participant-card relative z-10 min-w-[180px] overflow-hidden rounded-lg border border-line bg-surface', `participant-card-${state}`, `runtime-${runtimeColor}`, state === 'queued' && 'opacity-55', state === 'running' && 'border-line-strong')}>
       <header className="participant-card-head flex items-center gap-2 border-b border-line px-3.5 py-2.5">
         <span className={cn('state-dot size-2 shrink-0 rounded-full border-[1.5px] border-ink-muted', state !== 'queued' && (runtime === 'claude' ? 'border-claude bg-claude' : 'border-codex bg-codex'))} aria-hidden="true" />
         <strong className="participant-card-label font-mono text-[12.5px] tracking-[0.02em] text-ink-primary">{label}</strong>

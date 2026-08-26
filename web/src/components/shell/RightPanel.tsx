@@ -1,5 +1,7 @@
+import { useRef } from 'react'
+
+import { AnimatedBeam } from '@/components/ui/animated-beam'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { AnimatedBeam } from '@/components/product/effects'
 import { ParticipantCard, type ParticipantState } from '@/components/product/ParticipantCard'
 import type { Mode } from '@/components/Composer'
 
@@ -40,13 +42,17 @@ function OrchestrationPane({
   costUsd: number | null
   mode: Mode
 }) {
+  const orchestrationRef = useRef<HTMLDivElement>(null)
+  const brainCardRef = useRef<HTMLDivElement>(null)
+  const runningCardRef = useRef<HTMLDivElement>(null)
   const chat = mode === 'chat'
   const brain = seats[0]
   const visibleSeats = seats.filter(seat => seat.hasModel !== false)
-  const runningParticipant = !chat && liveAvailable && brain?.hasModel !== false
+  const beamSource = brain && brain.hasModel !== false ? brain : undefined
+  const runningParticipant = !chat && liveAvailable && beamSource
     ? visibleSeats
         .slice(1)
-        .map((seat, offset) => ({ seat, index: offset + 1, status: statuses[seat.label] }))
+        .map(seat => ({ seat, status: statuses[seat.label] }))
         .find(entry => entry.status?.state === 'running')
     : undefined
   return (
@@ -66,14 +72,20 @@ function OrchestrationPane({
       {chat ? (
         <p className="orchestration-chat-note mt-3 text-[12.5px] leading-normal text-ink-muted">Conversa direta com o modelo — sem debate entre agentes.</p>
       ) : (
-        <div className="orchestration-list relative flex flex-col gap-2 [--participant-row-step:82px]">
-          {runningParticipant && (
+        <div ref={orchestrationRef} className="orchestration-list relative flex flex-col gap-2 [--participant-row-step:82px]">
+          {runningParticipant && beamSource && (
             <AnimatedBeam
-              active
-              source={brain.label}
-              target={runningParticipant.seat.label}
-              runtime={runningParticipant.seat.runtime}
-              targetIndex={runningParticipant.index}
+              className="orchestration-beam z-0"
+              containerRef={orchestrationRef}
+              fromRef={brainCardRef}
+              toRef={runningCardRef}
+              curvature={-24}
+              pathColor={`var(--color-${runningParticipant.seat.runtime})`}
+              pathOpacity={0.32}
+              pathWidth={1.5}
+              gradientStartColor={`var(--color-${runningParticipant.seat.runtime})`}
+              gradientStopColor="var(--color-consensus)"
+              duration={2.8}
             />
           )}
           {visibleSeats.map(seat => {
@@ -81,6 +93,7 @@ function OrchestrationPane({
             return (
               <ParticipantCard
                 key={seat.label}
+                ref={seat.label === beamSource?.label ? brainCardRef : seat.label === runningParticipant?.seat.label ? runningCardRef : undefined}
                 label={seat.label}
                 runtime={seat.runtime}
                 access={seat.access}

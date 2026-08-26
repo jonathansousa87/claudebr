@@ -88,6 +88,17 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
         statuses={{ 'Participante 1': { state: 'running', round: 2 } }}
       />,
     )
-    expect(screen.getByRole('img', { name: 'Cérebro → Participante 1' })).toBeInTheDocument()
+    expect(document.querySelector('.orchestration-beam')).not.toBeNull()
+  })
+
+  it('não liga efeitos visuais enquanto o evento participant_status não está disponível', () => {
+    render(
+      <RightPanel
+        {...baseProps}
+        mode="consensus"
+        statuses={{ 'Participante 1': { state: 'running', round: 2 } }}
+      />,
+    )
+    expect(document.querySelector('.orchestration-beam')).toBeNull()
   })
 })
