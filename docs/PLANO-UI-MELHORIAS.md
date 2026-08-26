@@ -576,7 +576,7 @@ produção pediu — registradas abaixo como M4.1 e M4.2, mesma disciplina de
   geradas nesta sessão porque nenhum navegador foi exposto pelo ambiente;
   `npm run check` ficou verde.
 
-### Próxima fase: pós-M8 — prova visual quando houver navegador disponível
+### Débito pós-M8 — prova visual quando houver navegador disponível
 
 O débito de reprova manual do `⌘B` + reload continua independente das fases de
 efeitos. A única pendência de M8 é repetir as capturas desktop e 390px do
@@ -586,6 +586,22 @@ automatizado e a adaptação responsiva já estão implementados.
 ---
 
 ## Parte 8 — Portões de qualidade corrigidos
+
+**Estado em 2026-08-26: passe executado.** O contexto durável está em
+`PRODUCT.md`; o hook do Impeccable está habilitado em `.codex/hooks.json` e
+`.impeccable/config.json`; a crítica foi arquivada em
+`.impeccable/critique/`; e o sistema visual atual foi registrado em
+`DESIGN.md` e `.impeccable/design.json`.
+
+O passe também corrigiu foco preso/restaurado nos modais manuais, assentos de
+participante sem modelo, clareza da aprovação do plano, controles iconográficos
+de 44px, valores operacionais compactos em mobile, overflow do mapa do código e
+o reabrir semântico do painel. O detector ficou sem achados aplicáveis depois
+da exceção estreita documentada para o marcador `HUMAN / INTENT`.
+
+As capturas desktop/390px e o turno completo continuam pendentes porque nenhum
+runtime de navegador foi exposto nesta sessão; isso é débito de verificação, não
+uma afirmação de que a prova visual foi concluída.
 
 Substituem os quatro da Parte 6 do `PLANO-UI.md`. O portão 2 antigo — turno de
 consenso ponta a ponta — **é removido**: ele depende do backend, que ainda não

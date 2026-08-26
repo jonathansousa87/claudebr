@@ -1,15 +1,16 @@
 # Plano da interface — redesenho completo
 
-> **Estado:** as tarefas U0–U8 foram implementadas. A continuação deste
-> trabalho está em [`PLANO-UI-MELHORIAS.md`](PLANO-UI-MELHORIAS.md), que audita
-> o resultado e corrige o rumo. Leia aquele documento antes deste.
+> **Estado:** as tarefas U0–U8 e a Parte 8 de acabamento foram implementadas.
+> A continuação deste trabalho está em
+> [`PLANO-UI-MELHORIAS.md`](PLANO-UI-MELHORIAS.md), que audita o resultado e
+> corrige o rumo. Leia aquele documento antes deste.
 
 Para o implementador da interface. Leia `docs/PLANO-CONSENSO.md` antes — o
 contrato entre interface e servidor está lá, e ele manda.
 
-**Sobre o impeccable:** a skill fica de fora por decisão do dono do produto. Ela
-entra depois, sobre o front pronto, como passe de acabamento — está descrita na
-[Parte 8](#parte-8--depois-o-passe-do-impeccable) e não deve ser antecipada.
+**Sobre o impeccable:** a skill foi aplicada depois da estabilização de U0–U8,
+como previsto nesta Parte 8. O registro do passe, os artefatos duráveis e os
+débitos que dependem de navegador continuam abaixo.
 
 ---
 
@@ -547,42 +548,47 @@ malformada custa a rodada inteira.
   o contrato é que muda — e isso é decisão do dono do produto.
 - **Não altere `src/`**, fora do diretório estático servido e da aposentadoria de
   `src/web-assets.test.ts`.
-- **Não chame o impeccable.** Ele entra na Parte 8, depois, e antecipá-lo agora
-  mistura duas disciplinas de acabamento num front que ainda está mudando de forma.
+- **Não chame o impeccable antes de U0–U8.** Ele entra somente no passe da Parte
+  8, depois que o front estabilizar, para não misturar acabamento com migração.
 
 ---
 
 ## Parte 8 — Depois: o passe do impeccable
 
-Quando U0 a U8 estiverem entregues e o front estiver estável, a skill
-`.claude/skills/impeccable/` (v4.1.1, já no projeto) entra como passe de
-acabamento. Registrado aqui para não se perder, e **não** para ser antecipado.
+U0 a U8 estão entregues e o front recebeu o passe da skill
+`.agents/skills/impeccable/` em 2026-08-26. O registro abaixo conserva a ordem
+executada e os artefatos que ficaram no repositório; os débitos de navegador
+continuam explícitos na seção seguinte.
 
 O que ela acrescenta sobre um front pronto, na ordem em que vale rodar:
 
-| Comando | O que faz aqui |
+| Comando | Resultado nesta fase |
 | --- | --- |
-| `/impeccable init` | Escreve `PRODUCT.md`, que não existe: mecanismo, público, cena de uso, compromissos de marca |
-| `/impeccable hooks on` | Liga o detector de anti-padrões depois de cada edição de UI |
-| `/impeccable critique <superfície>` | Revisão de UX com pontuação, superfície por superfície |
-| `/impeccable audit <superfície>` | Acessibilidade, desempenho, comportamento responsivo |
-| `/impeccable clarify` | Texto de rótulo, erro e confirmação — vale mais em S6 |
-| `/impeccable polish` | Passe final, lendo a crítica como backlog |
-| `/impeccable document` | Escreve `DESIGN.md` a partir do que foi construído |
+| `/impeccable init` | `PRODUCT.md` criado com mecanismo, público, cena de uso e compromissos de marca |
+| `/impeccable hooks on` | Detector de anti-padrões ligado após edições de UI |
+| `/impeccable critique <superfície>` | Crítica arquivada em `.impeccable/critique/`, com pontuação e prioridades |
+| `/impeccable audit <superfície>` | Auditoria aplicada a foco, teclado, responsividade, estados e alvos de toque |
+| `/impeccable clarify` | Rótulos de aprovação, erro e configuração tornados explícitos |
+| `/impeccable polish` | Correções de foco, mobile, overflow, semântica e movimento reduzido aplicadas |
+| `/impeccable document` | `DESIGN.md` e `.impeccable/design.json` registrados como sistema visual |
 
-Duas coisas a saber antes de começar aquele ciclo:
+Duas decisões ficam registradas para futuras execuções:
 
 - `.impeccable/config.json` já existe com uma regra de detector ignorada e
   justificativa escrita. Esse é o padrão a seguir: achado ignorado leva razão junto.
-- A skill estava apagada no working tree e foi restaurada do HEAD nesta auditoria.
-  Confira que ela continua lá antes de contar com ela.
+- A skill foi restaurada do HEAD antes do passe nesta auditoria. Confira que ela
+  continua lá antes de contar com ela.
 
 ---
 
-## Débitos técnicos registrados após U8
+## Estado e débitos técnicos após a Parte 8
 
-U7 e U8 foram implementadas e o `npm run check` ficou verde. Estes itens, porém,
-não foram comprovados neste ambiente e permanecem como débito técnico explícito:
+U7, U8 e o passe da Parte 8 foram implementados; os testes focados e o
+`npm run check` precisam permanecer verdes. O passe registrou `PRODUCT.md`,
+habilitou o hook do Impeccable, arquivou a crítica em
+`.impeccable/critique/` e documentou o sistema em `DESIGN.md` e
+`.impeccable/design.json`. Estes itens, porém, não foram comprovados neste
+ambiente e permanecem como débito técnico explícito:
 
 - **Capturas de evidência:** falta anexar uma captura desktop e outra em 390px ao
   commit da U8. O navegador embutido não expôs nenhuma aba disponível para a
@@ -593,8 +599,8 @@ não foram comprovados neste ambiente e permanecem como débito técnico explíc
   fluxo completo.
 
 Esses débitos não devem ser tratados como resolvidos apenas porque o build e os
-testes passaram. Antes do acabamento visual, executar as duas provas e anexar os
-arquivos de captura aos commits correspondentes.
+testes passaram. Quando houver navegador disponível, executar as duas provas e
+anexar os arquivos de captura ao commit de verificação correspondente.
 
 ## Situação da Parte 5 — Bibliotecas de componente
 
@@ -622,7 +628,5 @@ A ordem correta agora é:
 
 1. **Cumprir a Parte 6:** executar o turno completo, produzir as capturas desktop
    e 390px e quitar os débitos técnicos registrados.
-2. **Iniciar a Parte 8 — o passe do impeccable:**
-   `/impeccable init`, `/impeccable hooks on`, `/impeccable critique`,
-   `/impeccable audit`, `/impeccable clarify`, `/impeccable polish` e
-   `/impeccable document`.
+2. **Entrar no backend:** usar o portão B1 do `PLANO-BACKEND.md` para conectar
+   os estados vivos e a prova ponta a ponta sem inventar dados no front.

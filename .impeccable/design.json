@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-08-26T18:56:27.000Z",
+  "title": "Design System: Consenso",
+  "extensions": {
+    "colorMeta": {
+      "action": {
+        "role": "primary",
+        "displayName": "Azul de ação",
+        "canonical": "#3b82f6",
+        "tonalRamp": ["#0b1d3a", "#123461", "#174d8a", "#1d64ad", "#3b82f6", "#60a5fa", "#93c5fd", "#dbeafe"]
+      },
+      "consensus": {
+        "role": "primary",
+        "displayName": "Verde de consenso",
+        "canonical": "#10b981",
+        "tonalRamp": ["#052e20", "#064e3b", "#047857", "#059669", "#10b981", "#34d399", "#6ee7b7", "#d1fae5"]
+      },
+      "claude": {
+        "role": "secondary",
+        "displayName": "Terracota Claude",
+        "canonical": "#e07a5f",
+        "tonalRamp": ["#3d1710", "#642317", "#8d3421", "#b54f36", "#e07a5f", "#ed9b85", "#f5c1b3", "#fbe5df"]
+      },
+      "codex": {
+        "role": "secondary",
+        "displayName": "Índigo Codex",
+        "canonical": "#818cf8",
+        "tonalRamp": ["#17194a", "#25277c", "#3730a3", "#4f46e5", "#818cf8", "#a5b4fc", "#c7d2fe", "#e0e7ff"]
+      },
+      "warning": {
+        "role": "tertiary",
+        "displayName": "Âmbar de limite",
+        "canonical": "#f59e0b",
+        "tonalRamp": ["#451a03", "#78350f", "#b45309", "#d97706", "#f59e0b", "#fbbf24", "#fcd34d", "#fef3c7"]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Rosa de falha",
+        "canonical": "#f43f5e",
+        "tonalRamp": ["#4c0519", "#881337", "#be123c", "#e11d48", "#f43f5e", "#fb7185", "#fda4af", "#ffe4e6"]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas quase preto",
+        "canonical": "#090a0d",
+        "tonalRamp": ["#090a0d", "#0f1117", "#141720", "#1a1e29", "#222736", "#374151", "#6b7280", "#f3f4f6"]
+      }
+    },
+    "typographyMeta": {
+      "body": {"displayName": "Interface system", "purpose": "Mensagens e explicações da operação."},
+      "mono": {"displayName": "Operational mono", "purpose": "Custo, tokens, rodadas, caminhos e identidades comparáveis."}
+    },
+    "shadows": [
+      {"name": "subtle", "value": "0 1px 2px rgba(0, 0, 0, 0.3)", "purpose": "Separação mínima de controles e cards próximos."},
+      {"name": "panel", "value": "0 8px 32px -4px rgba(0, 0, 0, 0.5)", "purpose": "Elevação estrutural de painéis e diálogos."}
+    ],
+    "motion": [
+      {"name": "panel-transition", "value": "150ms ease-out", "purpose": "Entrada e saída curta de painéis sem competir com o estado."},
+      {"name": "workspace-transition", "value": "200ms cubic-bezier(0.2, 0.8, 0.2, 1)", "purpose": "Mudança de coluna do mapa do código."}
+    ],
+    "breakpoints": [
+      {"name": "overlay-mobile", "value": "768px"},
+      {"name": "shell-narrow", "value": "820px"}
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ação que dispara ou confirma a próxima etapa operacional.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Enviar</button>",
+      "css": ".ds-btn-primary { background: var(--color-action); color: var(--color-ink-primary); padding: 6px 12px; min-height: 32px; border: 1px solid transparent; border-radius: var(--radius-xs); font: 600 11.5px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; transition: background 150ms ease-out, border-color 150ms ease-out; } .ds-btn-primary:hover { background: var(--color-action-hover); } .ds-btn-primary:focus-visible { outline: 2px solid var(--color-action-hover); outline-offset: 1px; }"
+    },
+    {
+      "name": "Send Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ação circular persistente para enviar ou interromper um turno.",
+      "html": "<button class=\"ds-send\" type=\"button\" aria-label=\"Enviar\"><svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 13V3m0 0L4 7m4-4 4 4\"/></svg></button>",
+      "css": ".ds-send { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 999px; background: var(--color-action); color: var(--color-ink-primary); transition: background 150ms ease-out, transform 150ms ease-out; } .ds-send svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; } .ds-send:hover { background: var(--color-action-hover); } .ds-send:active { transform: scale(0.97); } .ds-send:focus-visible { outline: 2px solid var(--color-action-hover); outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Control",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Ação secundária que permanece disponível sem dominar a decisão.",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\">Consultar novamente</button>",
+      "css": ".ds-btn-ghost { background: var(--color-surface); color: var(--color-ink-secondary); padding: 5px 9px; min-height: 32px; border: 1px solid var(--color-line); border-radius: var(--radius-xs); font: 600 11.5px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; transition: background 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out; } .ds-btn-ghost:hover { background: var(--color-surface-elevated); border-color: var(--color-line-strong); color: var(--color-ink-primary); } .ds-btn-ghost:focus-visible { outline: 2px solid var(--color-action-hover); outline-offset: 1px; }"
+    },
+    {
+      "name": "Technical Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Campo escuro e legível para prompts, filtros e decisões.",
+      "html": "<label class=\"ds-field\"><span>Mensagem</span><input placeholder=\"Instrua o Consenso…\" /></label>",
+      "css": ".ds-field { display: grid; gap: 4px; color: var(--color-ink-secondary); font: 600 11.5px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-field input { width: 100%; min-height: 40px; box-sizing: border-box; background: var(--color-canvas); color: var(--color-ink-primary); padding: 6px 8px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-xs); font: 400 14.5px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-field input::placeholder { color: var(--color-ink-muted); } .ds-field input:focus-visible { outline: 2px solid var(--color-action-hover); outline-offset: 1px; border-color: var(--color-action); }"
+    },
+    {
+      "name": "Surface Card",
+      "kind": "card",
+      "refersTo": "surface-card",
+      "description": "Container para agrupar uma mensagem, estado ou evidência.",
+      "html": "<article class=\"ds-card\"><strong>Estado do debate</strong><p>Executando a rodada 02.</p></article>",
+      "css": ".ds-card { background: var(--color-surface); color: var(--color-ink-primary); padding: 12px 16px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-sm); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); } .ds-card strong { display: block; font: 600 15px/1.3 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-card p { margin: 4px 0 0; color: var(--color-ink-secondary); font: 400 14.5px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }"
+    },
+    {
+      "name": "Consensus Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Marca compacta para uma instrução ou estado de consenso selecionado.",
+      "html": "<span class=\"ds-chip\">Prova do plano</span>",
+      "css": ".ds-chip { display: inline-flex; align-items: center; min-height: 24px; padding: 2px 8px; background: var(--color-consensus-soft); color: var(--color-consensus); border: 1px solid color-mix(in srgb, var(--color-consensus) 30%, transparent); border-radius: var(--radius-xs); font: 600 11px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }"
+    },
+    {
+      "name": "Participant Status",
+      "kind": "custom",
+      "refersTo": "surface-card",
+      "description": "Card que mantém identidade, papel e estado do participante juntos.",
+      "html": "<article class=\"ds-participant\"><header><span class=\"ds-dot\"></span><strong>Opus 5</strong></header><div><span>Opina</span><b>Executando</b></div></article>",
+      "css": ".ds-participant { min-width: 180px; overflow: hidden; background: var(--color-surface); color: var(--color-ink-primary); border: 1px solid var(--color-line); border-radius: var(--radius-lg); } .ds-participant header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--color-line); font: 500 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; } .ds-participant .ds-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--color-consensus); } .ds-participant div { display: flex; gap: 8px; padding: 10px 16px; color: var(--color-ink-secondary); font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; } .ds-participant b { color: var(--color-consensus); font-weight: 600; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "A Mesa de Controle do Debate",
+    "overview": "O Consenso é uma ferramenta de operação, não uma página de apresentação. A interface deve parecer uma mesa de decisão técnica observada durante minutos: quem está falando, em que rodada, com que evidência e a que custo precisam continuar legíveis enquanto o debate acontece.\n\nO mundo visual é escuro, compacto e preciso. Profundidade vem de camadas de superfície e bordas discretamente luminosas; cor é semântica — runtime, acordo, aviso, falha — e não ornamento. Movimento só existe quando comunica mudança de estado, e ações de risco sempre expõem sua consequência.",
+    "keyCharacteristics": ["Estado operacional antes de decoração.", "Densidade de instrumento com leitura confortável.", "Acentos semânticos para runtime, acordo, limite e falha.", "Prova, custo e recuperação próximos da decisão."],
+    "rules": [
+      {"name": "The Semantic Accent Rule", "body": "Use cor de runtime ou estado somente quando ela responde “quem está ativo” ou “o que exige atenção”; não use uma cor de agente como decoração genérica.", "section": "colors"},
+      {"name": "The Data Face Rule", "body": "Tudo que precisa ser comparado — custo, tokens, rodada e identidade de modelo — recebe a face monoespaçada e não depende apenas de cor.", "section": "typography"},
+      {"name": "The State-First Grid Rule", "body": "Reserve o espaço mais persistente para estado, conversa e decisão; qualquer detalhe secundário pode ir para uma gaveta, aba ou tooltip sem remover a orientação do operador.", "section": "layout"},
+      {"name": "The Stateful Motion Rule", "body": "Transições curtas de 150–200ms podem revelar uma mudança de painel ou estado; animação sem informação operacional não entra no sistema. Quando `prefers-reduced-motion` está ativo, pulsos e glows infinitos desaparecem, mas o estado e o traço estrutural permanecem visíveis.", "section": "elevation"}
+    ],
+    "dos": ["Do usar os tokens semânticos existentes para superfície, runtime e estado.", "Do manter custo, contexto, rodada e modelo próximos da conversa.", "Do usar controles reais shadcn/Radix quando o padrão já existir.", "Do nomear vazios, carregamento, erro, degradação e recuperação.", "Do testar teclado, foco, 390px e conteúdo longo antes de julgar a tela."],
+    "donts": ["Don't adicionar gradientes, glow ou animação sem mudança de estado.", "Don't ocultar o estado operacional importante em mobile.", "Don't usar div clicável, ícone sem nome ou foco invisível.", "Don't criar bordas laterais coloridas como ornamento genérico.", "Don't traduzir comandos, caminhos, URLs, código ou saída dos modelos."]
+  }
+}

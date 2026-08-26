@@ -11,7 +11,23 @@
         ],
         "createdAt": "2026-08-17T20:29:36.457Z",
         "reason": "blockquote (L310) é renderização Markdown padrão; interaction-card.*-interaction (L392-395) é sistema de cor por tipo de interação, 3/4 pré-existentes, contido só a essa família de cards, não disperso pela UI"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "web/src/components/cards.tsx"
+        ],
+        "createdAt": "2026-08-26T18:38:39.264Z",
+        "reason": "O plano do produto usa a borda lateral somente no cartão HUMAN / INTENT para distinguir a intenção enviada do debate dos agentes; é um marcador semântico deliberado, não decoração genérica."
       }
     ]
+  },
+  "hook": {
+    "enabled": true,
+    "limits": {
+      "maxFindings": 5,
+      "maxChars": 8000
+    }
   }
 }

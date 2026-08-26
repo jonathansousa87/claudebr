@@ -1,5 +1,5 @@
 import * as React from "react"
-import { motion } from "framer-motion"
+import { motion, useReducedMotion } from "framer-motion"
 import { cn } from "@/lib/utils"
 
 interface CircuitNode {
@@ -55,6 +55,7 @@ function CircuitBoard({
   className,
   ...props
 }: CircuitBoardProps) {
+  const reducedMotion = useReducedMotion() === true
   // Theme-aware color defaults
   const [isDark, setIsDark] = React.useState(true)
 
@@ -242,13 +243,13 @@ function CircuitBoard({
                 strokeWidth={traceWidth}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                initial={{ pathLength: 0 }}
+                initial={{ pathLength: reducedMotion ? 1 : 0 }}
                 animate={{ pathLength: 1 }}
-                transition={{ duration: 1, delay: i * 0.2 }}
+                transition={{ duration: reducedMotion ? 0 : 1, delay: reducedMotion ? 0 : i * 0.2 }}
               />
 
               {/* Animated electricity pulse */}
-              {conn.animated !== false && (
+              {conn.animated !== false && !reducedMotion && (
                 <motion.path
                   d={path}
                   fill="none"
@@ -270,7 +271,7 @@ function CircuitBoard({
               )}
 
               {/* Bidirectional pulse */}
-              {conn.bidirectional && (
+              {conn.bidirectional && !reducedMotion && (
                 <motion.path
                   d={path}
                   fill="none"
@@ -312,21 +313,21 @@ function CircuitBoard({
               width: size,
               height: size,
             }}
-            initial={{ scale: 0, opacity: 0 }}
+            initial={reducedMotion ? { scale: 1, opacity: 1 } : { scale: 0, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            transition={{ delay: i * 0.1 + 0.5, type: "spring" }}
+            transition={reducedMotion ? { duration: 0 } : { delay: i * 0.1 + 0.5, type: "spring" }}
           >
             {/* Node background with pulse */}
             <motion.div
               className="absolute inset-0 rounded-lg"
               style={{ backgroundColor: statusColor }}
               animate={
-                node.status === "processing"
+                node.status === "processing" && !reducedMotion
                   ? { opacity: [0.2, 0.5, 0.2] }
                   : { opacity: 0.2 }
               }
               transition={
-                node.status === "processing"
+                node.status === "processing" && !reducedMotion
                   ? { duration: 1.5, repeat: Infinity }
                   : {}
               }
@@ -339,7 +340,7 @@ function CircuitBoard({
             />
 
             {/* Inner glow for active nodes */}
-            {node.status === "active" && (
+            {node.status === "active" && !reducedMotion && (
               <motion.div
                 className="absolute inset-0 rounded-lg"
                 style={{
