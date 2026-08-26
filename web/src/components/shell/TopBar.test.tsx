@@ -1,10 +1,17 @@
-import { render, screen } from '@testing-library/react'
+import { render as rtlRender, screen } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { applyLiveUsage } from '@/state/conversation'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { TopBar } from './TopBar'
 import type { Mode } from '@/components/Composer'
+
+/** As métricas do topo vivem dentro de Tooltip (M4); precisam do provider. */
+function render(ui: ReactElement) {
+  return rtlRender(<TooltipProvider>{ui}</TooltipProvider>)
+}
 
 const baseProps = {
   workingDirectory: '/repo/consenso',
@@ -55,8 +62,8 @@ describe('a barra superior (S1)', () => {
 
     // A barra reflete o valor corrente no DOM.
     const { rerender } = render(<TopBar {...baseProps} liveCostUsd={null} />)
-    expect(screen.getByTestId('live-cost').textContent).toBe('—')
-    rerender(<TopBar {...baseProps} liveCostUsd={metrics.costUsd} />)
+    expect(screen.getByTestId('live-cost').textContent).toBe('US$ 0,00')
+    rerender(<TooltipProvider><TopBar {...baseProps} liveCostUsd={metrics.costUsd} /></TooltipProvider>)
     expect(screen.getByTestId('live-cost').getAttribute('data-value')).toBe('0.42')
     expect(screen.getByTestId('live-cost')).toHaveTextContent('US$')
   })

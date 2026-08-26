@@ -1,3 +1,17 @@
+import { ArrowLeftRight, FolderGit2, Map as MapIcon, Plus } from 'lucide-react'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarRail,
+  SidebarTrigger,
+} from '@/components/ui/sidebar'
 import { ContextLedger, type LedgerEntry } from '@/components/Sidebar'
 import { shortenPath } from '@/lib/format'
 
@@ -21,8 +35,10 @@ function formatRecentDate(value: number | string): string {
 }
 
 /**
- * S1 — barra lateral esquerda (U2): Conversas (recentes com ponto de estado),
- * Projeto e o ledger de contexto. Colapsa e lembra o estado.
+ * S1 — barra lateral esquerda (M4 do PLANO-UI-MELHORIAS): `Sidebar` de
+ * verdade em vez de `<aside>` artesanal. `collapsible="icon"` encolhe pra
+ * um rail de ícones — Conversas e Contexto não cabem como ícone, então
+ * somem no rail; Projeto (navegação global) fica.
  */
 export function LeftSidebar({
   workingDirectory,
@@ -44,51 +60,88 @@ export function LeftSidebar({
   onToggleGraph: () => void
 }) {
   return (
-    <div className="left-content">
-      <div className="left-section-label">Conversas</div>
-      <button className="new-session-button-inline" type="button" onClick={onNewSession}>
-        <span aria-hidden="true">＋</span> Nova
-      </button>
-
-      <div className="left-section-label">Recentes</div>
-      <div className="session-recent-list">
-        {!recents && recentsLoading && (
-          <p className="empty-pane-note">Carregando conversas…</p>
-        )}
-        {recents?.length === 0 && (
-          <p className="empty-pane-note">Nenhuma conversa neste projeto ainda.</p>
-        )}
-        {recents?.map(session => (
-          <button
-            key={`${session.sessionId}:${session.conversationId ?? ''}`}
-            className="session-recent-entry"
-            type="button"
-            onClick={() => onOpenSession(session)}
-            title={session.title}
-          >
-            <span className={`session-dot ${session.active ? 'session-dot-active' : 'session-dot-idle'}`} aria-hidden="true" />
-            <span className="session-recent-title">{session.title}</span>
-            <span className="session-recent-meta">{formatRecentDate(session.lastModified)}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="left-section-label">Projeto</div>
-      <nav className="project-tools-vertical">
-        <span className="project-tool-item" title={workingDirectory} style={{ cursor: 'default' }}>
-          <span className="project-tool-icon-sm" aria-hidden="true">▸</span>
-          <span className="session-recent-title">{shortenPath(workingDirectory)}</span>
+    <Sidebar collapsible="icon" className="top-[var(--topbar-h)]">
+      <SidebarHeader className="flex-row items-center justify-between gap-1">
+        <span
+          className="flex min-w-0 items-center gap-1.5 truncate px-1 text-xs text-sidebar-foreground/70 group-data-[collapsible=icon]:hidden"
+          title={workingDirectory}
+        >
+          <FolderGit2 aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="truncate">{shortenPath(workingDirectory)}</span>
         </span>
-        <button className="project-tool-item" type="button" onClick={onOpenModels}>
-          <span className="project-tool-icon-sm" aria-hidden="true">⇄</span> Modelos
-        </button>
-        <button className="project-tool-item" type="button" onClick={onToggleGraph}>
-          <span className="project-tool-icon-sm" aria-hidden="true">⌗</span> Mapa
-        </button>
-      </nav>
+        <SidebarTrigger />
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup className="group-data-[collapsible=icon]:hidden">
+          <SidebarGroupLabel>Conversas</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton onClick={onNewSession}>
+                  <Plus aria-hidden="true" />
+                  <span>Nova</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
 
-      <div className="left-section-label">Contexto</div>
-      <ContextLedger entries={ledger} />
-    </div>
+        <SidebarGroup className="group-data-[collapsible=icon]:hidden">
+          <SidebarGroupLabel>Recentes</SidebarGroupLabel>
+          <SidebarGroupContent>
+            {!recents && recentsLoading && <p className="empty-pane-note px-2">Carregando conversas…</p>}
+            {recents?.length === 0 && <p className="empty-pane-note px-2">Nenhuma conversa neste projeto ainda.</p>}
+            <SidebarMenu>
+              {recents?.map(session => (
+                <SidebarMenuItem key={`${session.sessionId}:${session.conversationId ?? ''}`}>
+                  <SidebarMenuButton
+                    isActive={session.active}
+                    onClick={() => onOpenSession(session)}
+                    tooltip={session.title}
+                  >
+                    <span
+                      className={`session-dot ${session.active ? 'session-dot-active' : 'session-dot-idle'}`}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{session.title}</span>
+                    <span className="ml-auto shrink-0 text-[10px] text-sidebar-foreground/50">
+                      {formatRecentDate(session.lastModified)}
+                    </span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel>Projeto</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton onClick={onOpenModels} tooltip="Modelos">
+                  <ArrowLeftRight aria-hidden="true" />
+                  <span>Modelos</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton onClick={onToggleGraph} tooltip="Mapa">
+                  <MapIcon aria-hidden="true" />
+                  <span>Mapa</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup className="mt-auto group-data-[collapsible=icon]:hidden">
+          <SidebarGroupLabel>Contexto</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <ContextLedger entries={ledger} />
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+      <SidebarRail />
+    </Sidebar>
   )
 }

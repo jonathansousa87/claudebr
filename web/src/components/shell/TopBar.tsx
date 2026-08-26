@@ -1,4 +1,7 @@
 import { NumberTicker, formatTokensCompact, formatUsdTicker } from '@/components/product/NumberTicker'
+import { Button } from '@/components/ui/button'
+import { ButtonGroup } from '@/components/ui/button-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { Mode } from '@/components/Composer'
 import { shortenPath } from '@/lib/format'
 
@@ -74,13 +77,14 @@ export function TopBar({
         </span>
       </div>
 
-      {/* O modo é um grupo de três botões, nunca um <select>. */}
-      <div className="mode-group" role="group" aria-label="Modo">
+      {/* O modo é um ButtonGroup com aria-pressed, nunca um <select>. */}
+      <ButtonGroup role="group" aria-label="Modo">
         {MODES.map(({ value, label }) => (
-          <button
+          <Button
             key={value}
             type="button"
-            className="mode-group-button"
+            variant={mode === value ? 'secondary' : 'ghost'}
+            size="sm"
             aria-pressed={mode === value}
             disabled={!codexAvailable && value !== 'chat'}
             title={
@@ -91,24 +95,52 @@ export function TopBar({
             onClick={() => onModeChange(value)}
           >
             {label}
-          </button>
+          </Button>
         ))}
-      </div>
+      </ButtonGroup>
 
       <div className="topbar-metrics">
-        <span className="topbar-metric metric-cost">
-          <span className="meta-label">CUSTO</span>
-          <span className="topbar-metric-value" data-testid="live-cost" data-value={liveCostUsd ?? undefined}>
-            {liveCostUsd === null ? '—' : <NumberTicker value={liveCostUsd} format={formatUsdTicker} />}
-          </span>
-        </span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="topbar-metric metric-cost">
+              <span className="meta-label">CUSTO</span>
+              <span
+                className={`topbar-metric-value${liveCostUsd === null ? ' text-ink-muted' : ''}`}
+                data-testid="live-cost"
+                data-value={liveCostUsd ?? undefined}
+              >
+                {liveCostUsd === null ? (
+                  formatUsdTicker(0)
+                ) : (
+                  <NumberTicker value={liveCostUsd} format={formatUsdTicker} />
+                )}
+              </span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {liveCostUsd === null
+              ? 'Ainda não há medida deste turno. Custo por tarefa completo chega numa próxima versão do servidor.'
+              : 'Custo acumulado neste turno.'}
+          </TooltipContent>
+        </Tooltip>
         <span className="topbar-sep" aria-hidden="true">·</span>
-        <span className="topbar-metric metric-context">
-          <span className="meta-label">CONTEXTO</span>
-          <span className="topbar-metric-value">
-            {contextTokens === null ? '—' : <NumberTicker value={contextTokens} format={formatTokensCompact} />}
-          </span>
-        </span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="topbar-metric metric-context">
+              <span className="meta-label">CONTEXTO</span>
+              <span className={`topbar-metric-value${contextTokens === null ? ' text-ink-muted' : ''}`}>
+                {contextTokens === null ? (
+                  formatTokensCompact(0)
+                ) : (
+                  <NumberTicker value={contextTokens} format={formatTokensCompact} />
+                )}
+              </span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {contextTokens === null ? 'Ainda não há contexto medido neste turno.' : 'Tokens de contexto usados neste turno.'}
+          </TooltipContent>
+        </Tooltip>
         <span className="topbar-sep" aria-hidden="true">·</span>
         <span className="topbar-metric metric-codex">
           <span className="meta-label">CODEX</span>

@@ -59,6 +59,8 @@ import { PromptLibraryPanel, EMPTY_SELECTION, type LibrarySelection } from '@/co
 import { CodeGraphPanel } from '@/components/CodeGraphPanel'
 import { FirstRunWelcome } from '@/components/FirstRunWelcome'
 import { Toaster } from '@/components/ui/sonner'
+import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import type { LedgerEntry } from '@/components/Sidebar'
 import {
   ImpeccableModal,
@@ -68,6 +70,16 @@ import {
 import type { RecentSession } from '@/components/shell/LeftSidebar'
 
 type ModalKind = 'sessions' | 'providerModels' | 'impeccable' | null
+
+/**
+ * `SidebarProvider` só escreve o cookie `sidebar_state` (M4); em uma SPA sem
+ * SSR ninguém o lê de volta sozinho. Lemos aqui pra `defaultOpen` sobreviver
+ * a um reload — é a metade que falta pra "persistência do estado recolhido".
+ */
+function getInitialSidebarOpen(): boolean {
+  const match = document.cookie.match(/(?:^|;\s*)sidebar_state=(true|false)/)
+  return match ? match[1] === 'true' : true
+}
 
 const IDENTITY_SEPARATOR = '\u001f'
 
@@ -117,10 +129,9 @@ export function App() {
   const [modal, setModal] = useState<ModalKind>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [librarySelection, setLibrarySelection] = useState<LibrarySelection>(EMPTY_SELECTION)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
   const [graphOpen, setGraphOpen] = useState(false)
   // U2 — casca: colapso lembrado, métricas ao vivo, painéis novos.
-  const [leftCollapsed, setLeftCollapsed] = usePersistentFlag('claudebr:left-collapsed')
+  // A sidebar esquerda lembra o próprio colapso (M4, cookie sidebar_state).
   const [rightCollapsed, setRightCollapsed] = usePersistentFlag('claudebr:right-collapsed')
   const [liveMetrics, setLiveMetrics] = useState<LiveMetrics>({ costUsd: null, contextTokens: null })
   const [activityFeed, setActivityFeed] = useState<Array<{ agent: 'claude' | 'codex'; text: string }>>([])
@@ -741,7 +752,6 @@ export function App() {
     const onChange = () => {
       setNarrow(mobileLayout.matches)
       if (!mobileLayout.matches) {
-        setSidebarOpen(false)
         setRightDrawerOpen(false)
       }
     }
@@ -763,13 +773,11 @@ export function App() {
       if (modal) return
       if (graphOpenRef.current) {
         setGraphOpen(false)
-        return
       }
-      if (sidebarOpen) setSidebarOpen(false)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [libraryOpen, modal, sidebarOpen])
+  }, [libraryOpen, modal])
 
   const codexStatusLabel = codexAvailable
     ? `Disponível · ${defaultCodexModel ? `${defaultCodexModel.displayName || defaultCodexModel.id} · padrão` : 'padrão'} · somente leitura`
@@ -811,16 +819,16 @@ export function App() {
     }
   }, [])
 
-  // Laterais colapsáveis dos dois lados, com atalho de teclado.
+  // Painel direito colapsável, com atalho de teclado. A sidebar esquerda usa
+  // o próprio ⌘B do Sidebar (M4).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== '[' && event.key !== ']') return
+      if (event.key !== ']') return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select')) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
       event.preventDefault()
-      if (event.key === '[') setLeftCollapsed(value => !value)
-      else setRightCollapsed(value => !value)
+      setRightCollapsed(value => !value)
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -881,37 +889,19 @@ export function App() {
   const desktopRightCollapsed = rightCollapsed && !narrow
 
   return (
-    <div
-      className={`app-shell${leftCollapsed ? ' left-collapsed' : ''}${desktopRightCollapsed ? ' right-collapsed' : ''}`}
-    >
+    <TooltipProvider delayDuration={200}>
+    <div className={`app-shell${desktopRightCollapsed ? ' right-collapsed' : ''}`}>
       <div
         className="drawer-scrim"
         id="drawer-scrim"
-        hidden={!(narrow && (sidebarOpen || graphOpen || rightDrawerOpen))}
+        hidden={!(narrow && (graphOpen || rightDrawerOpen))}
         onClick={() => {
           if (graphOpen) setGraphOpen(false)
-          else if (sidebarOpen) setSidebarOpen(false)
           else setRightDrawerOpen(false)
         }}
       />
 
-      {leftCollapsed && (
-        <div className="app-left-reopen" onClick={() => setLeftCollapsed(false)} title="Expandir ( [ )">
-          ›
-        </div>
-      )}
-      <aside className={`app-left${sidebarOpen ? ' open' : ''}`} inert={narrow && !sidebarOpen}>
-        {!leftCollapsed && (
-          <button
-            className="collapse-button collapse-button-left"
-            type="button"
-            aria-label="Recolher barra lateral"
-            title="Recolher ( [ )"
-            onClick={() => setLeftCollapsed(true)}
-          >
-            ‹
-          </button>
-        )}
+      <SidebarProvider defaultOpen={getInitialSidebarOpen()} className="app-left h-full min-h-0 w-auto">
         <LeftSidebar
           workingDirectory={workingDirectory}
           recents={recents}
@@ -927,7 +917,8 @@ export function App() {
           onOpenModels={() => setModal('providerModels')}
           onToggleGraph={() => setGraphOpen(open => !open)}
         />
-      </aside>
+        <SidebarTrigger className="app-left-mobile-trigger mobile-only" />
+      </SidebarProvider>
 
       <TopBar
         workingDirectory={workingDirectory}
@@ -1173,6 +1164,7 @@ export function App() {
 
       <Toaster position="bottom-right" closeButton visibleToasts={4} />
     </div>
+    </TooltipProvider>
   )
 }
 

@@ -191,10 +191,9 @@ export function Composer(props: Props) {
 
   return (
     <footer className="composer-wrap">
-      <TaskCostBanner
-        event={props.taskCost.kind === 'shown' ? (props.taskCost.event as unknown as TaskCostEvent) : undefined}
-        unavailable={props.taskCost.kind === 'unavailable'}
-      />
+      {props.taskCost.kind === 'shown' && (
+        <TaskCostBanner event={props.taskCost.event as unknown as TaskCostEvent} />
+      )}
       <form
         className={`composer${dragging ? ' dragging' : ''}`}
         id="composer"

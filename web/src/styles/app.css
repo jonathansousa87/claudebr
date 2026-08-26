@@ -2597,7 +2597,12 @@ button {
   background: transparent;
 }
 
-.hidden { display: none !important; }
+/*
+ * Não redeclare `.hidden` genérico: colide com o utilitário do Tailwind e
+ * quebra qualquer `hidden md:block` (M4 tropeçou nisso no Sidebar). Escopar
+ * pro único caso que precisa vencer um `display` próprio não-Tailwind.
+ */
+.attachment-list.hidden { display: none; }
 .mobile-only { display: none; }
 
 /* Responsive Adjustments */

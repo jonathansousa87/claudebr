@@ -1,5 +1,9 @@
 # Plano da interface — redesenho completo
 
+> **Estado:** as tarefas U0–U8 foram implementadas. A continuação deste
+> trabalho está em [`PLANO-UI-MELHORIAS.md`](PLANO-UI-MELHORIAS.md), que audita
+> o resultado e corrige o rumo. Leia aquele documento antes deste.
+
 Para o implementador da interface. Leia `docs/PLANO-CONSENSO.md` antes — o
 contrato entre interface e servidor está lá, e ele manda.
 
@@ -503,8 +507,10 @@ a gramática da direção é exatamente o certo.
 Nenhum commit passa sem os quatro:
 
 1. **`npm run check` verde.** Build mais a suíte inteira.
-2. **Um turno de consenso completo, do início ao fim.** Não é opcional entre uma
-   tarefa e outra: cada commit tem que rodar o produto.
+2. ~~**Um turno de consenso completo, do início ao fim.**~~ **Revogado.** Este
+   portão depende do backend, que só começa depois da interface. Substituído
+   pelo portão 2 da Parte 8 de `PLANO-UI-MELHORIAS.md`, e transferido para a
+   tarefa B1 do `PLANO-BACKEND.md`.
 3. **Estado vazio testado.** Todo painel que depende de evento que o backend ainda
    não emite tem seu estado vazio nomeado e coberto por teste. É o que o usuário vai
    ver por semanas.
