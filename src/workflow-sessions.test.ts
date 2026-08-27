@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   MemoryWorkflowSessionStore,
   SqliteWorkflowSessionStore,
+  type ContextEntryInput,
   acceptedHandoff,
   buildHandoff,
   clampText,
@@ -405,6 +406,44 @@ describe('handoff', () => {
     assert.match(handoff, /- src\/consensus-debate\.ts/)
   })
 
+  test('uses covered live context in the handoff and excludes superseded entries', () => {
+    const handoff = buildHandoff({
+      ...base,
+      events: [
+        event(1, { type: 'user', text: 'Implemente.' }, 'Implemente.'),
+        event(2, { type: 'assistant', text: 'Raciocínio bruto que não deve ser o handoff.' }, 'Raciocínio bruto que não deve ser o handoff.'),
+      ],
+      contextEntries: [
+        {
+          id: 'old',
+          conversationId: 'conv-1',
+          kind: 'decision',
+          text: 'Decisão aposentada.',
+          createdAt: 1,
+          fromSeq: 1,
+          throughSeq: 2,
+          supersededBy: 'current',
+        },
+        {
+          id: 'current',
+          conversationId: 'conv-1',
+          kind: 'decision',
+          text: 'Decisão vigente e coberta.',
+          createdAt: 2,
+          fromSeq: 1,
+          throughSeq: 2,
+        },
+      ],
+      sinceSeq: 0,
+      throughSeq: 2,
+    })
+
+    assert.match(handoff, /Decisão vigente e coberta\./)
+    assert.equal(handoff.includes('Decisão aposentada.'), false)
+    assert.equal(handoff.includes('Raciocínio bruto'), false)
+    assert.match(handoff, /## Contexto curado da conversa/)
+  })
+
 })
 
 describe('workflow session store', () => {
@@ -511,6 +550,125 @@ describe('workflow session store', () => {
     const listed = await store.listConversations(10)
     assert.deepEqual(listed.map(entry => entry.conversationId), ['new', 'old'])
   })
+})
+
+function contextInput(overrides: Partial<ContextEntryInput> = {}): ContextEntryInput {
+  return {
+    id: 'context-1',
+    kind: 'invariant',
+    text: 'O contrato público permanece estável.',
+    createdAt: 1,
+    fromSeq: 1,
+    throughSeq: 1,
+    ...overrides,
+  }
+}
+
+describe('context ledger', () => {
+  const stores = [
+    { name: 'memória', open: () => ({ store: new MemoryWorkflowSessionStore(), cleanup: () => undefined }) },
+    {
+      name: 'sqlite',
+      open: () => {
+        const directory = mkdtempSync(join(tmpdir(), 'claudebr-context-'))
+        const store = new SqliteWorkflowSessionStore(join(directory, 'events.sqlite'))
+        return { store, cleanup: () => { store.close(); rmSync(directory, { recursive: true, force: true }) } }
+      },
+    },
+  ]
+
+  for (const { name, open } of stores) {
+    test(`${name}: stores bounded entries and preserves their sequence coverage`, async () => {
+      const { store, cleanup } = open()
+      try {
+        await store.saveConversation(newConversationRecord('conv-context', 1))
+        const written = await store.appendContextEntries('conv-context', [contextInput()])
+        assert.equal(written.length, 1)
+        assert.equal(written[0]?.conversationId, 'conv-context')
+        assert.equal(written[0]?.fromSeq, 1)
+        assert.equal(written[0]?.throughSeq, 1)
+        assert.equal(written[0]?.supersededBy, undefined)
+
+        const loaded = await store.listContextEntries('conv-context')
+        assert.deepEqual(loaded, written)
+        assert.ok((loaded[0]?.text.length ?? Infinity) <= 300)
+      } finally {
+        cleanup()
+      }
+    })
+
+    test(`${name}: repeated entry ids are idempotent`, async () => {
+      const { store, cleanup } = open()
+      try {
+        await store.saveConversation(newConversationRecord('conv-context', 1))
+        const first = await store.appendContextEntries('conv-context', [contextInput()])
+        const second = await store.appendContextEntries('conv-context', [contextInput({ text: 'tentativa repetida' })])
+
+        assert.equal(first.length, 1)
+        assert.deepEqual(second, [])
+        assert.deepEqual((await store.listContextEntries('conv-context')).map(entry => entry.text), [
+          'O contrato público permanece estável.',
+        ])
+      } finally {
+        cleanup()
+      }
+    })
+
+    test(`${name}: the 41st live entry retires the oldest one`, async () => {
+      const { store, cleanup } = open()
+      try {
+        await store.saveConversation(newConversationRecord('conv-context', 1))
+        for (let index = 1; index <= 41; index += 1) {
+          await store.appendContextEntries('conv-context', [contextInput({
+            id: `context-${index}`,
+            text: `Invariante ${index}`,
+            createdAt: index,
+            fromSeq: index,
+            throughSeq: index,
+          })])
+        }
+
+        const entries = await store.listContextEntries('conv-context')
+        const first = entries.find(entry => entry.id === 'context-1')
+        const last = entries.find(entry => entry.id === 'context-41')
+        assert.equal(entries.length, 41)
+        assert.equal(entries.filter(entry => !entry.supersededBy).length, 40)
+        assert.equal(first?.supersededBy, 'context-41')
+        assert.equal(last?.supersededBy, undefined)
+      } finally {
+        cleanup()
+      }
+    })
+
+    test(`${name}: a new decision supersedes the prior decision without deleting it`, async () => {
+      const { store, cleanup } = open()
+      try {
+        await store.saveConversation(newConversationRecord('conv-context', 1))
+        await store.appendContextEntries('conv-context', [contextInput({
+          id: 'old-decision',
+          kind: 'decision',
+          text: 'Usar a implementação antiga.',
+          createdAt: 1,
+          fromSeq: 1,
+          throughSeq: 2,
+        })])
+        await store.appendContextEntries('conv-context', [contextInput({
+          id: 'new-decision',
+          kind: 'decision',
+          text: 'Usar a implementação revisada.',
+          createdAt: 2,
+          fromSeq: 3,
+          throughSeq: 4,
+        })])
+
+        const entries = await store.listContextEntries('conv-context')
+        assert.equal(entries.find(entry => entry.id === 'old-decision')?.supersededBy, 'new-decision')
+        assert.equal(entries.find(entry => entry.id === 'new-decision')?.supersededBy, undefined)
+      } finally {
+        cleanup()
+      }
+    })
+  }
 })
 
 describe('legacy migration', () => {

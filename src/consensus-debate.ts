@@ -20,7 +20,7 @@ import {
   type ImplementationArtifact,
   type InteractionResponse,
 } from './web-protocol.js'
-import { clampText, isSensitivePath, redactSecrets } from './workflow-sessions.js'
+import { clampText, isSensitivePath, redactSecrets, type ContextEntryDraft } from './workflow-sessions.js'
 
 export {
   PLAN_BLOCK_REQUIREMENT,
@@ -444,6 +444,8 @@ export type ConsensusDebate = {
   ) => Promise<string>
   emit: (event: StreamEvent) => void
   appendHistory: (event: Record<string, unknown>, text?: string) => Promise<void>
+  /** The brain's only durable context writes: closure or proof refutation. */
+  onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>
   requestElicitation: (event: StreamEvent) => Promise<InteractionResponse>
   signal?: AbortSignal
   model?: string
@@ -606,6 +608,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     emit(planEvent)
     await appendHistory(planEvent, plan)
     await appendHistory({ type: 'consensus', phase: 'reached', round })
+    await debate.onContextEntries?.([{ kind: 'decision', text: plan }])
     debate.onArtifact?.({ kind: 'agreed-plan', plan })
   }
 
@@ -924,6 +927,10 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
           }
           emit(refuted)
           await appendHistory(refuted)
+          await debate.onContextEntries?.([{
+            kind: 'refuted',
+            text: `Plano refutado pela prova ${validated.proof}: ${validated.plan}`,
+          }])
           groundingEvidence =
             `EXECUTED PROOF — the plan states this check fails today. It was run, and it passes:\n` +
             `$ ${validated.proof}\nexit 0\n${clampText(grounding.output, PROOF_OUTPUT_CHARS)}\n\n` +

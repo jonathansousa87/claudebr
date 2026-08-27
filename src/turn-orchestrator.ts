@@ -23,6 +23,7 @@ import type {
 } from './web-protocol.js'
 import type {
   ConversationState,
+  ContextEntryDraft,
   HandoffInput,
   TechnicalLeg,
   TransferCommit,
@@ -161,6 +162,7 @@ export type TurnStreamPort = {
 export type TurnPersistencePort = {
   appendEvents(inputs: WorkflowEventInput[]): Promise<WorkflowEvent[]>
   appendHistory(event: TurnEvent, text?: string): Promise<WorkflowEvent | undefined>
+  writeContext(entries: ContextEntryDraft[]): Promise<void>
   saveLeg(leg: TechnicalLeg): Promise<void>
   saveConversation(record: ConversationState['record']): Promise<void>
   commitTransfer(commit: TransferCommit): Promise<void>
@@ -178,6 +180,7 @@ export type TurnDebatePort = {
     planningFeedback?: string
     reviewContext?: string
     runProof?: (proof: string) => Promise<PlanProofRun>
+    onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>
     onArtifact(artifact: ImplementationArtifact): void
   }): Promise<ConsensusDebateResult>
 }
@@ -392,6 +395,9 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
           ...(planningFeedback ? { planningFeedback } : {}),
           ...(reviewContext ? { reviewContext } : {}),
           ...(request.groundPlanProof ? { runProof: proof => ports.proof.run(proof) } : {}),
+          ...(ports.persistence.writeContext
+            ? { onContextEntries: (entries: ContextEntryDraft[]) => ports.persistence.writeContext(entries) }
+            : {}),
           onArtifact: next => {
             artifact = next
           },

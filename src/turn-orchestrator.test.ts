@@ -21,6 +21,7 @@ function fakePorts(): TurnPorts {
     persistence: {
       appendEvents: async () => [],
       appendHistory: async () => undefined,
+      writeContext: async () => undefined,
       saveLeg: async () => undefined,
       saveConversation: async () => undefined,
       commitTransfer: async () => undefined,
@@ -399,6 +400,22 @@ test('runTurn gates implementation behind elicitation and reviewer results', asy
   assert.equal(result.outcome, 'success')
   assert.deepEqual(calls, ['claude', 'debate', 'review', 'elicitation', 'implementation'])
   assert.equal(interaction?.kind, 'review_decision')
+})
+
+test('runTurn keeps brain context writes on the persistence port', async () => {
+  const ports = fakePorts()
+  const writes: Array<Array<{ kind: string; text: string }>> = []
+  ports.persistence.writeContext = async entries => { writes.push(entries) }
+  ports.claude.runRound = async () => 'Posição inicial.'
+  ports.debate.run = async input => {
+    await input.onContextEntries?.([{ kind: 'decision', text: 'Decisão validada.' }])
+    input.onArtifact(agreedArtifact())
+    return { outcome: 'reached', round: 1 }
+  }
+
+  await runTurn(turnRequest({ mode: 'consensus' }), ports)
+
+  assert.deepEqual(writes, [[{ kind: 'decision', text: 'Decisão validada.' }]])
 })
 
 test('runTurn returns a provider failure without claiming success or implementation', async () => {

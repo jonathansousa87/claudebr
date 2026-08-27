@@ -85,6 +85,8 @@ import {
   redactSecrets,
   toolResultSummary,
   type ConversationState,
+  type ContextEntry,
+  type ContextEntryDraft,
   type TechnicalLeg,
   type WorkflowEvent,
   type WorkflowEventInput,
@@ -346,6 +348,23 @@ const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
   response.end(JSON.stringify(value))
+}
+
+function contextLedgerEvent(entries: ContextEntry[]): StreamEvent {
+  return {
+    type: 'context_ledger',
+    entries: entries.map(entry => ({
+      id: entry.id,
+      conversationId: entry.conversationId,
+      kind: entry.kind,
+      text: entry.text,
+      createdAt: entry.createdAt,
+      fromSeq: entry.fromSeq,
+      throughSeq: entry.throughSeq,
+      superseded: Boolean(entry.supersededBy),
+      ...(entry.supersededBy ? { supersededBy: entry.supersededBy } : {}),
+    })),
+  }
 }
 
 async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
@@ -1430,6 +1449,8 @@ export function createWebServer(config: WebConfig) {
         const prompt = await translateUserInput(translator, promptToTranslate)
 
         const active = await ensureConversation()
+        let contextEntries = await store.listContextEntries(active.record.conversationId)
+        emit(contextLedgerEvent(contextEntries))
         let previousProviderId = active.record.activeProviderId
         let transferSource: TurnSelection = previousProviderId
           ? {
@@ -1461,6 +1482,17 @@ export function createWebServer(config: WebConfig) {
         const currentUserSeq = userEvent?.seq ?? 0
         let transferSyncedThroughSeq = Math.max(currentUserSeq - 1, 0)
 
+        const writeContext = async (drafts: ContextEntryDraft[]): Promise<void> => {
+          const throughSeq = active.events.at(-1)?.seq ?? currentUserSeq
+          await store.appendContextEntries(active.record.conversationId, drafts.map(draft => ({
+            ...draft,
+            fromSeq: currentUserSeq,
+            throughSeq,
+          })))
+          contextEntries = await store.listContextEntries(active.record.conversationId)
+          emit(contextLedgerEvent(contextEntries))
+        }
+
         // What the conversation knows lives in the log; a technical session is
         // only a projection of it. A leg's cursor says how far its session was
         // shown, and it means nothing without a session to resume — a leg that
@@ -1486,6 +1518,7 @@ export function createWebServer(config: WebConfig) {
         if (needsHandoff) {
           handoffPrefix = `${buildHandoff({
             events: active.events,
+            contextEntries,
             sinceSeq: handoffSinceSeq,
             throughSeq: transferSyncedThroughSeq,
             from: transferFrom,
@@ -1984,6 +2017,7 @@ export function createWebServer(config: WebConfig) {
               runPlanProof?: (proof: string) => Promise<PlanProofRun>,
               initialEvidence?: ConsensusToolUse[],
               planningFeedback?: string,
+              onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>,
             ) =>
               runConsensusDebate({
                 codex,
@@ -1995,6 +2029,7 @@ export function createWebServer(config: WebConfig) {
                 ...(initialEvidence?.length ? { initialEvidence } : {}),
                 ...(planningMode ? { planning: true } : {}),
                 ...(planningFeedback ? { planningFeedback } : {}),
+                ...(onContextEntries ? { onContextEntries } : {}),
                 brain: codexLeads
                   ? {
                       runtime: 'codex',
@@ -2499,6 +2534,7 @@ export function createWebServer(config: WebConfig) {
               targetLeg = legFor(chosen.providerId)
               handoffPrefix = `${buildHandoff({
                 events: active.events,
+                contextEntries,
                 sinceSeq: targetLeg?.syncedThroughSeq ?? 0,
                 throughSeq: transferSyncedThroughSeq,
                 from: {
@@ -2589,6 +2625,7 @@ export function createWebServer(config: WebConfig) {
               persistence: {
                 appendEvents,
                 appendHistory,
+                writeContext,
                 saveLeg,
                 saveConversation: record => store.saveConversation(record),
                 commitTransfer: commit => store.commitTransfer(commit),
@@ -2618,6 +2655,7 @@ export function createWebServer(config: WebConfig) {
                     input.runProof,
                     input.initialEvidence,
                     input.planningFeedback,
+                    input.onContextEntries,
                   )
                   if (settledArtifact) input.onArtifact(settledArtifact)
                   return result

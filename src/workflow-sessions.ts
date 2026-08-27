@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -51,6 +52,43 @@ export type WorkflowEvent = {
   createdAt: number
 }
 
+export const CONTEXT_ENTRY_CHARS = 300
+export const MAX_LIVE_CONTEXT_ENTRIES = 40
+export const CONTEXT_ENTRY_KINDS = [
+  'invariant',
+  'decision',
+  'refuted',
+  'next-step',
+  'frozen',
+] as const
+
+export type ContextEntryKind = (typeof CONTEXT_ENTRY_KINDS)[number]
+
+export type ContextEntry = {
+  id: string
+  conversationId: string
+  kind: ContextEntryKind
+  text: string
+  createdAt: number
+  fromSeq: number
+  throughSeq: number
+  supersededBy?: string
+}
+
+export type ContextEntryInput = {
+  /** Stable across retries; omitted inputs receive a deterministic id. */
+  id?: string
+  kind: ContextEntryKind
+  text: string
+  createdAt?: number
+  fromSeq: number
+  throughSeq: number
+  /** Retire this entry when the new one is written. */
+  supersedesId?: string
+}
+
+export type ContextEntryDraft = Pick<ContextEntryInput, 'kind' | 'text'>
+
 export type ConversationState = {
   record: ConversationRecord
   legs: TechnicalLeg[]
@@ -80,6 +118,8 @@ export type WorkflowSessionStore = {
   saveConversation(record: ConversationRecord): Promise<void>
   saveLeg(conversationId: string, leg: TechnicalLeg): Promise<void>
   appendEvents(conversationId: string, events: WorkflowEventInput[]): Promise<WorkflowEvent[]>
+  appendContextEntries(conversationId: string, entries: ContextEntryInput[]): Promise<ContextEntry[]>
+  listContextEntries(conversationId: string): Promise<ContextEntry[]>
   findConversationBySessionId(sessionId: string): Promise<string | undefined>
   listConversations(limit: number): Promise<ConversationSummary[]>
   commitTransfer(commit: TransferCommit): Promise<void>
@@ -197,6 +237,92 @@ export function clampText(text: string, max: number): string {
   return kept.join('\n')
 }
 
+function contextText(text: string): string {
+  const sanitized = redactSecrets(text.trim())
+  if (!sanitized) throw new Error('Uma entrada de contexto precisa de texto.')
+  if (sanitized.length <= CONTEXT_ENTRY_CHARS) return sanitized
+  const marker = ' […]'
+  return `${sanitized.slice(0, CONTEXT_ENTRY_CHARS - marker.length).trimEnd()}${marker}`
+}
+
+function contextId(
+  conversationId: string,
+  input: { kind: ContextEntryKind; text: string; fromSeq: number; throughSeq: number; supersedesId?: string },
+): string {
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ conversationId, ...input }))
+    .digest('hex')
+  return `context-${digest.slice(0, 32)}`
+}
+
+function normalizeContextEntry(conversationId: string, input: ContextEntryInput): ContextEntry {
+  if (!(CONTEXT_ENTRY_KINDS as readonly string[]).includes(input.kind)) {
+    throw new Error('Tipo de entrada de contexto inválido.')
+  }
+  const text = contextText(input.text)
+  const fromSeq = input.fromSeq
+  const throughSeq = input.throughSeq
+  if (!Number.isInteger(fromSeq) || fromSeq < 0 || !Number.isInteger(throughSeq) || throughSeq < fromSeq) {
+    throw new Error('A cobertura da entrada de contexto precisa ser uma sequência válida.')
+  }
+  const createdAt = input.createdAt ?? Date.now()
+  if (!Number.isFinite(createdAt) || createdAt < 0) {
+    throw new Error('A data da entrada de contexto precisa ser válida.')
+  }
+  const id = input.id?.trim() || contextId(conversationId, {
+    kind: input.kind,
+    text,
+    fromSeq,
+    throughSeq,
+    ...(input.supersedesId ? { supersedesId: input.supersedesId } : {}),
+  })
+  return {
+    id,
+    conversationId,
+    kind: input.kind,
+    text,
+    createdAt,
+    fromSeq,
+    throughSeq,
+  }
+}
+
+function retireContextEntries(
+  entries: ContextEntry[],
+  current: ContextEntry,
+  supersedesId?: string,
+): string[] {
+  const changed = new Set<string>()
+  const retire = (entry: ContextEntry): void => {
+    if (entry.id === current.id || entry.supersededBy) return
+    entry.supersededBy = current.id
+    changed.add(entry.id)
+  }
+
+  if (supersedesId) {
+    const explicit = entries.find(entry => entry.id === supersedesId)
+    if (explicit) retire(explicit)
+  }
+  // A new decision replaces the previous live decision. Other kinds may
+  // coexist because they describe different dimensions of the project state.
+  if (current.kind === 'decision') {
+    for (const entry of entries) {
+      if (entry.kind === 'decision') retire(entry)
+    }
+  }
+
+  while (entries.filter(entry => !entry.supersededBy).length > MAX_LIVE_CONTEXT_ENTRIES) {
+    const oldest = entries
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => !entry.supersededBy && entry.id !== current.id)
+      .sort((left, right) => left.entry.createdAt - right.entry.createdAt || left.index - right.index)[0]
+      ?.entry
+    if (!oldest) break
+    retire(oldest)
+  }
+  return [...changed]
+}
+
 // ---------------------------------------------------------------------------
 // Handoff
 // ---------------------------------------------------------------------------
@@ -209,6 +335,8 @@ export type HandoffParticipant = {
 export type HandoffInput = {
   /** Every event of the conversation, ordered by seq. */
   events: WorkflowEvent[]
+  /** Curated entries may replace the raw delta when their ranges cover it. */
+  contextEntries?: ContextEntry[]
   /** The target leg's cursor. */
   sinceSeq: number
   /** Last seq to transfer, inclusive. Callers pass `currentUserSeq - 1`. */
@@ -216,6 +344,26 @@ export type HandoffInput = {
   from: HandoffParticipant
   to: HandoffParticipant
   budget?: number
+}
+
+function coveredContextEntries(input: HandoffInput): ContextEntry[] {
+  const firstSeq = input.sinceSeq + 1
+  if (firstSeq > input.throughSeq) return []
+  const candidates = (input.contextEntries ?? [])
+    .filter(entry =>
+      !entry.supersededBy &&
+      entry.fromSeq <= input.throughSeq &&
+      entry.throughSeq >= firstSeq &&
+      entry.throughSeq <= input.throughSeq,
+    )
+    .sort((left, right) => left.fromSeq - right.fromSeq || left.createdAt - right.createdAt)
+  let nextSeq = firstSeq
+  for (const entry of candidates) {
+    if (entry.fromSeq > nextSeq) continue
+    nextSeq = Math.max(nextSeq, entry.throughSeq + 1)
+    if (nextSeq > input.throughSeq) break
+  }
+  return nextSeq > input.throughSeq ? candidates : []
 }
 
 function eventText(event: WorkflowEvent): string {
@@ -380,11 +528,17 @@ export function buildHandoff(input: HandoffInput): string {
   }
   rendered.reverse()
 
-  const body = [
-    '## Mensagens e resultados desde a última sincronização',
-    ...(omitted ? [`${OMISSION_MARKER} (${omitted} evento(s) mais antigo(s))`] : []),
-    ...(rendered.length ? rendered : ['(nenhum evento novo)']),
-  ].join('\n\n')
+  const curated = coveredContextEntries(input)
+  const body = curated.length
+    ? [
+        '## Contexto curado da conversa',
+        ...curated.map(entry => `- [${entry.kind}] ${clampText(redactSecrets(entry.text), CONTEXT_ENTRY_CHARS)}`),
+      ].join('\n')
+    : [
+        '## Mensagens e resultados desde a última sincronização',
+        ...(omitted ? [`${OMISSION_MARKER} (${omitted} evento(s) mais antigo(s))`] : []),
+        ...(rendered.length ? rendered : ['(nenhum evento novo)']),
+      ].join('\n\n')
 
   const assembled = `${head}${body}${tail}`
   return assembled.length > budget ? `${clampText(assembled, budget - tail.length)}${tail}` : assembled
@@ -476,6 +630,7 @@ function summarize(state: ConversationState): ConversationSummary {
 
 export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
   private readonly conversations = new Map<string, ConversationState>()
+  private readonly contextEntries = new Map<string, ContextEntry[]>()
 
   private state(conversationId: string): ConversationState {
     const existing = this.conversations.get(conversationId)
@@ -534,6 +689,27 @@ export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
     return appended
   }
 
+  async appendContextEntries(
+    conversationId: string,
+    inputs: ContextEntryInput[],
+  ): Promise<ContextEntry[]> {
+    const entries = this.contextEntries.get(conversationId) ?? []
+    const appended: ContextEntry[] = []
+    for (const input of inputs) {
+      const entry = normalizeContextEntry(conversationId, input)
+      if (entries.some(existing => existing.id === entry.id)) continue
+      entries.push(entry)
+      retireContextEntries(entries, entry, input.supersedesId)
+      appended.push(entry)
+    }
+    this.contextEntries.set(conversationId, entries)
+    return structuredClone(appended)
+  }
+
+  async listContextEntries(conversationId: string): Promise<ContextEntry[]> {
+    return structuredClone(this.contextEntries.get(conversationId) ?? [])
+  }
+
   async findConversationBySessionId(sessionId: string): Promise<string | undefined> {
     for (const state of this.conversations.values()) {
       if (state.legs.some(leg => leg.sessionId === sessionId)) return state.record.conversationId
@@ -566,6 +742,7 @@ export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
 
   async deleteConversation(conversationId: string): Promise<void> {
     this.conversations.delete(conversationId)
+    this.contextEntries.delete(conversationId)
   }
 
   close(): void {}
@@ -589,9 +766,13 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
   private readonly selectEvents: StatementSync
   private readonly insertEvent: StatementSync
   private readonly nextSeq: StatementSync
+  private readonly selectContext: StatementSync
+  private readonly insertContext: StatementSync
+  private readonly updateContextSuperseded: StatementSync
   private readonly selectBySession: StatementSync
   private readonly listRecent: StatementSync
   private readonly deleteEvents: StatementSync
+  private readonly deleteContext: StatementSync
   private readonly deleteLegs: StatementSync
   private readonly deleteRecord: StatementSync
 
@@ -635,6 +816,19 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       CREATE UNIQUE INDEX IF NOT EXISTS workflow_events_item
         ON workflow_events(conversation_id, json_extract(payload, '$.itemId'))
         WHERE json_extract(payload, '$.itemId') IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS workflow_context (
+        conversation_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        superseded_by TEXT,
+        from_seq INTEGER NOT NULL,
+        through_seq INTEGER NOT NULL,
+        PRIMARY KEY (conversation_id, entry_id)
+      );
+      CREATE INDEX IF NOT EXISTS workflow_context_live
+        ON workflow_context(conversation_id, superseded_by, created_at);
     `)
     this.selectConversation = this.database.prepare(
       'SELECT * FROM workflow_conversations WHERE conversation_id = ?',
@@ -673,6 +867,17 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     this.nextSeq = this.database.prepare(
       'SELECT COALESCE(MAX(seq), 0) AS last FROM workflow_events WHERE conversation_id = ?',
     )
+    this.selectContext = this.database.prepare(
+      'SELECT * FROM workflow_context WHERE conversation_id = ? ORDER BY created_at, rowid',
+    )
+    this.insertContext = this.database.prepare(`
+      INSERT INTO workflow_context
+        (conversation_id, entry_id, kind, text, created_at, superseded_by, from_seq, through_seq)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    this.updateContextSuperseded = this.database.prepare(
+      'UPDATE workflow_context SET superseded_by = ? WHERE conversation_id = ? AND entry_id = ?',
+    )
     this.selectBySession = this.database.prepare(
       'SELECT conversation_id FROM workflow_legs WHERE session_id = ? LIMIT 1',
     )
@@ -685,6 +890,7 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     this.deleteEvents = this.database.prepare(
       'DELETE FROM workflow_events WHERE conversation_id = ?',
     )
+    this.deleteContext = this.database.prepare('DELETE FROM workflow_context WHERE conversation_id = ?')
     this.deleteLegs = this.database.prepare('DELETE FROM workflow_legs WHERE conversation_id = ?')
     this.deleteRecord = this.database.prepare(
       'DELETE FROM workflow_conversations WHERE conversation_id = ?',
@@ -695,6 +901,7 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     this.database.exec('BEGIN')
     try {
       this.deleteEvents.run(conversationId)
+      this.deleteContext.run(conversationId)
       this.deleteLegs.run(conversationId)
       this.deleteRecord.run(conversationId)
       this.database.exec('COMMIT')
@@ -702,6 +909,55 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       this.database.exec('ROLLBACK')
       throw error
     }
+  }
+
+  private readContextEntries(conversationId: string): ContextEntry[] {
+    return (this.selectContext.all(conversationId) as Array<Record<string, unknown>>).flatMap(row => {
+      const kind = String(row.kind)
+      if (!(CONTEXT_ENTRY_KINDS as readonly string[]).includes(kind)) return []
+      return [{
+        id: String(row.entry_id),
+        conversationId: String(row.conversation_id),
+        kind: kind as ContextEntryKind,
+        text: String(row.text),
+        createdAt: Number(row.created_at),
+        fromSeq: Number(row.from_seq),
+        throughSeq: Number(row.through_seq),
+        ...(row.superseded_by ? { supersededBy: String(row.superseded_by) } : {}),
+      }]
+    })
+  }
+
+  private writeContextEntries(
+    conversationId: string,
+    inputs: ContextEntryInput[],
+  ): ContextEntry[] {
+    const existing = this.readContextEntries(conversationId)
+    const appended: ContextEntry[] = []
+    for (const input of inputs) {
+      const entry = normalizeContextEntry(conversationId, input)
+      if (existing.some(current => current.id === entry.id)) continue
+      this.insertContext.run(
+        conversationId,
+        entry.id,
+        entry.kind,
+        entry.text,
+        entry.createdAt,
+        null,
+        entry.fromSeq,
+        entry.throughSeq,
+      )
+      existing.push(entry)
+      const changed = retireContextEntries(existing, entry, input.supersedesId)
+      for (const entryId of changed) {
+        const superseded = existing.find(current => current.id === entryId)
+        if (superseded?.supersededBy) {
+          this.updateContextSuperseded.run(superseded.supersededBy, conversationId, entryId)
+        }
+      }
+      appended.push(entry)
+    }
+    return appended
   }
 
   private readRecord(conversationId: string): ConversationRecord | undefined {
@@ -845,6 +1101,17 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     events: WorkflowEventInput[],
   ): Promise<WorkflowEvent[]> {
     return this.transaction(() => this.writeEvents(conversationId, events))
+  }
+
+  async appendContextEntries(
+    conversationId: string,
+    inputs: ContextEntryInput[],
+  ): Promise<ContextEntry[]> {
+    return this.transaction(() => this.writeContextEntries(conversationId, inputs))
+  }
+
+  async listContextEntries(conversationId: string): Promise<ContextEntry[]> {
+    return this.readContextEntries(conversationId)
   }
 
   async findConversationBySessionId(sessionId: string): Promise<string | undefined> {

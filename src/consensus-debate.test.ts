@@ -299,3 +299,29 @@ test('planning asks each participant once and lets the brain synthesize without 
   assert.match(rounds[2]?.prompt ?? '', /Análise do segundo participante\./)
   assert.deepEqual(artifacts, [{ kind: 'agreed-plan', plan: 'Proposta sintetizada.' }])
 })
+
+test('writes a validated decision to the context ledger when consensus closes', async () => {
+  const { debate } = debateFixture()
+  const writes: Array<Array<{ kind: string; text: string }>> = []
+  debate.onContextEntries = async entries => { writes.push(entries) }
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, { outcome: 'reached', round: 1 })
+  assert.deepEqual(writes, [[{ kind: 'decision', text: 'Plano de teste.\nPROVA: npm run check' }]])
+})
+
+test('records the validated plan as refuted when its proof already passes', async () => {
+  const { debate } = debateFixture()
+  const writes: Array<Array<{ kind: string; text: string }>> = []
+  debate.onContextEntries = async entries => { writes.push(entries) }
+  debate.runPlanProof = async () => ({ state: 'passed', output: 'ok' })
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, { outcome: 'impasse', rounds: 1 })
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0]?.[0]?.kind, 'refuted')
+  assert.match(writes[0]?.[0]?.text ?? '', /npm run check/)
+  assert.match(writes[0]?.[0]?.text ?? '', /refutad/i)
+})
