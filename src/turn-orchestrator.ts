@@ -32,7 +32,8 @@ import type {
 import type { RoundUsage, TurnUsage } from './turn-usage.js'
 import type { ProviderId } from './role-models.js'
 import { composeTurnPrompt, consensusPreparationPrompt } from './web-protocol.js'
-import { CONSENSUS_PREPARATION_POLICY } from './consensus-debate.js'
+import { CONSENSUS_PREPARATION_POLICY, PLANNING_FEEDBACK_CHARS } from './consensus-debate.js'
+import { clampText } from './workflow-sessions.js'
 
 /** The domains that own effects during one accepted turn. */
 export const TURN_PORT_DOMAINS = [
@@ -173,6 +174,8 @@ export type TurnDebatePort = {
   run(input: {
     claudePosition: string
     initialEvidence?: ConsensusToolUse[]
+    planning?: boolean
+    planningFeedback?: string
     reviewContext?: string
     runProof?: (proof: string) => Promise<PlanProofRun>
     onArtifact(artifact: ImplementationArtifact): void
@@ -302,9 +305,12 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
   ): AsyncIterable<SDKUserMessage> => ports.attachments.prompt(text, request.attachments, priority)
   let preparationEvidence: ConsensusToolUse[] = []
 
-  const prepare = async (reviewContext?: string): Promise<string> => {
+  const prepare = async (reviewContext?: string, planningFeedback?: string): Promise<string> => {
     const review = reviewContext ? `REVIEWER OPINIONS:\n${reviewContext}\n\n` : ''
-    const text = `${request.handoffPrefix}${review}${consensusPreparationPrompt(request.prompt, request.instructions)}`
+    const feedback = planningFeedback?.trim()
+      ? `HUMAN PLANNING FEEDBACK:\n${clampText(planningFeedback.trim(), PLANNING_FEEDBACK_CHARS)}\n\n`
+      : ''
+    const text = `${request.handoffPrefix}${review}${feedback}${consensusPreparationPrompt(request.prompt, request.instructions)}`
     preparationEvidence = []
     const onToolUse: ConsensusToolObserver = (name, detail, itemId) => {
       if (preparationEvidence.length >= 64) return
@@ -328,6 +334,17 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
     await persist(declined, String(declined.message))
   }
 
+  const finishPlanning = async (round?: number): Promise<void> => {
+    const planned: TurnEvent = {
+      type: 'consensus',
+      phase: 'planning_ready',
+      ...(round === undefined ? {} : { round }),
+      message: 'Plano preparado. Nenhuma revisão ou implementação foi iniciada neste modo.',
+    }
+    ports.stream.emit(planned)
+    await persist(planned, String(planned.message))
+  }
+
   const executeImplementation = async (nextArtifact: ImplementationArtifact): Promise<void> => {
     const result = await ports.implementation.execute({ artifact: nextArtifact })
     implementationSessionId = result.sessionId
@@ -343,9 +360,10 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
       }
     }
 
+    const planningRequested = request.mode === 'planning' && !request.slashCommand
     const consensusRequested = request.mode !== 'chat' && !request.slashCommand
-    const consensusActive = consensusRequested && request.codexAvailable
-    const codexLeads = consensusActive && request.leader === 'codex'
+    const consensusActive = planningRequested || (consensusRequested && request.codexAvailable)
+    const codexLeads = consensusActive && request.leader === 'codex' && request.codexAvailable
     let claudePosition = ''
 
     if (consensusActive && !codexLeads) ports.stream.emit({ type: 'consensus', phase: 'preparing' })
@@ -363,10 +381,15 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
     }
 
     if (consensusActive && (codexLeads || claudePosition)) {
-      const runCycle = async (reviewContext?: string): Promise<ConsensusDebateResult> =>
+      const runCycle = async (
+        reviewContext?: string,
+        planningFeedback?: string,
+      ): Promise<ConsensusDebateResult> =>
         ports.debate.run({
           claudePosition,
           ...(preparationEvidence.length ? { initialEvidence: preparationEvidence } : {}),
+          ...(planningRequested ? { planning: true } : {}),
+          ...(planningFeedback ? { planningFeedback } : {}),
           ...(reviewContext ? { reviewContext } : {}),
           ...(request.groundPlanProof ? { runProof: proof => ports.proof.run(proof) } : {}),
           onArtifact: next => {
@@ -377,14 +400,35 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
       let debateResult = await runCycle()
       if (request.mode === 'planning') {
         if (artifact) {
-          const planned: TurnEvent = {
-            type: 'consensus',
-            phase: 'planning_ready',
-            ...(debateResult.outcome === 'reached' ? { round: debateResult.round } : {}),
-            message: 'Plano preparado. Nenhuma revisão ou implementação foi iniciada neste modo.',
+          while (true) {
+            const decision = await ports.elicitation.request({
+              type: 'interaction',
+              kind: 'plan_decision',
+              plan: artifact.plan,
+              message: 'Plano preparado. Aprove, corrija ou redirecione antes de qualquer implementação.',
+            })
+            if (decision.choice === 'approve') {
+              await finishPlanning(debateResult.outcome === 'reached' ? debateResult.round : undefined)
+              break
+            }
+            const humanText = typeof decision.text === 'string' ? decision.text.trim() : ''
+            if ((decision.choice === 'revise' || decision.choice === 'redirect') && humanText) {
+              const planningFeedback = clampText(humanText, PLANNING_FEEDBACK_CHARS)
+              await ports.cache.clearCodexThread(conversationId)
+              ports.stream.emit({ type: 'consensus', phase: 're_plan' })
+              artifact = undefined
+              claudePosition = request.leader === 'claude'
+                ? await prepare(undefined, planningFeedback)
+                : ''
+              debateResult = await runCycle(undefined, planningFeedback)
+              if (artifact) continue
+            }
+            // `deny`, malformed choices and empty revise/redirect responses are
+            // the legacy close path: preserve the prepared plan without opening
+            // an implementation or a loop the old client cannot answer.
+            await finishPlanning(debateResult.outcome === 'reached' ? debateResult.round : undefined)
+            break
           }
-          ports.stream.emit(planned)
-          await persist(planned, String(planned.message))
         }
       } else if (debateResult.outcome === 'reached' && artifact) {
         if (request.reviewers.length) {

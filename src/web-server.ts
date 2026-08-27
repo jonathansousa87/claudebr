@@ -1466,10 +1466,10 @@ export function createWebServer(config: WebConfig) {
         // shown, and it means nothing without a session to resume — a leg that
         // only ever ran ephemeral rounds has seen nothing at all.
         const legCursor = targetLeg?.sessionId ? targetLeg.syncedThroughSeq : 0
-        // Consensus opens on an ephemeral round: nothing it is told outlives the
-        // round, so the whole span has to travel again every turn.
+        // Consensus and planning open on an ephemeral round: nothing they are
+        // told outlives the round, so the whole span has to travel again.
         const ephemeralFirstRound =
-          mode !== 'chat' && !isSlashCommand(rawPrompt) && codexState.available
+          !isSlashCommand(rawPrompt) && (mode === 'planning' || (mode === 'consensus' && codexState.available))
         const handoffSinceSeq = ephemeralFirstRound ? 0 : legCursor
         const needsHandoff = transferSyncedThroughSeq > handoffSinceSeq
         const transferTo = { providerLabel: selection.providerLabel, modelLabel: selection.label }
@@ -1973,7 +1973,7 @@ export function createWebServer(config: WebConfig) {
           // read-only preparation) or Codex, whose first turn produces the
           // opening position and whose thread is never made writable.
           const consensusActive = ephemeralFirstRound
-          const codexLeads = consensusActive && leader === 'codex'
+          const codexLeads = consensusActive && leader === 'codex' && codexState.available
           let claudePosition = ''
           {
             // The debate follows the active leg, and is keyed by the logical
@@ -1983,6 +1983,7 @@ export function createWebServer(config: WebConfig) {
               reviewContext?: string,
               runPlanProof?: (proof: string) => Promise<PlanProofRun>,
               initialEvidence?: ConsensusToolUse[],
+              planningFeedback?: string,
             ) =>
               runConsensusDebate({
                 codex,
@@ -1992,6 +1993,8 @@ export function createWebServer(config: WebConfig) {
                 instructions: instructionTexts,
                 claudePosition,
                 ...(initialEvidence?.length ? { initialEvidence } : {}),
+                ...(planningMode ? { planning: true } : {}),
+                ...(planningFeedback ? { planningFeedback } : {}),
                 brain: codexLeads
                   ? {
                       runtime: 'codex',
@@ -2013,6 +2016,8 @@ export function createWebServer(config: WebConfig) {
                     },
                 respondents: respondents.length
                   ? respondents
+                  : planningMode
+                    ? []
                   // Nothing picked: the counterpart is the other runtime, kept so
                   // an untouched composer still debates. Defaulting to the Codex
                   // regardless would have had a Codex brain debating itself.
@@ -2608,7 +2613,12 @@ export function createWebServer(config: WebConfig) {
               debate: {
                 run: async input => {
                   claudePosition = input.claudePosition
-                  const result = await runDebateCycle(input.reviewContext, input.runProof, input.initialEvidence)
+                  const result = await runDebateCycle(
+                    input.reviewContext,
+                    input.runProof,
+                    input.initialEvidence,
+                    input.planningFeedback,
+                  )
                   if (settledArtifact) input.onArtifact(settledArtifact)
                   return result
                 },

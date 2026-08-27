@@ -264,6 +264,82 @@ test('runTurn makes planning terminal before review or implementation', async ()
   assert.deepEqual(events.map(event => event.type === 'consensus' ? event.phase : event.type), ['preparing', 'planning_ready'])
 })
 
+test('runTurn exposes a planning decision and approval never implements', async () => {
+  const ports = fakePorts()
+  const events = emittedEvents(ports)
+  const calls: string[] = []
+  let decision: TurnEvent | undefined
+  ports.claude.runRound = async () => {
+    calls.push('claude')
+    return 'Estrutura inicial.'
+  }
+  ports.debate.run = async input => {
+    calls.push('debate')
+    assert.equal(input.planning, true)
+    input.onArtifact(agreedArtifact('Proposta planejada.'))
+    return { outcome: 'reached', round: 1 }
+  }
+  ports.elicitation.request = async event => {
+    calls.push('elicitation')
+    decision = event
+    return { choice: 'approve' }
+  }
+  ports.implementation.execute = async () => {
+    calls.push('implementation')
+    return { changed: true }
+  }
+
+  const result = await runTurn(
+    turnRequest({ mode: 'planning', codexAvailable: false, codexStatus: 'unavailable' }),
+    ports,
+  )
+
+  assert.deepEqual(calls, ['claude', 'debate', 'elicitation'])
+  assert.equal(decision?.kind, 'plan_decision')
+  assert.equal(decision?.plan, 'Proposta planejada.')
+  assert.deepEqual(result, {
+    outcome: 'success',
+    conversationId: 'conversation',
+    mode: 'planning',
+    artifact: agreedArtifact('Proposta planejada.'),
+  })
+})
+
+test('runTurn reopens planning with bounded human direction', async () => {
+  const ports = fakePorts()
+  const prompts: string[] = []
+  const feedbacks: Array<string | undefined> = []
+  let cycle = 0
+  ports.attachments.prompt = text => {
+    prompts.push(text)
+    return emptyPrompt()
+  }
+  ports.claude.runRound = async () => 'Estrutura inicial.'
+  ports.debate.run = async input => {
+    feedbacks.push(input.planningFeedback)
+    input.onArtifact(agreedArtifact(cycle++ === 0 ? 'Primeira proposta.' : 'Proposta corrigida.'))
+    return { outcome: 'reached', round: 1 }
+  }
+  let decision = 0
+  ports.elicitation.request = async () => {
+    decision += 1
+    return decision === 1
+      ? { choice: 'revise', text: 'direção humana '.repeat(1_000) }
+      : { choice: 'approve' }
+  }
+
+  const result = await runTurn(turnRequest({ mode: 'planning' }), ports)
+
+  assert.equal(result.outcome, 'success')
+  if (result.outcome === 'success') assert.deepEqual(result.artifact, agreedArtifact('Proposta corrigida.'))
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[1] ?? '', /HUMAN PLANNING FEEDBACK/)
+  assert.ok((prompts[1]?.length ?? Infinity) < 5_000)
+  assert.equal(feedbacks.length, 2)
+  assert.match(feedbacks[1] ?? '', /direção humana/)
+  assert.ok((feedbacks[1]?.length ?? Infinity) < 2_100)
+})
+
 test('runTurn gives the proof callback to the debate through the proof port', async () => {
   const ports = fakePorts()
   const proofs: string[] = []

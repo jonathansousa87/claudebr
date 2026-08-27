@@ -311,11 +311,12 @@ export type FileAttachment =
   | { name: string; mediaType: 'text/plain'; data: string }
 
 export type InteractionResponse = {
-  choice?: 'once' | 'session' | 'always' | 'deny'
+  choice?: 'once' | 'session' | 'always' | 'deny' | 'approve' | 'revise' | 'redirect'
   reason?: string
   answers?: Array<{ selected?: number[]; text?: string }>
   content?: Record<string, unknown> | null
   option?: number
+  text?: string
 }
 
 export type SessionHistoryBlock =

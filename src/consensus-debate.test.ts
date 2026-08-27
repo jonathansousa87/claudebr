@@ -272,3 +272,30 @@ test('treats preparation as round zero and grants the next investigation after i
   assert.match(bRounds[0]?.prompt ?? '', /src\/prepared\.ts/)
   assert.match(bRounds[1]?.prompt ?? '', /EVIDÊNCIA JÁ LEVANTADA/)
 })
+
+test('planning asks each participant once and lets the brain synthesize without consensus markers', async () => {
+  const { debate, rounds } = debateFixture()
+  const artifacts: unknown[] = []
+  const outputs = ['Análise do primeiro participante.', 'Análise do segundo participante.', 'Proposta sintetizada.']
+  debate.planning = true
+  debate.respondents = [
+    { runtime: 'claude', seat: 1, providerId: 'primary', modelId: 'a', access: 'repo', label: 'Participante A' },
+    { runtime: 'claude', seat: 2, providerId: 'primary', modelId: 'b', access: 'opinion', label: 'Participante B' },
+  ]
+  debate.onArtifact = artifact => artifacts.push(artifact)
+  debate.runClaudeRound = async (prompt, policy, overrides) => {
+    rounds.push({ prompt, policy, overrides })
+    return outputs[rounds.length - 1] ?? outputs.at(-1)!
+  }
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, { outcome: 'reached', round: 1 })
+  assert.equal(rounds.length, 3)
+  assert.doesNotMatch(rounds[0]?.prompt ?? '', /CONSENSO:/)
+  assert.doesNotMatch(rounds[1]?.prompt ?? '', /CONSENSO:/)
+  assert.doesNotMatch(rounds[2]?.prompt ?? '', /CONSENSO:/)
+  assert.match(rounds[2]?.prompt ?? '', /Análise do primeiro participante\./)
+  assert.match(rounds[2]?.prompt ?? '', /Análise do segundo participante\./)
+  assert.deepEqual(artifacts, [{ kind: 'agreed-plan', plan: 'Proposta sintetizada.' }])
+})

@@ -56,6 +56,7 @@ export const EVIDENCE_CHARS = 3_000
 const EVIDENCE_DETAIL_CHARS = 600
 const MAX_EVIDENCE_ENTRIES = 32
 const EVIDENCE_OMISSION_MARKER = '[…evidência omitida por limite de tamanho]'
+export const PLANNING_FEEDBACK_CHARS = 2_000
 const SUBSEQUENT_POSITION_CHARS = 2_000
 const MAX_SUBSEQUENT_POSITIONS = 3
 const REPOSITORY_READ_TOOLS = new Set([
@@ -460,6 +461,10 @@ export type ConsensusDebate = {
   respondents: DebateParticipant[]
   /** Read events collected while the Claude brain prepared its opening. */
   initialEvidence?: ConsensusToolUse[]
+  /** Switches the debate adapter to the one-shot planning flow. */
+  planning?: boolean
+  /** Human direction attached to a planning revision or redirection. */
+  planningFeedback?: string
   /** Reviewer pareceres from a previous cycle, loaded as context for a new debate. */
   reviewContext?: string
   /**
@@ -739,6 +744,84 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   const taskBlock = `${reviewContext}${instructions}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
   const hasRepositoryAccess = (voice: DebateParticipant): boolean => (voice.access ?? 'repo') === 'repo'
   let requestedInvestigator: DebateParticipant | undefined
+
+  if (debate.planning) {
+    const feedback = debate.planningFeedback?.trim()
+      ? `HUMAN PLANNING FEEDBACK:\n${clampText(debate.planningFeedback.trim(), PLANNING_FEEDBACK_CHARS)}\n\n`
+      : ''
+    const planningTaskBlock = `${reviewContext}${instructions}${feedback}ORIGINAL TASK:\n` +
+      `${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
+    const brainCanInvestigate = !brainPosition && hasRepositoryAccess(brain)
+    const investigator = respondents.find(hasRepositoryAccess)
+    for (const voice of voices) emitParticipantStatus(voice, 1, 'queued')
+
+    if (!brainPosition) {
+      const opening =
+        'Structure the technical problem and propose a complete solution for a planning review. ' +
+        'Inspect the project read-only if you have repository access. Do not implement anything and ' +
+        'do not write a consensus marker; this is analysis, not a vote.\n\n' +
+        `${planningTaskBlock}`
+      const openingResult = await speak(brain, opening, 1, { allowRepositoryTools: brainCanInvestigate })
+      brainPosition = extractConsensus(openingResult.text).text
+      emitParticipantStatus(brain, 1, 'done', {
+        evidence: Math.max(openingResult.evidence, initialEvidenceCount),
+      })
+      recordBrainPosition(brainPosition, 1)
+    } else {
+      emitParticipantStatus(brain, 1, 'done', { evidence: initialEvidenceCount })
+    }
+
+    const analyses: Array<{ participant: string; text: string }> = []
+    for (const respondent of respondents) {
+      const canInspectRepository = !brainCanInvestigate && respondent === investigator && hasRepositoryAccess(respondent)
+      const instruction = canInspectRepository
+        ? 'Analyze the structure and proposal below. Inspect the project read-only only to ground your analysis. ' +
+          'Do not implement, vote or write either consensus marker.'
+        : 'Analyze the structure and proposal below using only the text and evidence in this message. ' +
+          'You have no repository tools. Do not implement, vote or write either consensus marker.'
+      const spoken = await speak(
+        respondent,
+        `${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE FROM ${brain.label}:\n` +
+          `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
+        1,
+        { allowRepositoryTools: canInspectRepository },
+      )
+      const analysis = extractConsensus(spoken.text).text.trim()
+      emitParticipantStatus(respondent, 1, 'done', { evidence: spoken.evidence })
+      if (analysis) analyses.push({ participant: respondent.label, text: clampText(analysis, SUBSEQUENT_POSITION_CHARS) })
+    }
+
+    let proposal = brainPosition.trim()
+    if (respondents.length) {
+      const analysisBlock = analyses.length
+        ? analyses.map(analysis => `ANALYSIS FROM ${analysis.participant}:\n${analysis.text}`).join('\n\n')
+        : 'No participant analysis was returned.'
+      const synthesis =
+        'Synthesize the brain structure and the participant analyses into one actionable technical proposal. ' +
+        'Do not use tools, do not implement anything and do not write a consensus marker. ' +
+        'Return only the proposal, keeping concrete decisions, risks and validation steps.\n\n' +
+        `${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n` +
+        `${analysisBlock}`
+      const synthesized = await speak(brain, synthesis, 2, {
+        allowRepositoryTools: false,
+        policy: CONSENSUS_REVIEWER_POLICY,
+      })
+      emitParticipantStatus(brain, 2, 'done', { evidence: synthesized.evidence })
+      proposal = extractConsensus(synthesized.text).text.trim() || proposal
+    }
+
+    const boundedProposal = clampPosition(proposal, CODEX_POSITION_CHARS).trim()
+    if (!boundedProposal) return { outcome: 'impasse', rounds: 1 }
+    const validated = validatePlanBlock(boundedProposal)
+    const plan = validated.ok ? validated.plan : boundedProposal
+    const planEvent = { type: 'consensus_plan', plan, round: 1, model: debate.displayModel }
+    emit({ type: 'consensus', phase: 'reached', round: 1 })
+    emit(planEvent)
+    await appendHistory(planEvent, plan)
+    await appendHistory({ type: 'consensus', phase: 'reached', round: 1 })
+    debate.onArtifact?.({ kind: 'agreed-plan', plan })
+    return { outcome: 'reached', round: 1 }
+  }
 
   for (let round = 1; round <= maxRounds; round += 1) {
     const brainCanInvestigate = !brainPosition && hasRepositoryAccess(brain)
