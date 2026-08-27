@@ -54,7 +54,27 @@ const CODEX_POSITION_CHARS = 4_000
 const REVIEW_CONTEXT_CHARS = 3_000
 const SUBSEQUENT_POSITION_CHARS = 2_000
 const MAX_SUBSEQUENT_POSITIONS = 3
+const REPOSITORY_READ_TOOLS = new Set([
+  'read',
+  'grep',
+  'glob',
+  'readfile',
+  'read_file',
+  'fileread',
+  'file_read',
+  'search',
+  'filesearch',
+  'file_search',
+  'listdir',
+  'list_dir',
+  'listfiles',
+  'list_files',
+])
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
+
+function isRepositoryReadTool(name: string): boolean {
+  return REPOSITORY_READ_TOOLS.has(name.trim().toLowerCase())
+}
 
 /**
  * Prompt library cards, ahead of the task in every prompt that carries a
@@ -383,6 +403,7 @@ export type ConsensusDebate = {
     prompt: string,
     policy?: ClaudeConsensusPolicy,
     overrides?: { providerId?: string; modelId?: string; effort?: string },
+    onToolUse?: (toolName: string) => void,
   ) => Promise<string>
   emit: (event: StreamEvent) => void
   appendHistory: (event: Record<string, unknown>, text?: string) => Promise<void>
@@ -436,17 +457,20 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     state: 'queued' | 'running' | 'done',
     extra: Record<string, unknown> = {},
   ): void => {
+    const access = voice.access ?? 'repo'
     emit({
       type: 'participant_status',
       label: voice.label,
       runtime: voice.runtime,
-      access: voice.access ?? 'repo',
+      access,
       ...(voice.seat !== undefined ? { seat: voice.seat } : {}),
       ...(voice.providerId ? { providerId: voice.providerId } : {}),
       ...(voice.modelId ? { modelId: voice.modelId } : {}),
       ...(voice.effort ? { effort: voice.effort } : {}),
       round,
       state,
+      evidence: 0,
+      tokens: null,
       ...extra,
     })
   }
@@ -497,11 +521,20 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     voice: DebateParticipant,
     text: string,
     round: number,
-  ): Promise<string> => {
+  ): Promise<{ text: string; evidence: number }> => {
     // What this voice actually runs, not the turn's Codex default: a debate
     // whose respondente is another model would otherwise attribute its words
     // to the model the user never picked for that seat.
     const spokenModel = voice.modelId ?? debate.displayModel
+    let evidence = 0
+    const countedReadItems = new Set<string>()
+    const countReadTool = (name: string, itemId?: string): void => {
+      if (!isRepositoryReadTool(name)) return
+      const key = itemId || `${name}:${evidence}`
+      if (countedReadItems.has(key)) return
+      countedReadItems.add(key)
+      evidence += 1
+    }
     emitParticipantStatus(voice, round, 'running')
     emit({
       type: 'consensus',
@@ -512,12 +545,17 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     })
     if (voice.runtime === 'claude') {
       // The same override the reviewers already use: an arbitrary provider and
-      // model on an ephemeral, tool-less round.
-      return debate.runClaudeRound(text, CONSENSUS_REBUTTAL_POLICY, {
+      // model on an ephemeral round. An opinion seat gets no repository tools;
+      // a repo seat uses the read-only rebuttal policy.
+      const policy = (voice.access ?? 'repo') === 'opinion'
+        ? CONSENSUS_REVIEWER_POLICY
+        : CONSENSUS_REBUTTAL_POLICY
+      const spoken = await debate.runClaudeRound(text, policy, {
         ...(voice.providerId ? { providerId: voice.providerId } : {}),
         ...(voice.modelId ? { modelId: voice.modelId } : {}),
         ...(voice.effort ? { effort: voice.effort } : {}),
-      })
+      }, toolName => countReadTool(toolName))
+      return { text: spoken, evidence }
     }
     let reasoning = ''
     let rawReasoning = ''
@@ -528,6 +566,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         else reasoning += event.delta
         emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw, round })
       } else if (event.type === 'activity') {
+        if (event.lifecycle === 'completed') countReadTool(event.name, event.itemId)
         const activity = {
           type: 'codex_activity', name: event.name, details: toolSummary(event.details), round,
           itemId: event.itemId, lifecycle: event.lifecycle,
@@ -595,7 +634,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       emit(codexMessage)
       await appendHistory(codexMessage)
     }
-    return result.text
+    return { text: result.text, evidence }
   }
 
   const taskBlock = `${reviewContext}${instructions}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
@@ -607,8 +646,9 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         'Open the debate by presenting your initial technical position on the task: inspect the project ' +
         'read-only, propose a solution and name the points the other participants will have to ' +
         `confront.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
-      brainPosition = extractConsensus(await speak(brain, opening, round)).text
-      emitParticipantStatus(brain, round, 'done')
+      const openingResult = await speak(brain, opening, round)
+      brainPosition = extractConsensus(openingResult.text).text
+      emitParticipantStatus(brain, round, 'done', { evidence: openingResult.evidence })
       recordBrainPosition(brainPosition, round)
     } else if (round === 1) {
       // Claude's first position is prepared just before this function is
@@ -621,29 +661,35 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     // them. Consensus is unanimity: one objection and the plan goes back.
     const verdicts: Array<{ label: string; agreed?: boolean; text: string }> = []
     for (const respondent of respondents) {
+      const canInspectRepository = (respondent.access ?? 'repo') === 'repo'
       const instruction =
         round === 1
-          ? 'Talk technically with the plan\'s author: inspect the project read-only, confront the ' +
-            'position, name divergences with evidence and propose a common solution. ' +
+          ? canInspectRepository
+            ? 'Talk technically with the plan\'s author: inspect the project read-only, confront the ' +
+              'position, name divergences with evidence and propose a common solution. ' +
+              `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
+            : 'Judge the proposed plan from the text in this message, confront its premises, name ' +
+              'divergences and propose a common solution. You have no repository tools; do not ' +
+              'inspect files or claim evidence that is not in the message. ' +
             `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
           : 'Continue the debate from the new position below. Do not use tools and do not re-inspect ' +
             `the project. Name only the remaining changes and divergences.\n\n${RESPONDENTE_INSTRUCTION}`
-      const text = await speak(
+      const spoken = await speak(
         respondent,
         `${round === 1 ? taskBlock : ''}MOST RECENT POSITION FROM ${brain.label}:\n` +
           `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         round,
       )
-      const parsed = extractConsensus(text)
+      const parsed = extractConsensus(spoken.text)
       emitParticipantStatus(
         respondent,
         round,
         'done',
         parsed.agreed === true
-          ? { verdict: 'agreed', evidence: 0 }
+          ? { verdict: 'agreed', evidence: spoken.evidence }
           : parsed.agreed === false
-            ? { verdict: 'objected', evidence: 0 }
-            : { evidence: 0 },
+            ? { verdict: 'objected', evidence: spoken.evidence }
+            : { evidence: spoken.evidence },
       )
       verdicts.push({ label: respondent.label, agreed: parsed.agreed, text: parsed.text })
     }
@@ -716,9 +762,9 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         (groundingEvidence ? `\n\n${groundingEvidence}` : '')
       groundingEvidence = ''
       const revised = await speak(brain, revision, round + 1)
-      emitParticipantStatus(brain, round + 1, 'done')
-      recordBrainPosition(revised, round + 1)
-      brainPosition = extractConsensus(revised).text
+      emitParticipantStatus(brain, round + 1, 'done', { evidence: revised.evidence })
+      recordBrainPosition(revised.text, round + 1)
+      brainPosition = extractConsensus(revised.text).text
     }
   }
 

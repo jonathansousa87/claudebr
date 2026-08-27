@@ -157,7 +157,7 @@ Novos, definidos aqui e implementados no plano do backend:
   "state": "queued" | "running" | "done",
   "verdict": "agreed" | "objected",   // só em done, e só num respondente
   "evidence": 0,                       // leituras feitas; 0 para quem só opina
-  "tokens": 0 }
+  "tokens": null }                    // desconhecido quando o runtime não expõe uso por assento
 
 // B7 — troca de modelo por gatilho objetivo. Uma por escalonamento.
 { "type": "escalation",

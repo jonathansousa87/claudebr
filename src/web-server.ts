@@ -136,7 +136,6 @@ import {
 } from './turn-usage.js'
 import {
   CONSENSUS_IMPLEMENTATION_LIMITS,
-  CONSENSUS_PREPARATION_POLICY,
   CONSENSUS_REVIEWER_POLICY,
   isEffortLevel,
   resolveEffort,
@@ -1555,6 +1554,7 @@ export function createWebServer(config: WebConfig) {
               limits?: RoundLimits
               effort?: EffortLevel
             },
+            onToolUse?: (toolName: string) => void,
           ): Promise<string> => {
             // A reviewer is an ephemeral round against an arbitrary
             // provider/model of its own, never the active leg's: the override
@@ -1831,6 +1831,7 @@ export function createWebServer(config: WebConfig) {
                     )
                     roundPrinted = true
                   } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
+                    onToolUse?.(block.name)
                     const activity = { type: 'activity', toolName: block.name,
                       details: toolSummary(block.input), diff: editPreview(block.name, block.input) }
                     if (activity.diff) writesObserved += 1
@@ -2031,7 +2032,7 @@ export function createWebServer(config: WebConfig) {
                         label: codexSeatLabel,
                       }],
                 reviewContext,
-                runClaudeRound: (text, policy, overrides) =>
+                runClaudeRound: (text, policy, overrides, onToolUse) =>
                   runClaudeRound(
                     text,
                     policy,
@@ -2042,6 +2043,7 @@ export function createWebServer(config: WebConfig) {
                       ...(overrides?.modelId ? { modelId: overrides.modelId } : {}),
                       ...(isEffortLevel(overrides?.effort) ? { effort: overrides.effort } : {}),
                     },
+                    onToolUse,
                   ),
                 emit,
                 appendHistory: async event => {
