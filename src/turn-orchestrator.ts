@@ -32,6 +32,7 @@ import type {
 } from './workflow-sessions.js'
 import type { RoundUsage, TurnUsage } from './turn-usage.js'
 import type { ProviderId } from './role-models.js'
+import { platformSkillBlock, type PlatformSkill } from './platform-skills.js'
 import { composeTurnPrompt, consensusPreparationPrompt } from './web-protocol.js'
 import { CONSENSUS_PREPARATION_POLICY, PLANNING_FEEDBACK_CHARS } from './consensus-debate.js'
 import { clampText } from './workflow-sessions.js'
@@ -94,6 +95,8 @@ export type TurnRequest = {
   mode: TurnMode
   permissionMode: PermissionMode
   instructions: string[]
+  /** Server-resolved platform skills; only their declared stages consume them. */
+  skills?: PlatformSkill[]
   attachments: FileAttachment[]
   selection: TurnSelection
   leader: 'claude' | 'codex'
@@ -178,6 +181,7 @@ export type TurnDebatePort = {
   run(input: {
     claudePosition: string
     initialEvidence?: ConsensusToolUse[]
+    skills?: PlatformSkill[]
     planning?: boolean
     planningFeedback?: string
     reviewContext?: string
@@ -201,6 +205,7 @@ export type TurnImplementationResult = {
 export type TurnImplementationPort = {
   execute(input: {
     artifact: ImplementationArtifact
+    skills: PlatformSkill[]
   }): Promise<TurnImplementationResult>
 }
 
@@ -212,6 +217,7 @@ export type TurnReviewPort = {
   run(input: {
     artifact: ImplementationArtifact
     reviewers: TurnReviewer[]
+    skills: PlatformSkill[]
   }): Promise<TurnReviewResult[]>
 }
 
@@ -316,7 +322,11 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
     const feedback = planningFeedback?.trim()
       ? `HUMAN PLANNING FEEDBACK:\n${clampText(planningFeedback.trim(), PLANNING_FEEDBACK_CHARS)}\n\n`
       : ''
-    const text = `${request.handoffPrefix}${review}${feedback}${consensusPreparationPrompt(request.prompt, request.instructions)}`
+    const text = `${request.handoffPrefix}${review}${feedback}${consensusPreparationPrompt(
+      request.prompt,
+      request.instructions,
+      request.skills ?? [],
+    )}`
     preparationEvidence = []
     const onToolUse: ConsensusToolObserver = (name, detail, itemId) => {
       if (preparationEvidence.length >= 64) return
@@ -352,7 +362,10 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
   }
 
   const executeImplementation = async (nextArtifact: ImplementationArtifact): Promise<void> => {
-    const result = await ports.implementation.execute({ artifact: nextArtifact })
+    const result = await ports.implementation.execute({
+      artifact: nextArtifact,
+      skills: request.skills ?? [],
+    })
     implementationSessionId = result.sessionId
   }
 
@@ -378,7 +391,7 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
         ? await prepare()
         : await ports.claude.runRound(
             promptForClaude(
-              `${request.handoffPrefix}${composeTurnPrompt({
+              `${request.handoffPrefix}${platformSkillBlock(request.skills ?? [], 'research')}${composeTurnPrompt({
                 instructions: request.instructions,
                 task: request.prompt,
               })}`,
@@ -397,6 +410,7 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
           ...(planningRequested ? { planning: true } : {}),
           ...(planningFeedback ? { planningFeedback } : {}),
           ...(reviewContext ? { reviewContext } : {}),
+          ...(request.skills?.length ? { skills: request.skills } : {}),
           ...(request.fallback ? { fallback: request.fallback } : {}),
           ...(request.groundPlanProof ? { runProof: proof => ports.proof.run(proof) } : {}),
           ...(ports.persistence.writeContext
@@ -442,7 +456,11 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
         }
       } else if (debateResult.outcome === 'reached' && artifact) {
         if (request.reviewers.length) {
-          const reviews = await ports.review.run({ artifact, reviewers: request.reviewers })
+          const reviews = await ports.review.run({
+            artifact,
+            reviewers: request.reviewers,
+            skills: request.skills ?? [],
+          })
           const gate = await ports.elicitation.request({
             type: 'interaction',
             kind: 'review_decision',

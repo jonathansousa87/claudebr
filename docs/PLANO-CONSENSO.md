@@ -120,6 +120,14 @@ Campos novos:
 }
 ```
 
+`GET /api/skills` retorna `{ "skills": [...] }` com os metadados públicos
+`id`, `label`, `title`, `stage`, `stageLabel` e `description`. A instrução que
+cada skill entrega ao modelo permanece no catálogo confiável do servidor e não
+é aceita no corpo do turno. O envio pode selecionar no máximo oito IDs distintos;
+IDs desconhecidos ou itens que não sejam strings são rejeitados. Cada instrução
+é aplicada somente à etapa declarada (`research`, `planning`,
+`implementation`, `review` ou `investigation`).
+
 Regra de compatibilidade: `mode: "chat"` equivale ao `consensus: false` de hoje;
 `mode: "consensus"` equivale ao `consensus: true`. Enquanto o servidor não
 entender `mode`, a interface **também** envia `consensus` com o valor equivalente.

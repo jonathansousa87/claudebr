@@ -22,6 +22,7 @@ import {
 } from './web-protocol.js'
 import { clampText, isSensitivePath, redactSecrets, type ContextEntryDraft } from './workflow-sessions.js'
 import type { TaskRoundUsage } from './task-telemetry.js'
+import { platformSkillBlock, type PlatformSkill } from './platform-skills.js'
 
 export {
   PLAN_BLOCK_REQUIREMENT,
@@ -445,6 +446,8 @@ export type ConsensusDebate = {
   prompt: string
   /** Prompt library cards selected for this turn, ahead of the task in every round. */
   instructions?: string[]
+  /** Trusted platform skills, resolved by ID before orchestration starts. */
+  skills?: PlatformSkill[]
   /** Claude's opening position, produced before Codex joins. Only used when Claude leads. */
   claudePosition: string
   runClaudeRound: (
@@ -803,7 +806,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     return { text: result.text, evidence }
   }
 
-  const taskBlock = `${reviewContext}${instructions}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
+  const taskBlock = `${reviewContext}${instructions}${platformSkillBlock(debate.skills ?? [], 'planning')}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
   const hasRepositoryAccess = (voice: DebateParticipant): boolean => (voice.access ?? 'repo') === 'repo'
   let requestedInvestigator: DebateParticipant | undefined
 
@@ -811,7 +814,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     const feedback = debate.planningFeedback?.trim()
       ? `HUMAN PLANNING FEEDBACK:\n${clampText(debate.planningFeedback.trim(), PLANNING_FEEDBACK_CHARS)}\n\n`
       : ''
-    const planningTaskBlock = `${reviewContext}${instructions}${feedback}ORIGINAL TASK:\n` +
+    const planningTaskBlock = `${reviewContext}${instructions}${platformSkillBlock(debate.skills ?? [], 'planning')}${feedback}ORIGINAL TASK:\n` +
       `${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
     const brainCanInvestigate = !brainPosition && hasRepositoryAccess(activeBrain)
     const investigator = respondents.find(hasRepositoryAccess)
@@ -822,7 +825,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         'Structure the technical problem and propose a complete solution for a planning review. ' +
         'Inspect the project read-only if you have repository access. Do not implement anything and ' +
         'do not write a consensus marker; this is analysis, not a vote.\n\n' +
-        `${planningTaskBlock}`
+        `${platformSkillBlock(debate.skills ?? [], 'research')}${brainCanInvestigate ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${planningTaskBlock}`
       const openingResult = await speak(activeBrain, opening, 1, { allowRepositoryTools: brainCanInvestigate })
       brainPosition = extractConsensus(openingResult.text).text
       emitParticipantStatus(activeBrain, 1, 'done', {
@@ -843,7 +846,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
           'You have no repository tools. Do not implement, vote or write either consensus marker.'
       const spoken = await speak(
         respondent,
-        `${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE FROM ${activeBrain.label}:\n` +
+        `${canInspectRepository ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE FROM ${activeBrain.label}:\n` +
         `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         1,
         { allowRepositoryTools: canInspectRepository },
@@ -907,7 +910,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       const opening =
         'Open the debate by presenting your initial technical position on the task: inspect the project ' +
         'read-only, propose a solution and name the points the other participants will have to ' +
-        `confront.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
+        `confront.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${platformSkillBlock(debate.skills ?? [], 'research')}${brainCanInvestigate ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${taskBlock}`
       const openingResult = await speak(activeBrain, opening, round, { allowRepositoryTools: brainCanInvestigate })
       brainPosition = extractConsensus(openingResult.text).text
       emitParticipantStatus(activeBrain, round, 'done', {
@@ -947,7 +950,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
               `divergences.\n\n${RESPONDENTE_INSTRUCTION}`
       const spoken = await speak(
         respondent,
-        `${round === 1 ? taskBlock : ''}${evidenceBlock()}MOST RECENT POSITION FROM ${activeBrain.label}:\n` +
+        `${round === 1 ? taskBlock : ''}${canInspectRepository ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${evidenceBlock()}MOST RECENT POSITION FROM ${activeBrain.label}:\n` +
           `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         round,
         { allowRepositoryTools: canInspectRepository },

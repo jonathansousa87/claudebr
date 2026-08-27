@@ -9,6 +9,21 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import type { CodexModelInfo } from './codex-app-server.js'
 import type { TranslationCache } from './translation-cache.js'
+import { platformSkillBlock, type PlatformSkill } from './platform-skills.js'
+
+export {
+  MAX_PLATFORM_SKILLS,
+  PLATFORM_SKILLS,
+  PLATFORM_SKILL_STAGES,
+  parseSkills,
+  platformSkillBlock,
+  publicPlatformSkills,
+  resolvePlatformSkills,
+  skillsForStage,
+  type PlatformSkill,
+  type PlatformSkillStage,
+  type PublicPlatformSkill,
+} from './platform-skills.js'
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_PDF_BYTES = 20 * 1024 * 1024
@@ -134,13 +149,17 @@ export function composeTurnPrompt(input: { instructions: string[]; task: string 
   return block ? `${block}TAREFA DO USUÁRIO:\n${input.task}` : input.task
 }
 
-export function consensusPreparationPrompt(prompt: string, instructions: string[] = []): string {
+export function consensusPreparationPrompt(
+  prompt: string,
+  instructions: string[] = [],
+  skills: readonly PlatformSkill[] = [],
+): string {
   return 'Before running or completing the task, form a complete technical position to debate with ' +
     'Codex. Investigate the project with whatever read tools you need, but do not edit files at this ' +
     'stage. Do not run or invoke the `codex` command, the Codex CLI or the app-server through tools: the ' +
     'orchestrator will start Codex automatically once your position is ready. Spell out the proposed ' +
     `solution, risks, evidence and validations. Answer in English.\n\n${PLAN_BLOCK_REQUIREMENT}` +
-    `\n\n${instructionsBlock(instructions)}TAREFA DO USUÁRIO:\n${prompt}`
+    `\n\n${instructionsBlock(instructions)}${platformSkillBlock(skills, 'research')}TAREFA DO USUÁRIO:\n${prompt}`
 }
 
 /** `/compact`, `/clear`… are handled locally by Claude Code, never by the model. */

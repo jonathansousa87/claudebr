@@ -131,6 +131,13 @@ import {
   type TurnMode,
 } from './web-protocol.js'
 import {
+  parseSkills,
+  platformSkillBlock,
+  publicPlatformSkills,
+  resolvePlatformSkills,
+  type PlatformSkill,
+} from './platform-skills.js'
+import {
   formatRoundUsage,
   formatTurnUsage,
   formatUsd,
@@ -792,6 +799,10 @@ export function createWebServer(config: WebConfig) {
         })
         return
       }
+      if (request.method === 'GET' && url.pathname === '/api/skills') {
+        sendJson(response, 200, { skills: publicPlatformSkills() })
+        return
+      }
       if (request.method === 'GET' && url.pathname === '/api/providers/models') {
         sendJson(response, 200, await refreshModelCatalog())
         return
@@ -1211,6 +1222,15 @@ export function createWebServer(config: WebConfig) {
         // Instruction cards are the prompt library's fixed English text: they
         // never enter translation, and a slash command ignores them entirely.
         const instructionCards = isSlashCommand(rawPrompt) ? [] : parseInstructions(body.instructions)
+        let selectedSkills: PlatformSkill[]
+        try {
+          selectedSkills = isSlashCommand(rawPrompt)
+            ? []
+            : resolvePlatformSkills(parseSkills(body.skills))
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
         let attachments: FileAttachment[]
         try {
           attachments = parseAttachments(body.attachments ?? body.images)
@@ -2135,6 +2155,7 @@ export function createWebServer(config: WebConfig) {
                 sessionId: active.record.conversationId,
                 prompt,
                 instructions: instructionTexts,
+                skills: selectedSkills,
                 claudePosition,
                 ...(initialEvidence?.length ? { initialEvidence } : {}),
                 ...(planningMode ? { planning: true } : {}),
@@ -2212,6 +2233,7 @@ export function createWebServer(config: WebConfig) {
             // implementer as an explicit, reserved block — never through the
             // handoff budget, which may have omitted older content.
             const implementationPrompt = (artifact: ImplementationArtifact): string => {
+              const implementationSkills = platformSkillBlock(selectedSkills, 'implementation')
               const planBlock =
                 artifact.kind === 'agreed-plan'
                   ? `AGREED PLAN:\n${artifact.plan}`
@@ -2227,7 +2249,7 @@ export function createWebServer(config: WebConfig) {
               const proof =
                 artifact.kind === 'agreed-plan' ? planProofOf(artifact.plan) : undefined
               return (
-                `${planBlock}\n\n` +
+                `${implementationSkills}${planBlock}\n\n` +
                 'Carry on with the implementation as the plan above states, without repeating analysis ' +
                 'already made. Inspect only what you need, preserve unrelated behaviour and run the tests ' +
                 'and npm run check before concluding.' +
@@ -2256,9 +2278,11 @@ export function createWebServer(config: WebConfig) {
              * reviewer at the working tree and at that proof.
              */
             const implementationReviewPrompt = (artifact: ImplementationArtifact): string => {
+              const reviewSkills = platformSkillBlock(selectedSkills, 'review')
               const proof = planProofOf(artifact.plan)
               return [
                 'Uma implementação acabou de ser feita neste repositório. Revise o resultado, não o plano.',
+                ...(reviewSkills ? [reviewSkills.trim()] : []),
                 'Comece por `git status --porcelain` e `git diff` (e `git diff --staged`, se houver) para ver ' +
                   'exatamente o que mudou. Leia o código ao redor do que mudou, não só o diff.',
                 artifact.kind === 'agreed-plan'
@@ -2291,6 +2315,7 @@ export function createWebServer(config: WebConfig) {
                 parecer: string
               }>
             > => {
+              const reviewSkills = platformSkillBlock(selectedSkills, 'review')
               const results: Array<{
                 index: number
                 providerId: ProviderId
@@ -2317,6 +2342,7 @@ export function createWebServer(config: WebConfig) {
                   [
                     'Review the plan below with a senior engineer\'s eye. Point out concrete flaws, risks ' +
                       'and gaps; if it is sound, say it is sound and why. Do not rewrite the plan.',
+                    ...(reviewSkills ? [reviewSkills.trim()] : []),
                     `ORIGINAL USER TASK:\n${clampText(prompt, 2_000)}`,
                     artifact?.kind === 'unagreed-draft'
                       ? `UNAGREED DRAFT — round ${artifact.roundOfOrigin}:\n${artifact.plan}`
@@ -2700,6 +2726,7 @@ export function createWebServer(config: WebConfig) {
               mode,
               permissionMode: requestedPermissionMode,
               instructions: instructionTexts,
+              skills: selectedSkills,
               attachments,
               selection,
               leader,
