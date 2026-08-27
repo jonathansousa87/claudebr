@@ -298,3 +298,45 @@ test('counts a Codex round as unpriced while keeping its token aggregate null', 
     await running.close()
   }
 })
+
+test('rejects a fallback that crosses the brain runtime before starting a turn', async () => {
+  const running = await withTelemetryServer(queryWithPlan, codexAvailable)
+  try {
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const state = await fetch(`${running.origin}/api/codex`).then(response => response.json()) as { status: string }
+      if (state.status !== 'checking') break
+      await new Promise(resolve => setImmediate(resolve))
+    }
+
+    const claudeToCodex = await fetch(`${running.origin}/api/turn`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Faça a tarefa.',
+        mode: 'consensus',
+        providerId: 'primary',
+        modelId: 'opus',
+        fallback: { providerId: 'codex', modelId: 'codex-model' },
+      }),
+    })
+    assert.equal(claudeToCodex.status, 400)
+    assert.match(String((await claudeToCodex.json() as { error?: string }).error), /mesmo runtime/i)
+
+    const codexToClaude = await fetch(`${running.origin}/api/turn`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        prompt: 'Faça a tarefa.',
+        mode: 'consensus',
+        providerId: 'codex',
+        modelId: 'codex-model',
+        codexModel: 'codex-model',
+        fallback: { providerId: 'primary', modelId: 'opus' },
+      }),
+    })
+    assert.equal(codexToClaude.status, 400)
+    assert.match(String((await codexToClaude.json() as { error?: string }).error), /mesmo runtime/i)
+  } finally {
+    await running.close()
+  }
+})

@@ -427,6 +427,16 @@ export type PlanProofRun =
   | { state: 'passed'; output: string }
   | { state: 'inconclusive'; reason: string }
 
+export type EscalationTrigger = 'divergence' | 'proof_refuted' | 'invalid_plan'
+
+export type EscalationEvent = {
+  type: 'escalation'
+  trigger: EscalationTrigger
+  round: number
+  from: string
+  to: string
+}
+
 export type ConsensusDebate = {
   codex: ConsensusCodexClient
   cache: TranslationCache
@@ -449,6 +459,13 @@ export type ConsensusDebate = {
   onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>
   /** Called once for every completed Codex turn; the current protocol exposes no usage. */
   onRoundUsage?: (usage: TaskRoundUsage) => void
+  /** Optional same-runtime brain used only after an objective escalation. */
+  fallback?: DebateParticipant
+  /** Consecutive invalid-plan count carried by a reopened debate cycle. */
+  initialInvalidPlanStreak?: number
+  /** Lets the turn keep the one-escalation state across reopened cycles. */
+  onEscalation?: (participant: DebateParticipant, event: EscalationEvent) => void
+  onPlanValidation?: (valid: boolean, round: number, consecutiveInvalid: number) => void
   requestElicitation: (event: StreamEvent) => Promise<InteractionResponse>
   signal?: AbortSignal
   model?: string
@@ -493,12 +510,14 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   const { codex, cache, sessionId, prompt, emit, appendHistory } = debate
   const maxRounds = debate.maxRounds ?? MAX_CONSENSUS_ROUNDS
   const brain = debate.brain
+  if (debate.fallback && debate.fallback.runtime !== brain.runtime) {
+    throw new Error('O fallback precisa usar o mesmo runtime do cérebro.')
+  }
   const respondents = debate.respondents.length ? debate.respondents : []
   const instructions = instructionsBlock(debate.instructions ?? [])
   const reviewContext = debate.reviewContext
     ? `REVIEWER OPINIONS:\n${clampText(debate.reviewContext, REVIEW_CONTEXT_CHARS)}\n\n`
     : ''
-  const voices = [brain, ...respondents]
   type StoredEvidence = {
     round: number
     seat?: number
@@ -573,6 +592,34 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     })
   }
 
+  let activeBrain = brain
+  let escalationUsed = false
+  let invalidPlanStreak = Math.max(0, debate.initialInvalidPlanStreak ?? 0)
+  let queuedBrainRound: number | undefined
+  const allVoices = (): DebateParticipant[] => [activeBrain, ...respondents]
+  const activateEscalation = (trigger: EscalationTrigger, round: number): void => {
+    if (!debate.fallback || escalationUsed) return
+    const from = activeBrain
+    const next = {
+      ...debate.fallback,
+      seat: from.seat ?? 0,
+      access: debate.fallback.access ?? from.access ?? 'repo',
+    }
+    escalationUsed = true
+    activeBrain = next
+    queuedBrainRound = round + 1
+    const event: EscalationEvent = {
+      type: 'escalation',
+      trigger,
+      round,
+      from: from.label,
+      to: next.label,
+    }
+    emit(event)
+    debate.onEscalation?.(next, event)
+    emitParticipantStatus(next, round + 1, 'queued')
+  }
+
   // The brain's opening. A Claude brain prepared it before the debate started;
   // a Codex brain has to speak first to produce one.
   let brainPosition = brain.runtime === 'claude' ? debate.claudePosition : ''
@@ -607,7 +654,12 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     reachedConsensus = true
     reachedRound = round
     emit({ type: 'consensus', phase: 'reached', round })
-    const planEvent = { type: 'consensus_plan', plan, round, model: debate.displayModel }
+    const planEvent = {
+      type: 'consensus_plan',
+      plan,
+      round,
+      model: activeBrain.modelId ?? debate.displayModel,
+    }
     emit(planEvent)
     await appendHistory(planEvent, plan)
     await appendHistory({ type: 'consensus', phase: 'reached', round })
@@ -761,9 +813,9 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       : ''
     const planningTaskBlock = `${reviewContext}${instructions}${feedback}ORIGINAL TASK:\n` +
       `${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
-    const brainCanInvestigate = !brainPosition && hasRepositoryAccess(brain)
+    const brainCanInvestigate = !brainPosition && hasRepositoryAccess(activeBrain)
     const investigator = respondents.find(hasRepositoryAccess)
-    for (const voice of voices) emitParticipantStatus(voice, 1, 'queued')
+    for (const voice of allVoices()) emitParticipantStatus(voice, 1, 'queued')
 
     if (!brainPosition) {
       const opening =
@@ -771,14 +823,14 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         'Inspect the project read-only if you have repository access. Do not implement anything and ' +
         'do not write a consensus marker; this is analysis, not a vote.\n\n' +
         `${planningTaskBlock}`
-      const openingResult = await speak(brain, opening, 1, { allowRepositoryTools: brainCanInvestigate })
+      const openingResult = await speak(activeBrain, opening, 1, { allowRepositoryTools: brainCanInvestigate })
       brainPosition = extractConsensus(openingResult.text).text
-      emitParticipantStatus(brain, 1, 'done', {
+      emitParticipantStatus(activeBrain, 1, 'done', {
         evidence: Math.max(openingResult.evidence, initialEvidenceCount),
       })
       recordBrainPosition(brainPosition, 1)
     } else {
-      emitParticipantStatus(brain, 1, 'done', { evidence: initialEvidenceCount })
+      emitParticipantStatus(activeBrain, 1, 'done', { evidence: initialEvidenceCount })
     }
 
     const analyses: Array<{ participant: string; text: string }> = []
@@ -791,8 +843,8 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
           'You have no repository tools. Do not implement, vote or write either consensus marker.'
       const spoken = await speak(
         respondent,
-        `${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE FROM ${brain.label}:\n` +
-          `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
+        `${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE FROM ${activeBrain.label}:\n` +
+        `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         1,
         { allowRepositoryTools: canInspectRepository },
       )
@@ -812,18 +864,17 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         'Return only the proposal, keeping concrete decisions, risks and validation steps.\n\n' +
         `${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n` +
         `${analysisBlock}`
-      const synthesized = await speak(brain, synthesis, 2, {
+      const synthesized = await speak(activeBrain, synthesis, 2, {
         allowRepositoryTools: false,
         policy: CONSENSUS_REVIEWER_POLICY,
       })
-      emitParticipantStatus(brain, 2, 'done', { evidence: synthesized.evidence })
+      emitParticipantStatus(activeBrain, 2, 'done', { evidence: synthesized.evidence })
       proposal = extractConsensus(synthesized.text).text.trim() || proposal
     }
 
     const boundedProposal = clampPosition(proposal, CODEX_POSITION_CHARS).trim()
     if (!boundedProposal) return { outcome: 'impasse', rounds: 1 }
-    const validated = validatePlanBlock(boundedProposal)
-    const plan = validated.ok ? validated.plan : boundedProposal
+    const plan = boundedProposal
     const planEvent = { type: 'consensus_plan', plan, round: 1, model: debate.displayModel }
     emit({ type: 'consensus', phase: 'reached', round: 1 })
     emit(planEvent)
@@ -834,7 +885,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   }
 
   for (let round = 1; round <= maxRounds; round += 1) {
-    const brainCanInvestigate = !brainPosition && hasRepositoryAccess(brain)
+    const brainCanInvestigate = !brainPosition && hasRepositoryAccess(activeBrain)
     // A fresh read is paid for once per exchange. A later investigation is
     // earned only by an explicit insufficiency marker from the prior round.
     const defaultInvestigator = round === 1
@@ -848,15 +899,18 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       ? requestedInvestigator
       : defaultInvestigator
     requestedInvestigator = undefined
-    for (const voice of voices) emitParticipantStatus(voice, round, 'queued')
+    for (const voice of allVoices()) {
+      if (voice === activeBrain && queuedBrainRound === round) continue
+      emitParticipantStatus(voice, round, 'queued')
+    }
     if (!brainPosition) {
       const opening =
         'Open the debate by presenting your initial technical position on the task: inspect the project ' +
         'read-only, propose a solution and name the points the other participants will have to ' +
         `confront.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
-      const openingResult = await speak(brain, opening, round, { allowRepositoryTools: brainCanInvestigate })
+      const openingResult = await speak(activeBrain, opening, round, { allowRepositoryTools: brainCanInvestigate })
       brainPosition = extractConsensus(openingResult.text).text
-      emitParticipantStatus(brain, round, 'done', {
+      emitParticipantStatus(activeBrain, round, 'done', {
         evidence: Math.max(openingResult.evidence, initialEvidenceCount),
       })
       recordBrainPosition(brainPosition, round)
@@ -864,7 +918,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       // Claude's first position is prepared just before this function is
       // called, so the debate receives the same terminal state even though
       // its `speak()` happened in the HTTP orchestrator.
-      emitParticipantStatus(brain, round, 'done', { evidence: initialEvidenceCount })
+      emitParticipantStatus(activeBrain, round, 'done', { evidence: initialEvidenceCount })
     }
 
     // Every respondent answers the same position, in the order the user picked
@@ -893,7 +947,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
               `divergences.\n\n${RESPONDENTE_INSTRUCTION}`
       const spoken = await speak(
         respondent,
-        `${round === 1 ? taskBlock : ''}${evidenceBlock()}MOST RECENT POSITION FROM ${brain.label}:\n` +
+        `${round === 1 ? taskBlock : ''}${evidenceBlock()}MOST RECENT POSITION FROM ${activeBrain.label}:\n` +
           `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         round,
         { allowRepositoryTools: canInspectRepository },
@@ -919,6 +973,8 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     if (verdicts.length && verdicts.every(verdict => verdict.agreed === true)) {
       const validated = validatePlanBlock(brainPosition)
       if (validated.ok) {
+        invalidPlanStreak = 0
+        debate.onPlanValidation?.(true, round, invalidPlanStreak)
         const grounding = debate.runPlanProof
           ? await debate.runPlanProof(validated.proof)
           : undefined
@@ -938,6 +994,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
             kind: 'refuted',
             text: `Plano refutado pela prova ${validated.proof}: ${validated.plan}`,
           }])
+          activateEscalation('proof_refuted', round)
           groundingEvidence =
             `EXECUTED PROOF — the plan states this check fails today. It was run, and it passes:\n` +
             `$ ${validated.proof}\nexit 0\n${clampText(grounding.output, PROOF_OUTPUT_CHARS)}\n\n` +
@@ -964,16 +1021,25 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
           break
         }
       } else {
+        invalidPlanStreak += 1
+        debate.onPlanValidation?.(false, round, invalidPlanStreak)
         emit({
           type: 'consensus', phase: 'plan_invalid', reason: validated.reason, round,
           message:
-            `Os participantes aceitaram a posição de ${brain.label}, mas ` +
+            `Os participantes aceitaram a posição de ${activeBrain.label}, mas ` +
             (validated.reason === 'unproven'
               ? `o plano não nomeia a verificação que o prova: falta a linha ${PLAN_PROOF_MARKER}`
               : 'ela não contém um bloco <plano-acordado> válido') +
             '. O consenso não fecha; o plano é revisado.',
         })
+        if (invalidPlanStreak >= 2) activateEscalation('invalid_plan', round)
       }
+    } else {
+      invalidPlanStreak = 0
+    }
+
+    if (round === 3 && verdicts.length && !verdicts.every(verdict => verdict.agreed === true)) {
+      activateEscalation('divergence', round)
     }
 
     if (round < maxRounds) {
@@ -984,10 +1050,10 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         'Revise your position concisely, without using tools. Answer only with decisions, remaining ' +
         'divergences, evidence already available and the updated plan.\n\n' +
         `${PLAN_BLOCK_REQUIREMENT}\n\n${evidenceBlock()}${taskBlock}` +
-        `YOUR PREVIOUS POSITION:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}` +
+        `YOUR PREVIOUS POSITION FROM ${activeBrain.label}:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}` +
         (groundingEvidence ? `\n\n${groundingEvidence}` : '')
       groundingEvidence = ''
-      const revised = await speak(brain, revision, round + 1, {
+      const revised = await speak(activeBrain, revision, round + 1, {
         allowRepositoryTools: false,
         // The legacy server contract and its protected coverage identify the
         // brain's revision as a rebuttal round. The prompt still forbids a
@@ -995,7 +1061,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         // the shared pool.
         policy: CONSENSUS_REBUTTAL_POLICY,
       })
-      emitParticipantStatus(brain, round + 1, 'done', { evidence: revised.evidence })
+      emitParticipantStatus(activeBrain, round + 1, 'done', { evidence: revised.evidence })
       recordBrainPosition(revised.text, round + 1)
       brainPosition = extractConsensus(revised.text).text
     }

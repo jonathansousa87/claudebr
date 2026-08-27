@@ -104,6 +104,7 @@ import {
   isSlashCommand,
   normalizeMode,
   parseAttachments,
+  parseFallback,
   parseInstructions,
   parseParticipants,
   parseReviewers,
@@ -173,6 +174,7 @@ export {
   isSlashCommand,
   parseAttachments,
   parseImageAttachments,
+  parseFallback,
   parseInstructions,
   permissionPresentation,
   permissionRules,
@@ -1330,6 +1332,53 @@ export function createWebServer(config: WebConfig) {
         // catalog. They only run after consensus, and only when the user
         // actually picked a model: an empty list means no review at all.
         const leader: 'claude' | 'codex' = codexOpens ? 'codex' : 'claude'
+        const brainRuntime: 'claude' | 'codex' =
+          !isSlashCommand(rawPrompt) && mode !== 'chat' && codexOpens && codexState.available
+            ? 'codex'
+            : 'claude'
+        let fallback: DebateParticipant | undefined
+        try {
+          const parsed = parseFallback(body.fallback)
+          if (parsed) {
+            const fallbackRuntime = parsed.providerId === 'codex' ? 'codex' : 'claude'
+            if (fallbackRuntime !== brainRuntime) {
+              throw new Error('O fallback precisa usar o mesmo runtime do cérebro.')
+            }
+            if (fallbackRuntime === 'codex') {
+              const model = requestedCodexModel(parsed.modelId, codexModels)
+              if (!model) throw new Error('Modelo de fallback do Codex inválido.')
+              if (parsed.effort && !CODEX_EFFORTS.has(parsed.effort)) {
+                throw new Error('Esforço de fallback do Codex inválido.')
+              }
+              fallback = {
+                runtime: 'codex',
+                providerId: 'codex',
+                seat: 0,
+                modelId: model,
+                ...(parsed.effort ? { effort: parsed.effort } : {}),
+                access: 'repo',
+                label: codexModels.find(entry => entry.id === model)?.displayName ?? model,
+              }
+            } else {
+              const option = resolveProviderModelSelection(catalog, parsed)
+              if (parsed.effort && !isEffortLevel(parsed.effort)) {
+                throw new Error('Esforço de fallback Claude inválido.')
+              }
+              fallback = {
+                runtime: 'claude',
+                providerId: option.providerId,
+                seat: 0,
+                modelId: option.modelId,
+                ...(parsed.effort ? { effort: parsed.effort } : {}),
+                access: 'repo',
+                label: option.label,
+              }
+            }
+          }
+        } catch (error) {
+          sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
+          return
+        }
         // Who debates with the brain, from the same unified list the brain came
         // from. The Codex is one option among them, not a channel of its own.
         const respondents: DebateParticipant[] = []
@@ -1425,6 +1474,9 @@ export function createWebServer(config: WebConfig) {
             if (respondent.runtime === 'claude') {
               assertProviderProfileReady(statuses[respondent.providerId as ProviderId])
             }
+          }
+          if (fallback?.runtime === 'claude') {
+            assertProviderProfileReady(statuses[fallback.providerId as ProviderId])
           }
         } catch (error) {
           sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
@@ -2047,14 +2099,37 @@ export function createWebServer(config: WebConfig) {
             // The debate follows the active leg, and is keyed by the logical
             // conversation so the Codex thread survives a provider switch.
             let settledArtifact: ImplementationArtifact | undefined
+            let escalatedBrain: DebateParticipant | undefined
+            let escalationUsed = false
+            let invalidPlanStreak = 0
+            const defaultBrain: DebateParticipant = codexLeads
+              ? {
+                  runtime: 'codex',
+                  providerId: 'codex',
+                  seat: 0,
+                  access: 'repo',
+                  ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
+                  ...(requestedCodexEffort ? { effort: requestedCodexEffort } : {}),
+                  label: codexSeatLabel,
+                }
+              : {
+                  runtime: 'claude',
+                  seat: 0,
+                  providerId: selection.providerId,
+                  access: 'repo',
+                  ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                  ...(requestedEffort ? { effort: requestedEffort } : {}),
+                  label: selection.label,
+                }
             const runDebateCycle = (
               reviewContext?: string,
               runPlanProof?: (proof: string) => Promise<PlanProofRun>,
               initialEvidence?: ConsensusToolUse[],
               planningFeedback?: string,
               onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>,
-            ) =>
-              runConsensusDebate({
+            ) => {
+              const brain = escalatedBrain ?? defaultBrain
+              return runConsensusDebate({
                 codex,
                 cache: translationCache,
                 sessionId: active.record.conversationId,
@@ -2066,25 +2141,7 @@ export function createWebServer(config: WebConfig) {
                 ...(planningFeedback ? { planningFeedback } : {}),
                 ...(onContextEntries ? { onContextEntries } : {}),
                 onRoundUsage: usage => taskUsage.record(usage),
-                brain: codexLeads
-                  ? {
-                      runtime: 'codex',
-                      providerId: 'codex',
-                      seat: 0,
-                      access: 'repo',
-                      ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
-                      ...(requestedCodexEffort ? { effort: requestedCodexEffort } : {}),
-                      label: codexSeatLabel,
-                    }
-                  : {
-                      runtime: 'claude',
-                      seat: 0,
-                      providerId: selection.providerId,
-                      access: 'repo',
-                      ...(selection.modelId ? { modelId: selection.modelId } : {}),
-                      ...(requestedEffort ? { effort: requestedEffort } : {}),
-                      label: selection.label,
-                    },
+                brain,
                 respondents: respondents.length
                   ? respondents
                   : planningMode
@@ -2112,6 +2169,15 @@ export function createWebServer(config: WebConfig) {
                         label: codexSeatLabel,
                       }],
                 reviewContext,
+                ...(fallback && !escalationUsed ? { fallback } : {}),
+                initialInvalidPlanStreak: invalidPlanStreak,
+                onEscalation: participant => {
+                  escalatedBrain = participant
+                  escalationUsed = true
+                },
+                onPlanValidation: (_valid, _round, consecutiveInvalid) => {
+                  invalidPlanStreak = consecutiveInvalid
+                },
                 runClaudeRound: (text, policy, overrides, onToolUse) =>
                   runClaudeRound(
                     text,
@@ -2141,6 +2207,7 @@ export function createWebServer(config: WebConfig) {
                 },
                 ...(runPlanProof ? { runPlanProof } : {}),
               })
+            }
             // The agreed plan (or the non-consensus draft) reaches the
             // implementer as an explicit, reserved block — never through the
             // handoff budget, which may have omitted older content.
@@ -2646,6 +2713,7 @@ export function createWebServer(config: WebConfig) {
               slashCommand: isSlashCommand(rawPrompt),
               handoffPrefix: consensusContextPrefix,
               participants: respondents,
+              ...(fallback ? { fallback } : {}),
               reviewers,
               ...(implementationReviewer ? { implementationReviewer } : {}),
               groundPlanProof,

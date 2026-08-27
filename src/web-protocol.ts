@@ -188,6 +188,9 @@ export type ParticipantSelection = ReviewerSelection & {
   access: 'opinion' | 'repo'
 }
 
+/** Optional model tuple used only when an objective escalation is triggered. */
+export type FallbackSelection = ReviewerSelection
+
 const MAX_REVIEWERS = 2
 const MAX_PARTICIPANTS = 4
 
@@ -232,6 +235,36 @@ export function parseReviewers(value: unknown): ReviewerSelection[] {
     reviewers.push(reviewer)
   }
   return reviewers
+}
+
+/**
+ * Parses the fallback independently from participants and reviewers. The
+ * server resolves its runtime, catalog identity and effort vocabulary after
+ * this shape check, so an omitted fallback remains a deliberate no-fallback
+ * choice and a malformed one cannot disappear silently.
+ */
+export function parseFallback(value: unknown): FallbackSelection | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Fallback inválido.')
+  }
+  const candidate = value as { providerId?: unknown; modelId?: unknown; effort?: unknown }
+  if (typeof candidate.providerId !== 'string' || !candidate.providerId.trim()) {
+    throw new Error('Fallback sem provedor.')
+  }
+  if (typeof candidate.modelId !== 'string' || !candidate.modelId.trim()) {
+    throw new Error('Fallback sem modelo.')
+  }
+  if (candidate.effort !== undefined && typeof candidate.effort !== 'string') {
+    throw new Error('Esforço do fallback inválido.')
+  }
+  return {
+    providerId: candidate.providerId.trim(),
+    modelId: candidate.modelId.trim(),
+    ...(typeof candidate.effort === 'string' && candidate.effort.trim()
+      ? { effort: candidate.effort.trim() }
+      : {}),
+  }
 }
 
 /**

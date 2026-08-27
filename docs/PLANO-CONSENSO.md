@@ -108,7 +108,15 @@ Campos novos:
   ],
 
   // Ids das skills ligadas neste envio. Vazio é válido.
-  "skills": ["string"]
+  "skills": ["string"],
+
+  // Reserva opcional para o cérebro. Só entra após um gatilho objetivo e deve
+  // permanecer no mesmo runtime do cérebro escolhido para este turno.
+  "fallback": {
+    "providerId": "primary" | "implementer" | "codex",
+    "modelId": "string",
+    "effort": "string"
+  }
 }
 ```
 

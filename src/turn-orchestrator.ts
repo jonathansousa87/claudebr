@@ -107,6 +107,8 @@ export type TurnRequest = {
   slashCommand: boolean
   handoffPrefix: string
   participants: DebateParticipant[]
+  /** Optional same-runtime brain reserve, selected and validated by HTTP. */
+  fallback?: DebateParticipant
   reviewers: TurnReviewer[]
   implementationReviewer?: TurnImplementationReviewer
   groundPlanProof: boolean
@@ -179,6 +181,7 @@ export type TurnDebatePort = {
     planning?: boolean
     planningFeedback?: string
     reviewContext?: string
+    fallback?: DebateParticipant
     runProof?: (proof: string) => Promise<PlanProofRun>
     onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>
     onArtifact(artifact: ImplementationArtifact): void
@@ -394,6 +397,7 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
           ...(planningRequested ? { planning: true } : {}),
           ...(planningFeedback ? { planningFeedback } : {}),
           ...(reviewContext ? { reviewContext } : {}),
+          ...(request.fallback ? { fallback: request.fallback } : {}),
           ...(request.groundPlanProof ? { runProof: proof => ports.proof.run(proof) } : {}),
           ...(ports.persistence.writeContext
             ? { onContextEntries: (entries: ContextEntryDraft[]) => ports.persistence.writeContext(entries) }
