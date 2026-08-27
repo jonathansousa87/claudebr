@@ -146,8 +146,14 @@ import {
   type ClaudeConsensusPolicy,
   type ConsensusDebate,
   type EffortLevel,
+  type PlanProofRun,
   type RoundLimits,
 } from './consensus-debate.js'
+import {
+  runTurn,
+  type TurnPorts,
+  type TurnRequest,
+} from './turn-orchestrator.js'
 
 export { runConsensusDebate } from './consensus-debate.js'
 export type { ConsensusDebate } from './consensus-debate.js'
@@ -1950,20 +1956,12 @@ export function createWebServer(config: WebConfig) {
             return roundText.trim()
           }
 
-          const consensusRequested = mode !== 'chat' && !isSlashCommand(rawPrompt)
           // Opt-in, and only ever true because the composer asked: it runs the
           // plan's own PROVA line in a shell, which is the whole point and also
           // the whole risk. Absent behaves exactly as every turn did before.
           const groundPlanProof = body.groundPlanProof === true
           const codexStatus = codexState
-          // Read once, at the top of the turn: deciding the handoff with one
-          // answer about the Codex and the debate with another would leave the
-          // first round carrying the wrong span.
-          const consensusActive = ephemeralFirstRound
           const instructionTexts = instructionCards.map(card => card.prompt)
-          const firstClaudePrompt = consensusActive
-            ? consensusPreparationPrompt(prompt, instructionTexts)
-            : composeTurnPrompt({ instructions: instructionTexts, task: prompt })
           // One prefix for every route now: the span the leg has not been shown,
           // built the same way whether the provider changed, the rounds are
           // ephemeral, or nothing changed at all.
@@ -1971,20 +1969,17 @@ export function createWebServer(config: WebConfig) {
           // The user can pick who opens the debate: Claude (today, with its
           // read-only preparation) or Codex, whose first turn produces the
           // opening position and whose thread is never made writable.
+          const consensusActive = ephemeralFirstRound
           const codexLeads = consensusActive && leader === 'codex'
-          if (consensusActive && !codexLeads) emit({ type: 'consensus', phase: 'preparing' })
           let claudePosition = ''
-          if (!codexLeads) {
-            claudePosition = await runClaudeRound(
-              promptWithAttachments(`${consensusContextPrefix}${firstClaudePrompt}`, attachments),
-              consensusActive ? CONSENSUS_PREPARATION_POLICY : undefined,
-            )
-          }
-          if (consensusActive && (codexLeads || claudePosition)) {
+          {
             // The debate follows the active leg, and is keyed by the logical
             // conversation so the Codex thread survives a provider switch.
             let settledArtifact: ImplementationArtifact | undefined
-            const runDebateCycle = (reviewContext?: string) =>
+            const runDebateCycle = (
+              reviewContext?: string,
+              runPlanProof?: (proof: string) => Promise<PlanProofRun>,
+            ) =>
               runConsensusDebate({
                 codex,
                 cache: translationCache,
@@ -2062,17 +2057,7 @@ export function createWebServer(config: WebConfig) {
                 onArtifact: artifact => {
                   settledArtifact = artifact
                 },
-                // The only grounded fact the debate can obtain — and a line a
-                // model wrote, run through a shell, so it is off unless the
-                // turn asked for it. Consent is given once for the turn rather
-                // than per proof: a blocking prompt on the closing path stalls
-                // every client that does not know to answer it.
-                ...(groundPlanProof
-                  ? {
-                      runPlanProof: (proof: string) =>
-                        executePlanProof(proof, { cwd: config.cwd, signal: turnAbort.signal }),
-                    }
-                  : {}),
+                ...(runPlanProof ? { runPlanProof } : {}),
               })
             // The agreed plan (or the non-consensus draft) reaches the
             // implementer as an explicit, reserved block — never through the
@@ -2557,137 +2542,111 @@ export function createWebServer(config: WebConfig) {
               await announceEmptyImplementation(before)
               await reviewImplementation(before, artifact)
             }
-            // A new debate cycle is an explicit second round, never a resume of
-            // the closed one: the Codex thread mapping is cleared and the
-            // reviewer pareceres (from the cycle that just ended) become context.
-            const restartDebate = async (reviewContext?: string): Promise<boolean> => {
-              emit({ type: 'consensus', phase: 're_debate' })
-              await clearCodexThreadMapping(translationCache, active.record.conversationId)
-              if (leader === 'claude') {
-                const pareceres = reviewContext
-                  ? `REVIEWER OPINIONS:\n${reviewContext}\n\n`
-                  : ''
-                claudePosition = await runClaudeRound(
-                  promptWithAttachments(
-                    `${consensusContextPrefix}${pareceres}${consensusPreparationPrompt(prompt, instructionTexts)}`,
-                    attachments,
-                  ),
-                  CONSENSUS_PREPARATION_POLICY,
-                )
-              } else {
-                claudePosition = ''
-              }
-              const restarted = await runDebateCycle(reviewContext)
-              return restarted.outcome === 'reached' && settledArtifact !== undefined
+            const turnRequest: TurnRequest = {
+              rawPrompt,
+              prompt,
+              mode,
+              permissionMode: requestedPermissionMode,
+              instructions: instructionTexts,
+              attachments,
+              selection,
+              leader,
+              ...(requestedEffort ? { requestedEffort } : {}),
+              ...(requestedCodexEffort ? { requestedCodexEffort } : {}),
+              ...(selectedCodexModel ? { selectedCodexModel } : {}),
+              ...(effectiveCodexModel ? { effectiveCodexModel } : {}),
+              codexAvailable: codexStatus.available,
+              codexStatus: codexStatus.status,
+              ...(codexStatus.error ? { codexError: codexStatus.error } : {}),
+              slashCommand: isSlashCommand(rawPrompt),
+              handoffPrefix: consensusContextPrefix,
+              participants: respondents,
+              reviewers,
+              ...(implementationReviewer ? { implementationReviewer } : {}),
+              groundPlanProof,
+              session: {
+                conversation: active,
+                currentUserSeq,
+                transferSyncedThroughSeq,
+                legCursor,
+                ...(targetLeg ? { targetLeg } : {}),
+                ...(previousProviderId ? { previousProviderId } : {}),
+              },
             }
-            const keepOnlyThePlan = async (): Promise<void> => {
-              const declined = {
-                type: 'consensus',
-                phase: 'implementation_declined',
-                message: 'Plano acordado e guardado. Nenhum modelo foi escolhido para implementar.',
-              }
-              emit(declined)
-              await appendHistory(declined, String(declined.message))
-            }
-            let debateResult = await runDebateCycle()
-            if (planningMode) {
-              if (settledArtifact) {
-                const planned = {
-                  type: 'consensus',
-                  phase: 'planning_ready',
-                  round: debateResult.outcome === 'reached' ? debateResult.round : undefined,
-                  message: 'Plano preparado. Nenhuma revisão ou implementação foi iniciada neste modo.',
-                }
-                emit(planned)
-                await appendHistory(planned, String(planned.message))
-              }
-            } else if (debateResult.outcome === 'reached') {
-              if (reviewers.length && settledArtifact) {
-                // Reviewers run only after consensus, sequentially; each parecer
-                // is persisted with its provider, model and cost.
-                const reviews = await runReviewers()
-                const gate = await waitForInteraction(
+            const turnPorts: TurnPorts = {
+              stream: { emit },
+              persistence: {
+                appendEvents,
+                appendHistory,
+                saveLeg,
+                saveConversation: record => store.saveConversation(record),
+                commitTransfer: commit => store.commitTransfer(commit),
+              },
+              elicitation: { request: event => waitForInteraction(event, emit) },
+              claude: {
+                runRound: (roundPrompt, policy, overrides) => runClaudeRound(
+                  roundPrompt,
+                  policy,
                   {
-                    type: 'interaction',
-                    kind: 'review_decision',
-                    reviews: reviews.map(review => ({
-                      providerLabel: review.providerLabel,
-                      label: review.label,
-                      parecer: review.parecer,
-                    })),
-                    options: [
-                      { label: 'Implementar', description: 'Prosseguir para a escolha do modelo.' },
-                      { label: 'Abrir novo debate', description: 'Reiniciar o debate com os pareceres como contexto.' },
-                      { label: 'Manter só o plano', description: 'Guardar o plano sem implementar.' },
-                    ],
+                    ...(overrides?.providerId
+                      ? { profile: providerProfiles[overrides.providerId] }
+                      : {}),
+                    ...(overrides?.modelId ? { modelId: overrides.modelId } : {}),
+                    ...(overrides?.limits ? { limits: overrides.limits } : {}),
+                    ...(overrides?.effort ? { effort: overrides.effort } : {}),
                   },
-                  emit,
-                )
-                // Safe by default: silence, refusal or an invalid reply keeps
-                // the plan unimplemented, exactly like the implementer gate.
-                const choice = gate.choice === 'deny' ? 2 : gate.option
-                if (choice === 1) {
-                  const reviewContext = reviews
-                    .map(review => `Revisor ${review.index + 1} (${review.providerLabel} / ${review.label}): ${review.parecer}`)
-                    .join('\n\n')
-                  if (await restartDebate(reviewContext)) {
-                    await executeWithClaude(settledArtifact)
-                  }
-                } else if (choice === 0) {
-                  await executeWithClaude(settledArtifact)
-                } else {
-                  await keepOnlyThePlan()
-                }
-              } else if (settledArtifact) {
-                await executeWithClaude(settledArtifact)
-              }
-            } else if (settledArtifact?.kind === 'unagreed-draft') {
-              // An impasse never starts implementation on its own, but the last
-              // syntactically valid block survives as a clearly-labelled draft
-              // that the user may explicitly choose to hand to an implementer.
-              const draft = await waitForInteraction(
-                {
-                  type: 'interaction',
-                  kind: 'draft_choice',
-                  plan: settledArtifact.plan,
-                  roundOfOrigin: settledArtifact.roundOfOrigin,
-                  options: [
-                    { label: 'Implementar rascunho sem consenso', description: 'Entregar o rascunho ao implementador com o marcador de não-acordo.' },
-                    { label: 'Abrir novo debate', description: 'Reiniciar o debate.' },
-                    { label: 'Encerrar', description: 'Guardar o rascunho e não implementar.' },
-                  ],
+                ),
+              },
+              codex,
+              debate: {
+                run: async input => {
+                  claudePosition = input.claudePosition
+                  const result = await runDebateCycle(input.reviewContext, input.runProof)
+                  if (settledArtifact) input.onArtifact(settledArtifact)
+                  return result
                 },
-                emit,
-              )
-              const choice = draft.choice === 'deny' ? 2 : draft.option
-              if (choice === 0) {
-                await executeWithClaude(settledArtifact)
-              } else if (choice === 1) {
-                if (await restartDebate()) {
-                  await executeWithClaude(settledArtifact)
-                }
-              }
+              },
+              proof: {
+                run: proof => executePlanProof(proof, { cwd: config.cwd, signal: turnAbort.signal }),
+              },
+              implementation: {
+                execute: async ({ artifact }) => {
+                  await executeWithClaude(artifact)
+                  return { changed: writesObserved > 0 }
+                },
+              },
+              review: {
+                run: async ({ artifact }) => {
+                  settledArtifact = artifact
+                  const results = await runReviewers()
+                  return results.map(({ index: _index, ...review }) => review)
+                },
+              },
+              transfer: {
+                buildHandoff,
+                notice: transferNoticeText,
+                commit: commit => store.commitTransfer(commit),
+              },
+              usage: {
+                record: round => turnRounds.push(round),
+                report: async () => {
+                  await reportTurnUsage()
+                  return undefined
+                },
+              },
+              attachments: { prompt: promptWithAttachments },
+              cache: {
+                readCodexThread: session => readCodexThreadMapping(translationCache, session),
+                writeCodexThread: (session, thread) => writeCodexThreadMapping(translationCache, session, thread),
+                clearCodexThread: session => clearCodexThreadMapping(translationCache, session),
+              },
+              abort: { signal: turnAbort.signal },
             }
-          } else if (consensusActive && !codexLeads && !claudePosition) {
-            // The preparation round produced no usable text before stopping
-            // (whether capped or otherwise): say so instead of ending the
-            // turn in silence, since money was already spent on it.
-            const incomplete = {
-              type: 'consensus',
-              phase: 'preparation_incomplete',
-              message: 'Claude não produziu uma posição utilizável dentro do limite configurado para a preparação.',
+            const turnResult = await runTurn(turnRequest, turnPorts)
+            if (turnResult.outcome === 'failure') throw new Error(turnResult.message)
+            if (turnResult.outcome === 'cancelled') {
+              throw new Error(turnResult.message ?? 'Turn cancelado.')
             }
-            emit(incomplete)
-            await appendHistory(incomplete, String(incomplete.message))
-          } else if (consensusRequested && !codexStatus.available) {
-            emit({
-              type: 'consensus',
-              phase: 'unavailable',
-              message:
-                codexStatus.status === 'checking'
-                  ? 'A verificação do Codex ainda não terminou; esta rodada seguiu apenas com o Claude.'
-                  : codexStatus.error,
-            })
           }
           if (transferSettled && !planningMode) {
             const settled = legFor(selection.providerId)

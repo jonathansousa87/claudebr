@@ -1,14 +1,12 @@
 import type { PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type {
   CodexImplementationPolicy,
-  CodexModelInfo,
   CodexServerRequestHandler,
   CodexStreamEvent,
   CodexTurnResult,
 } from './codex-app-server.js'
 import type {
   ClaudeConsensusPolicy,
-  ConsensusDebate,
   ConsensusDebateResult,
   DebateParticipant,
   EffortLevel,
@@ -31,6 +29,8 @@ import type {
 } from './workflow-sessions.js'
 import type { RoundUsage, TurnUsage } from './turn-usage.js'
 import type { ProviderId } from './role-models.js'
+import { composeTurnPrompt, consensusPreparationPrompt } from './web-protocol.js'
+import { CONSENSUS_PREPARATION_POLICY } from './consensus-debate.js'
 
 /** The domains that own effects during one accepted turn. */
 export const TURN_PORT_DOMAINS = [
@@ -97,6 +97,11 @@ export type TurnRequest = {
   requestedCodexEffort?: string
   selectedCodexModel?: string
   effectiveCodexModel?: string
+  codexAvailable: boolean
+  codexStatus: 'checking' | 'available' | 'unavailable'
+  codexError?: string
+  slashCommand: boolean
+  handoffPrefix: string
   participants: DebateParticipant[]
   reviewers: TurnReviewer[]
   implementationReviewer?: TurnImplementationReviewer
@@ -162,7 +167,12 @@ export type TurnElicitationPort = {
 }
 
 export type TurnDebatePort = {
-  run(debate: ConsensusDebate): Promise<ConsensusDebateResult>
+  run(input: {
+    claudePosition: string
+    reviewContext?: string
+    runProof?: (proof: string) => Promise<PlanProofRun>
+    onArtifact(artifact: ImplementationArtifact): void
+  }): Promise<ConsensusDebateResult>
 }
 
 export type TurnProofPort = {
@@ -176,16 +186,8 @@ export type TurnImplementationResult = {
 }
 
 export type TurnImplementationPort = {
-  claude(input: {
+  execute(input: {
     artifact: ImplementationArtifact
-    prompt: string
-    limits: RoundLimits
-  }): Promise<TurnImplementationResult>
-  codex(input: {
-    artifact: ImplementationArtifact
-    prompt: string
-    modelId: string
-    effort?: string
   }): Promise<TurnImplementationResult>
 }
 
@@ -272,3 +274,198 @@ export type TurnCancellation = {
 }
 
 export type TurnResult = TurnSuccess | TurnFailure | TurnCancellation
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Owns the order of one accepted turn. Integrations stay behind `TurnPorts`;
+ * this function is deliberately unaware of HTTP, SDK sessions and storage
+ * implementations.
+ */
+export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<TurnResult> {
+  const conversationId = request.session.conversation.record.conversationId
+  let artifact: ImplementationArtifact | undefined
+  let implementationSessionId: string | undefined
+
+  const persist = async (event: TurnEvent, text?: string): Promise<void> => {
+    await ports.persistence.appendHistory(event, text)
+  }
+  const promptForClaude = (
+    text: string,
+    priority?: SDKUserMessage['priority'],
+  ): AsyncIterable<SDKUserMessage> => ports.attachments.prompt(text, request.attachments, priority)
+
+  const prepare = async (reviewContext?: string): Promise<string> => {
+    const review = reviewContext ? `REVIEWER OPINIONS:\n${reviewContext}\n\n` : ''
+    const text = `${request.handoffPrefix}${review}${consensusPreparationPrompt(request.prompt, request.instructions)}`
+    return ports.claude.runRound(promptForClaude(text), CONSENSUS_PREPARATION_POLICY)
+  }
+
+  const reviewContext = (reviews: TurnReviewResult[]): string =>
+    reviews
+      .map((review, index) => `Revisor ${index + 1} (${review.providerLabel} / ${review.label}): ${review.parecer}`)
+      .join('\n\n')
+
+  const declineImplementation = async (): Promise<void> => {
+    const declined: TurnEvent = {
+      type: 'consensus',
+      phase: 'implementation_declined',
+      message: 'Plano acordado e guardado. Nenhum modelo foi escolhido para implementar.',
+    }
+    ports.stream.emit(declined)
+    await persist(declined, String(declined.message))
+  }
+
+  const executeImplementation = async (nextArtifact: ImplementationArtifact): Promise<void> => {
+    const result = await ports.implementation.execute({ artifact: nextArtifact })
+    implementationSessionId = result.sessionId
+  }
+
+  try {
+    if (ports.abort.signal.aborted) {
+      return {
+        outcome: 'cancelled',
+        conversationId,
+        mode: request.mode,
+        message: 'Turn cancelado antes de iniciar.',
+      }
+    }
+
+    const consensusRequested = request.mode !== 'chat' && !request.slashCommand
+    const consensusActive = consensusRequested && request.codexAvailable
+    const codexLeads = consensusActive && request.leader === 'codex'
+    let claudePosition = ''
+
+    if (consensusActive && !codexLeads) ports.stream.emit({ type: 'consensus', phase: 'preparing' })
+    if (!codexLeads) {
+      claudePosition = consensusActive
+        ? await prepare()
+        : await ports.claude.runRound(
+            promptForClaude(
+              `${request.handoffPrefix}${composeTurnPrompt({
+                instructions: request.instructions,
+                task: request.prompt,
+              })}`,
+            ),
+          )
+    }
+
+    if (consensusActive && (codexLeads || claudePosition)) {
+      const runCycle = async (reviewContext?: string): Promise<ConsensusDebateResult> =>
+        ports.debate.run({
+          claudePosition,
+          ...(reviewContext ? { reviewContext } : {}),
+          ...(request.groundPlanProof ? { runProof: proof => ports.proof.run(proof) } : {}),
+          onArtifact: next => {
+            artifact = next
+          },
+        })
+
+      let debateResult = await runCycle()
+      if (request.mode === 'planning') {
+        if (artifact) {
+          const planned: TurnEvent = {
+            type: 'consensus',
+            phase: 'planning_ready',
+            ...(debateResult.outcome === 'reached' ? { round: debateResult.round } : {}),
+            message: 'Plano preparado. Nenhuma revisão ou implementação foi iniciada neste modo.',
+          }
+          ports.stream.emit(planned)
+          await persist(planned, String(planned.message))
+        }
+      } else if (debateResult.outcome === 'reached' && artifact) {
+        if (request.reviewers.length) {
+          const reviews = await ports.review.run({ artifact, reviewers: request.reviewers })
+          const gate = await ports.elicitation.request({
+            type: 'interaction',
+            kind: 'review_decision',
+            reviews: reviews.map(review => ({
+              providerLabel: review.providerLabel,
+              label: review.label,
+              parecer: review.parecer,
+            })),
+            options: [
+              { label: 'Implementar', description: 'Prosseguir para a escolha do modelo.' },
+              { label: 'Abrir novo debate', description: 'Reiniciar o debate com os pareceres como contexto.' },
+              { label: 'Manter só o plano', description: 'Guardar o plano sem implementar.' },
+            ],
+          })
+          const choice = gate.choice === 'deny' ? 2 : gate.option
+          if (choice === 1) {
+            await ports.cache.clearCodexThread(conversationId)
+            ports.stream.emit({ type: 'consensus', phase: 're_debate' })
+            claudePosition = request.leader === 'claude'
+              ? await prepare(reviewContext(reviews))
+              : ''
+            debateResult = await runCycle(reviewContext(reviews))
+            if (debateResult.outcome === 'reached' && artifact) {
+              await executeImplementation(artifact)
+            }
+          } else if (choice === 0) {
+            await executeImplementation(artifact)
+          } else {
+            await declineImplementation()
+          }
+        } else {
+          await executeImplementation(artifact)
+        }
+      } else if (artifact?.kind === 'unagreed-draft') {
+        const draft = await ports.elicitation.request({
+          type: 'interaction',
+          kind: 'draft_choice',
+          plan: artifact.plan,
+          roundOfOrigin: artifact.roundOfOrigin,
+          options: [
+            { label: 'Implementar rascunho sem consenso', description: 'Entregar o rascunho ao implementador com o marcador de não-acordo.' },
+            { label: 'Abrir novo debate', description: 'Reiniciar o debate.' },
+            { label: 'Encerrar', description: 'Guardar o rascunho e não implementar.' },
+          ],
+        })
+        const choice = draft.choice === 'deny' ? 2 : draft.option
+        if (choice === 0) {
+          await executeImplementation(artifact)
+        } else if (choice === 1) {
+          await ports.cache.clearCodexThread(conversationId)
+          ports.stream.emit({ type: 'consensus', phase: 're_debate' })
+          claudePosition = request.leader === 'claude' ? await prepare() : ''
+          debateResult = await runCycle()
+          if (debateResult.outcome === 'reached' && artifact) {
+            await executeImplementation(artifact)
+          }
+        }
+      }
+    } else if (consensusActive && !codexLeads && !claudePosition) {
+      const incomplete: TurnEvent = {
+        type: 'consensus',
+        phase: 'preparation_incomplete',
+        message: 'Claude não produziu uma posição utilizável dentro do limite configurado para a preparação.',
+      }
+      ports.stream.emit(incomplete)
+      await persist(incomplete, String(incomplete.message))
+    } else if (consensusRequested && !request.codexAvailable) {
+      ports.stream.emit({
+        type: 'consensus',
+        phase: 'unavailable',
+        message:
+          request.codexStatus === 'checking'
+            ? 'A verificação do Codex ainda não terminou; esta rodada seguiu apenas com o Claude.'
+            : request.codexError ?? 'Codex indisponível.',
+      })
+    }
+
+    return {
+      outcome: 'success',
+      conversationId,
+      mode: request.mode,
+      ...(artifact ? { artifact } : {}),
+      ...(implementationSessionId ? { sessionId: implementationSessionId } : {}),
+    }
+  } catch (error) {
+    if (ports.abort.signal.aborted) {
+      return { outcome: 'cancelled', conversationId, mode: request.mode, message: errorMessage(error) }
+    }
+    return { outcome: 'failure', conversationId, mode: request.mode, message: errorMessage(error) }
+  }
+}
