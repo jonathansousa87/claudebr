@@ -12,6 +12,8 @@ import type {
   EffortLevel,
   PlanProofRun,
   RoundLimits,
+  ConsensusToolObserver,
+  ConsensusToolUse,
 } from './consensus-debate.js'
 import type {
   FileAttachment,
@@ -121,6 +123,7 @@ export type TurnClaudePort = {
     prompt: string | AsyncIterable<SDKUserMessage>,
     policy?: ClaudeConsensusPolicy,
     overrides?: TurnClaudeOverrides,
+    onToolUse?: ConsensusToolObserver,
   ): Promise<string>
 }
 
@@ -169,6 +172,7 @@ export type TurnElicitationPort = {
 export type TurnDebatePort = {
   run(input: {
     claudePosition: string
+    initialEvidence?: ConsensusToolUse[]
     reviewContext?: string
     runProof?: (proof: string) => Promise<PlanProofRun>
     onArtifact(artifact: ImplementationArtifact): void
@@ -296,11 +300,17 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
     text: string,
     priority?: SDKUserMessage['priority'],
   ): AsyncIterable<SDKUserMessage> => ports.attachments.prompt(text, request.attachments, priority)
+  let preparationEvidence: ConsensusToolUse[] = []
 
   const prepare = async (reviewContext?: string): Promise<string> => {
     const review = reviewContext ? `REVIEWER OPINIONS:\n${reviewContext}\n\n` : ''
     const text = `${request.handoffPrefix}${review}${consensusPreparationPrompt(request.prompt, request.instructions)}`
-    return ports.claude.runRound(promptForClaude(text), CONSENSUS_PREPARATION_POLICY)
+    preparationEvidence = []
+    const onToolUse: ConsensusToolObserver = (name, detail, itemId) => {
+      if (preparationEvidence.length >= 64) return
+      preparationEvidence.push({ name, ...(detail ? { detail } : {}), ...(itemId ? { itemId } : {}) })
+    }
+    return ports.claude.runRound(promptForClaude(text), CONSENSUS_PREPARATION_POLICY, undefined, onToolUse)
   }
 
   const reviewContext = (reviews: TurnReviewResult[]): string =>
@@ -356,6 +366,7 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
       const runCycle = async (reviewContext?: string): Promise<ConsensusDebateResult> =>
         ports.debate.run({
           claudePosition,
+          ...(preparationEvidence.length ? { initialEvidence: preparationEvidence } : {}),
           ...(reviewContext ? { reviewContext } : {}),
           ...(request.groundPlanProof ? { runProof: proof => ports.proof.run(proof) } : {}),
           onArtifact: next => {

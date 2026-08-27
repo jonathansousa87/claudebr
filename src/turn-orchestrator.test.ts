@@ -213,6 +213,25 @@ test('runTurn sends a consensus artifact to the implementation port only after d
   if (result.outcome === 'success') assert.equal(result.sessionId, 'implementation-session')
 })
 
+test('runTurn carries preparation reads into the debate as round-zero evidence', async () => {
+  const ports = fakePorts()
+  ports.claude.runRound = async (_prompt, _policy, _overrides, onToolUse) => {
+    onToolUse?.('Read', '{"path":"src/prepared.ts"}', 'read-1')
+    return 'Posição inicial.'
+  }
+  ports.debate.run = async input => {
+    assert.deepEqual(input.initialEvidence, [
+      { name: 'Read', detail: '{"path":"src/prepared.ts"}', itemId: 'read-1' },
+    ])
+    input.onArtifact(agreedArtifact())
+    return { outcome: 'reached', round: 1 }
+  }
+
+  const result = await runTurn(turnRequest({ mode: 'consensus' }), ports)
+
+  assert.equal(result.outcome, 'success')
+})
+
 test('runTurn makes planning terminal before review or implementation', async () => {
   const ports = fakePorts()
   const events = emittedEvents(ports)

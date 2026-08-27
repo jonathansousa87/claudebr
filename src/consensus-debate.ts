@@ -20,7 +20,7 @@ import {
   type ImplementationArtifact,
   type InteractionResponse,
 } from './web-protocol.js'
-import { clampText } from './workflow-sessions.js'
+import { clampText, isSensitivePath, redactSecrets } from './workflow-sessions.js'
 
 export {
   PLAN_BLOCK_REQUIREMENT,
@@ -52,6 +52,10 @@ const INSTRUCTION_CHARS = 1_500
 const CLAUDE_POSITION_CHARS = 2_500
 const CODEX_POSITION_CHARS = 4_000
 const REVIEW_CONTEXT_CHARS = 3_000
+export const EVIDENCE_CHARS = 3_000
+const EVIDENCE_DETAIL_CHARS = 600
+const MAX_EVIDENCE_ENTRIES = 32
+const EVIDENCE_OMISSION_MARKER = '[…evidência omitida por limite de tamanho]'
 const SUBSEQUENT_POSITION_CHARS = 2_000
 const MAX_SUBSEQUENT_POSITIONS = 3
 const REPOSITORY_READ_TOOLS = new Set([
@@ -74,6 +78,28 @@ const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
 function isRepositoryReadTool(name: string): boolean {
   return REPOSITORY_READ_TOOLS.has(name.trim().toLowerCase())
+}
+
+function clampEvidence(text: string, max: number): string {
+  if (text.length <= max) return text
+  const suffix = `\n${EVIDENCE_OMISSION_MARKER}`
+  const prefixSize = Math.max(0, max - suffix.length)
+  const prefix = text.slice(0, prefixSize)
+  const boundary = prefix.lastIndexOf('\n')
+  const kept = boundary > 0 ? prefix.slice(0, boundary) : prefix
+  return `${kept}${suffix}`
+}
+
+function hasSensitivePath(detail: string): boolean {
+  return detail
+    .split(/[\s"'`{}\[\],:]+/)
+    .some(token => token && isSensitivePath(token))
+}
+
+function safeEvidenceDetail(detail?: string): string {
+  if (!detail?.trim()) return ''
+  if (hasSensitivePath(detail)) return '[detalhe omitido por arquivo sensível]'
+  return clampEvidence(redactSecrets(detail.trim()), EVIDENCE_DETAIL_CHARS)
 }
 
 /**
@@ -361,6 +387,16 @@ export type DebateParticipant = {
   label: string
 }
 
+/** A tool invocation observed while a debate seat is forming its position. */
+export type ConsensusToolUse = {
+  name: string
+  detail?: string
+  itemId?: string
+}
+
+/** Observer shared by the HTTP adapter and the debate's evidence pool. */
+export type ConsensusToolObserver = (toolName: string, detail?: string, itemId?: string) => void
+
 export type ConsensusCodexClient = {
   startOrResumeThread(threadId?: string, signal?: AbortSignal): Promise<string>
   runTurn(
@@ -403,7 +439,7 @@ export type ConsensusDebate = {
     prompt: string,
     policy?: ClaudeConsensusPolicy,
     overrides?: { providerId?: string; modelId?: string; effort?: string },
-    onToolUse?: (toolName: string) => void,
+    onToolUse?: ConsensusToolObserver,
   ) => Promise<string>
   emit: (event: StreamEvent) => void
   appendHistory: (event: Record<string, unknown>, text?: string) => Promise<void>
@@ -422,6 +458,8 @@ export type ConsensusDebate = {
   brain: DebateParticipant
   /** Who debates with the brain. One or two, in the order the user picked them. */
   respondents: DebateParticipant[]
+  /** Read events collected while the Claude brain prepared its opening. */
+  initialEvidence?: ConsensusToolUse[]
   /** Reviewer pareceres from a previous cycle, loaded as context for a new debate. */
   reviewContext?: string
   /**
@@ -451,6 +489,56 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     ? `REVIEWER OPINIONS:\n${clampText(debate.reviewContext, REVIEW_CONTEXT_CHARS)}\n\n`
     : ''
   const voices = [brain, ...respondents]
+  type StoredEvidence = {
+    round: number
+    seat?: number
+    participant: string
+    tool: string
+    detail?: string
+    itemId?: string
+  }
+  const evidencePool: StoredEvidence[] = []
+  const evidenceKeys = new Set<string>()
+  const storeEvidence = (
+    voice: DebateParticipant,
+    round: number,
+    use: ConsensusToolUse,
+    identity: string,
+  ): boolean => {
+    if (!isRepositoryReadTool(use.name)) return false
+    const key = `${round}:${voice.seat ?? voice.label}:${use.itemId ?? identity}`
+    if (evidenceKeys.has(key)) return false
+    evidenceKeys.add(key)
+    if (evidencePool.length < MAX_EVIDENCE_ENTRIES) {
+      const detail = safeEvidenceDetail(use.detail)
+      evidencePool.push({
+        round,
+        ...(voice.seat !== undefined ? { seat: voice.seat } : {}),
+        participant: voice.label,
+        tool: use.name,
+        ...(detail ? { detail } : {}),
+        ...(use.itemId ? { itemId: use.itemId } : {}),
+      })
+    }
+    return true
+  }
+  const evidenceBlock = (): string => {
+    if (!evidencePool.length) return ''
+    const lines = evidencePool.map(entry => {
+      const identity = [
+        `rodada ${entry.round}`,
+        entry.seat === undefined ? undefined : `assento ${entry.seat}`,
+        entry.participant,
+        entry.tool,
+      ].filter(Boolean).join(' · ')
+      return `- ${identity}${entry.detail ? `: ${entry.detail}` : ''}`
+    })
+    return clampEvidence(`EVIDÊNCIA JÁ LEVANTADA:\n${lines.join('\n')}\n\n`, EVIDENCE_CHARS)
+  }
+  let initialEvidenceCount = 0
+  for (const [index, use] of (debate.initialEvidence ?? []).entries()) {
+    if (storeEvidence(brain, 0, use, `preparation:${index}`)) initialEvidenceCount += 1
+  }
   const emitParticipantStatus = (
     voice: DebateParticipant,
     round: number,
@@ -521,19 +609,25 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     voice: DebateParticipant,
     text: string,
     round: number,
+    options: { allowRepositoryTools: boolean; policy?: ClaudeConsensusPolicy },
   ): Promise<{ text: string; evidence: number }> => {
     // What this voice actually runs, not the turn's Codex default: a debate
     // whose respondente is another model would otherwise attribute its words
     // to the model the user never picked for that seat.
     const spokenModel = voice.modelId ?? debate.displayModel
+    const allowRepositoryTools = options.allowRepositoryTools
     let evidence = 0
     const countedReadItems = new Set<string>()
-    const countReadTool = (name: string, itemId?: string): void => {
+    let observedReadTools = 0
+    const countReadTool = (name: string, detail?: string, itemId?: string): void => {
+      if (!allowRepositoryTools || (voice.access ?? 'repo') !== 'repo') return
       if (!isRepositoryReadTool(name)) return
+      observedReadTools += 1
       const key = itemId || `${name}:${evidence}`
       if (countedReadItems.has(key)) return
       countedReadItems.add(key)
       evidence += 1
+      storeEvidence(voice, round, { name, detail, itemId }, `${observedReadTools}`)
     }
     emitParticipantStatus(voice, round, 'running')
     emit({
@@ -545,16 +639,19 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     })
     if (voice.runtime === 'claude') {
       // The same override the reviewers already use: an arbitrary provider and
-      // model on an ephemeral round. An opinion seat gets no repository tools;
-      // a repo seat uses the read-only rebuttal policy.
-      const policy = (voice.access ?? 'repo') === 'opinion'
-        ? CONSENSUS_REVIEWER_POLICY
-        : CONSENSUS_REBUTTAL_POLICY
+      // model on an ephemeral round. An opinion seat or a non-investigator repo
+      // seat gets the no-tool reviewer policy; only the investigator gets the
+      // read-only rebuttal policy.
+      const policy = options.policy ?? (
+        allowRepositoryTools && (voice.access ?? 'repo') === 'repo'
+          ? CONSENSUS_REBUTTAL_POLICY
+          : CONSENSUS_REVIEWER_POLICY
+      )
       const spoken = await debate.runClaudeRound(text, policy, {
         ...(voice.providerId ? { providerId: voice.providerId } : {}),
         ...(voice.modelId ? { modelId: voice.modelId } : {}),
         ...(voice.effort ? { effort: voice.effort } : {}),
-      }, toolName => countReadTool(toolName))
+      }, (toolName, detail, itemId) => countReadTool(toolName, detail, itemId))
       return { text: spoken, evidence }
     }
     let reasoning = ''
@@ -566,7 +663,9 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         else reasoning += event.delta
         emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw, round })
       } else if (event.type === 'activity') {
-        if (event.lifecycle === 'completed') countReadTool(event.name, event.itemId)
+        if (event.lifecycle === 'completed') {
+          countReadTool(event.name, toolSummary(event.details), event.itemId)
+        }
         const activity = {
           type: 'codex_activity', name: event.name, details: toolSummary(event.details), round,
           itemId: event.itemId, lifecycle: event.lifecycle,
@@ -638,30 +737,48 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   }
 
   const taskBlock = `${reviewContext}${instructions}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
+  const hasRepositoryAccess = (voice: DebateParticipant): boolean => (voice.access ?? 'repo') === 'repo'
+  let requestedInvestigator: DebateParticipant | undefined
 
   for (let round = 1; round <= maxRounds; round += 1) {
+    const brainCanInvestigate = !brainPosition && hasRepositoryAccess(brain)
+    // A fresh read is paid for once per exchange. A later investigation is
+    // earned only by an explicit insufficiency marker from the prior round.
+    const defaultInvestigator = round === 1
+      ? respondents.find(hasRepositoryAccess)
+      // Claude rebuttals are isolated ephemeral rounds and need to retain the
+      // route credentials on every exchange. Codex keeps its existing thread
+      // contract: only its opening respondent turn may inspect afresh unless
+      // an explicit insufficiency marker earns another investigation.
+      : respondents.find(voice => voice.runtime === 'claude' && hasRepositoryAccess(voice))
+    const investigator = requestedInvestigator && hasRepositoryAccess(requestedInvestigator)
+      ? requestedInvestigator
+      : defaultInvestigator
+    requestedInvestigator = undefined
     for (const voice of voices) emitParticipantStatus(voice, round, 'queued')
     if (!brainPosition) {
       const opening =
         'Open the debate by presenting your initial technical position on the task: inspect the project ' +
         'read-only, propose a solution and name the points the other participants will have to ' +
         `confront.\n\n${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}`
-      const openingResult = await speak(brain, opening, round)
+      const openingResult = await speak(brain, opening, round, { allowRepositoryTools: brainCanInvestigate })
       brainPosition = extractConsensus(openingResult.text).text
-      emitParticipantStatus(brain, round, 'done', { evidence: openingResult.evidence })
+      emitParticipantStatus(brain, round, 'done', {
+        evidence: Math.max(openingResult.evidence, initialEvidenceCount),
+      })
       recordBrainPosition(brainPosition, round)
     } else if (round === 1) {
       // Claude's first position is prepared just before this function is
       // called, so the debate receives the same terminal state even though
       // its `speak()` happened in the HTTP orchestrator.
-      emitParticipantStatus(brain, round, 'done')
+      emitParticipantStatus(brain, round, 'done', { evidence: initialEvidenceCount })
     }
 
     // Every respondent answers the same position, in the order the user picked
     // them. Consensus is unanimity: one objection and the plan goes back.
     const verdicts: Array<{ label: string; agreed?: boolean; text: string }> = []
     for (const respondent of respondents) {
-      const canInspectRepository = (respondent.access ?? 'repo') === 'repo'
+      const canInspectRepository = !brainCanInvestigate && respondent === investigator && hasRepositoryAccess(respondent)
       const instruction =
         round === 1
           ? canInspectRepository
@@ -670,15 +787,23 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
               `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
             : 'Judge the proposed plan from the text in this message, confront its premises, name ' +
               'divergences and propose a common solution. You have no repository tools; do not ' +
-              'inspect files or claim evidence that is not in the message. ' +
-            `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
-          : 'Continue the debate from the new position below. Do not use tools and do not re-inspect ' +
-            `the project. Name only the remaining changes and divergences.\n\n${RESPONDENTE_INSTRUCTION}`
+              'inspect files or claim evidence that is not in the message. Use the evidence already ' +
+              'listed and mark a separate line with EVIDÊNCIA_INSUFICIENTE: if it is not enough. ' +
+              `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
+          : canInspectRepository
+            ? 'Continue the debate from the new position below. Inspect the project read-only only ' +
+              'to resolve what the existing evidence cannot establish. Name remaining changes and ' +
+              `divergences.\n\n${RESPONDENTE_INSTRUCTION}`
+            : 'Continue the debate from the new position below. Do not use tools and do not re-inspect ' +
+              'the project. Use the evidence already listed and mark a separate line with ' +
+              'EVIDÊNCIA_INSUFICIENTE: if it is not enough. Name only the remaining changes and ' +
+              `divergences.\n\n${RESPONDENTE_INSTRUCTION}`
       const spoken = await speak(
         respondent,
-        `${round === 1 ? taskBlock : ''}MOST RECENT POSITION FROM ${brain.label}:\n` +
+        `${round === 1 ? taskBlock : ''}${evidenceBlock()}MOST RECENT POSITION FROM ${brain.label}:\n` +
           `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
         round,
+        { allowRepositoryTools: canInspectRepository },
       )
       const parsed = extractConsensus(spoken.text)
       emitParticipantStatus(
@@ -692,6 +817,10 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
             : { evidence: spoken.evidence },
       )
       verdicts.push({ label: respondent.label, agreed: parsed.agreed, text: parsed.text })
+      if (/EVIDÊNCIA_INSUFICIENTE\s*:/i.test(spoken.text)) {
+        if (hasRepositoryAccess(respondent)) requestedInvestigator = respondent
+        else if (!requestedInvestigator) requestedInvestigator = respondents.find(hasRepositoryAccess)
+      }
     }
 
     if (verdicts.length && verdicts.every(verdict => verdict.agreed === true)) {
@@ -757,11 +886,18 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       const revision =
         'Revise your position concisely, without using tools. Answer only with decisions, remaining ' +
         'divergences, evidence already available and the updated plan.\n\n' +
-        `${PLAN_BLOCK_REQUIREMENT}\n\n${taskBlock}` +
+        `${PLAN_BLOCK_REQUIREMENT}\n\n${evidenceBlock()}${taskBlock}` +
         `YOUR PREVIOUS POSITION:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}` +
         (groundingEvidence ? `\n\n${groundingEvidence}` : '')
       groundingEvidence = ''
-      const revised = await speak(brain, revision, round + 1)
+      const revised = await speak(brain, revision, round + 1, {
+        allowRepositoryTools: false,
+        // The legacy server contract and its protected coverage identify the
+        // brain's revision as a rebuttal round. The prompt still forbids a
+        // fresh inspection; only respondent investigation gets counted into
+        // the shared pool.
+        policy: CONSENSUS_REBUTTAL_POLICY,
+      })
       emitParticipantStatus(brain, round + 1, 'done', { evidence: revised.evidence })
       recordBrainPosition(revised.text, round + 1)
       brainPosition = extractConsensus(revised.text).text

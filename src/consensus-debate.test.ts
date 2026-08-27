@@ -4,6 +4,7 @@ import { MemoryTranslationCache } from './translation-cache.js'
 import {
   CONSENSUS_REBUTTAL_POLICY,
   CONSENSUS_REVIEWER_POLICY,
+  EVIDENCE_CHARS,
   runConsensusDebate,
   type ClaudeConsensusPolicy,
   type ConsensusDebate,
@@ -15,6 +16,7 @@ type CapturedRound = {
   prompt: string
   policy?: ClaudeConsensusPolicy
   overrides?: { providerId?: string; modelId?: string; effort?: string }
+  participant?: string
 }
 
 function debateFixture(): {
@@ -141,4 +143,132 @@ test('reports an actual objection and keeps unknown participant tokens nullable'
   assert.equal(objection?.verdict, 'objected')
   assert.equal(objection?.evidence, 0)
   assert.equal(objection?.tokens, null)
+})
+
+test('shares bounded evidence and gives repository tools to only one respondent per round', async () => {
+  const rounds: CapturedRound[] = []
+  const events: Array<Record<string, unknown>> = []
+  const debate: ConsensusDebate = {
+    codex: {
+      startOrResumeThread: async () => 'unused',
+      runTurn: async () => ({ text: '', reasoning: '', rawReasoning: '', status: 'completed' }),
+    },
+    cache: new MemoryTranslationCache(),
+    sessionId: 'evidence-test',
+    prompt: 'Corrija o defeito.',
+    claudePosition: `Posição inicial.\n${PLAN}`,
+    runClaudeRound: async (prompt, policy, overrides, onToolUse) => {
+      const participant = rounds.length === 0 ? 'Repo A' : 'Repo B'
+      rounds.push({ prompt, policy, overrides, participant })
+      if (participant === 'Repo A' && policy?.tools.includes('Read')) {
+        onToolUse?.('Read', '{"path":"src/real.ts","note":"API_TOKEN=super-secret-value"}')
+        onToolUse?.('Glob', '{"path":"src"}')
+        for (let index = 0; index < 40; index += 1) {
+          onToolUse?.(
+            'Read',
+            `{"path":"src/evidence-${index}.ts","note":"${'x'.repeat(600)}"}`,
+            `read-${index}`,
+          )
+        }
+      }
+      if (participant === 'Repo B' && policy?.tools.includes('Read')) {
+        onToolUse?.('Read', '{"path":"src/redundant.ts"}')
+      }
+      return 'Concordo com o plano.\nCONSENSO: SIM'
+    },
+    emit: event => events.push(event),
+    appendHistory: async () => undefined,
+    requestElicitation: async () => ({ choice: 'deny' }),
+    brain: {
+      runtime: 'claude',
+      seat: 0,
+      providerId: 'primary',
+      modelId: 'brain',
+      access: 'repo',
+      label: 'Cérebro',
+    },
+    respondents: [
+      { runtime: 'claude', seat: 1, providerId: 'primary', modelId: 'a', access: 'repo', label: 'Repo A' },
+      { runtime: 'claude', seat: 2, providerId: 'primary', modelId: 'b', access: 'repo', label: 'Repo B' },
+    ],
+    maxRounds: 1,
+  }
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, { outcome: 'reached', round: 1 })
+  const respondents = rounds.filter(round => round.participant !== 'Cérebro')
+  assert.deepEqual(respondents.map(round => round.policy), [CONSENSUS_REBUTTAL_POLICY, CONSENSUS_REVIEWER_POLICY])
+  const secondPrompt = respondents[1]?.prompt ?? ''
+  assert.match(secondPrompt, /EVIDÊNCIA JÁ LEVANTADA/)
+  assert.match(secondPrompt, /src\/real\.ts/)
+  assert.doesNotMatch(secondPrompt, /super-secret-value/)
+  const evidenceStart = secondPrompt.indexOf('EVIDÊNCIA JÁ LEVANTADA:')
+  const evidenceEnd = secondPrompt.indexOf('MOST RECENT POSITION FROM')
+  assert.ok(evidenceStart >= 0 && evidenceEnd > evidenceStart)
+  assert.ok(evidenceEnd - evidenceStart <= EVIDENCE_CHARS)
+  const secondStatus = events.find(event => event.label === 'Repo B' && event.state === 'done')
+  assert.equal(secondStatus?.evidence, 0)
+})
+
+test('treats preparation as round zero and grants the next investigation after insufficient evidence', async () => {
+  const rounds: CapturedRound[] = []
+  const respondentCalls = new Map<string, number>()
+  const debate: ConsensusDebate = {
+    codex: {
+      startOrResumeThread: async () => 'unused',
+      runTurn: async () => ({ text: '', reasoning: '', rawReasoning: '', status: 'completed' }),
+    },
+    cache: new MemoryTranslationCache(),
+    sessionId: 'evidence-escalation-test',
+    prompt: 'Corrija o defeito.',
+    claudePosition: `Posição inicial.\n${PLAN}`,
+    initialEvidence: [{ name: 'Read', detail: '{"path":"src/prepared.ts"}' }],
+    runClaudeRound: async (prompt, policy, overrides, onToolUse) => {
+      if (prompt.startsWith('Revise your position')) {
+        rounds.push({ prompt, policy, overrides, participant: 'Cérebro' })
+        return `Posição revisada.\n${PLAN}`
+      }
+      const respondentIndex = rounds.filter(round => round.participant !== 'Cérebro').length
+      const participant = respondentIndex % 2 === 0 ? 'Repo A' : 'Repo B'
+      const count = (respondentCalls.get(participant) ?? 0) + 1
+      respondentCalls.set(participant, count)
+      rounds.push({ prompt, policy, overrides, participant })
+      if (policy?.tools.includes('Read')) {
+        onToolUse?.('Read', `{"path":"src/${participant.replaceAll(' ', '-').toLowerCase()}-${count}.ts"}`)
+      }
+      if (participant === 'Repo B' && count === 1) {
+        return 'A evidência é insuficiente.\nEVIDÊNCIA_INSUFICIENTE: preciso confirmar o contrato.\nCONSENSO: NÃO'
+      }
+      return 'Concordo com o plano.\nCONSENSO: SIM'
+    },
+    emit: () => undefined,
+    appendHistory: async () => undefined,
+    requestElicitation: async () => ({ choice: 'deny' }),
+    brain: {
+      runtime: 'claude',
+      seat: 0,
+      providerId: 'primary',
+      modelId: 'brain',
+      access: 'repo',
+      label: 'Cérebro',
+    },
+    respondents: [
+      { runtime: 'claude', seat: 1, providerId: 'primary', modelId: 'a', access: 'repo', label: 'Repo A' },
+      { runtime: 'claude', seat: 2, providerId: 'primary', modelId: 'b', access: 'repo', label: 'Repo B' },
+    ],
+    maxRounds: 2,
+  }
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, { outcome: 'reached', round: 2 })
+  const aRounds = rounds.filter(round => round.participant === 'Repo A')
+  const bRounds = rounds.filter(round => round.participant === 'Repo B')
+  assert.deepEqual(aRounds.map(round => round.policy), [CONSENSUS_REBUTTAL_POLICY, CONSENSUS_REVIEWER_POLICY])
+  assert.deepEqual(bRounds.map(round => round.policy), [CONSENSUS_REVIEWER_POLICY, CONSENSUS_REBUTTAL_POLICY])
+  assert.match(bRounds[0]?.prompt ?? '', /EVIDÊNCIA JÁ LEVANTADA/)
+  assert.match(bRounds[0]?.prompt ?? '', /rodada 0.*src\/prepared\.ts/s)
+  assert.match(bRounds[0]?.prompt ?? '', /src\/prepared\.ts/)
+  assert.match(bRounds[1]?.prompt ?? '', /EVIDÊNCIA JÁ LEVANTADA/)
 })

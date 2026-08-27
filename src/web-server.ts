@@ -140,6 +140,8 @@ import {
   isEffortLevel,
   resolveEffort,
   type DebateParticipant,
+  type ConsensusToolObserver,
+  type ConsensusToolUse,
   roundLimits,
   runConsensusDebate,
   type ClaudeConsensusPolicy,
@@ -1554,7 +1556,7 @@ export function createWebServer(config: WebConfig) {
               limits?: RoundLimits
               effort?: EffortLevel
             },
-            onToolUse?: (toolName: string) => void,
+            onToolUse?: ConsensusToolObserver,
           ): Promise<string> => {
             // A reviewer is an ephemeral round against an arbitrary
             // provider/model of its own, never the active leg's: the override
@@ -1831,7 +1833,7 @@ export function createWebServer(config: WebConfig) {
                     )
                     roundPrinted = true
                   } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
-                    onToolUse?.(block.name)
+                    onToolUse?.(block.name, toolSummary(block.input), block.id)
                     const activity = { type: 'activity', toolName: block.name,
                       details: toolSummary(block.input), diff: editPreview(block.name, block.input) }
                     if (activity.diff) writesObserved += 1
@@ -1980,6 +1982,7 @@ export function createWebServer(config: WebConfig) {
             const runDebateCycle = (
               reviewContext?: string,
               runPlanProof?: (proof: string) => Promise<PlanProofRun>,
+              initialEvidence?: ConsensusToolUse[],
             ) =>
               runConsensusDebate({
                 codex,
@@ -1988,6 +1991,7 @@ export function createWebServer(config: WebConfig) {
                 prompt,
                 instructions: instructionTexts,
                 claudePosition,
+                ...(initialEvidence?.length ? { initialEvidence } : {}),
                 brain: codexLeads
                   ? {
                       runtime: 'codex',
@@ -2586,7 +2590,7 @@ export function createWebServer(config: WebConfig) {
               },
               elicitation: { request: event => waitForInteraction(event, emit) },
               claude: {
-                runRound: (roundPrompt, policy, overrides) => runClaudeRound(
+                runRound: (roundPrompt, policy, overrides, onToolUse) => runClaudeRound(
                   roundPrompt,
                   policy,
                   {
@@ -2597,13 +2601,14 @@ export function createWebServer(config: WebConfig) {
                     ...(overrides?.limits ? { limits: overrides.limits } : {}),
                     ...(overrides?.effort ? { effort: overrides.effort } : {}),
                   },
+                  onToolUse,
                 ),
               },
               codex,
               debate: {
                 run: async input => {
                   claudePosition = input.claudePosition
-                  const result = await runDebateCycle(input.reviewContext, input.runProof)
+                  const result = await runDebateCycle(input.reviewContext, input.runProof, input.initialEvidence)
                   if (settledArtifact) input.onArtifact(settledArtifact)
                   return result
                 },
