@@ -21,6 +21,7 @@ import {
   type InteractionResponse,
 } from './web-protocol.js'
 import { clampText, isSensitivePath, redactSecrets, type ContextEntryDraft } from './workflow-sessions.js'
+import type { TaskRoundUsage } from './task-telemetry.js'
 
 export {
   PLAN_BLOCK_REQUIREMENT,
@@ -446,6 +447,8 @@ export type ConsensusDebate = {
   appendHistory: (event: Record<string, unknown>, text?: string) => Promise<void>
   /** The brain's only durable context writes: closure or proof refutation. */
   onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>
+  /** Called once for every completed Codex turn; the current protocol exposes no usage. */
+  onRoundUsage?: (usage: TaskRoundUsage) => void
   requestElicitation: (event: StreamEvent) => Promise<InteractionResponse>
   signal?: AbortSignal
   model?: string
@@ -721,6 +724,10 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       onCodexRequest,
       voice.effort ?? debate.effort,
     )
+    // The Codex app-server result has no token or cost fields. Counting the
+    // completed round as unpriced is honest and keeps it visible in the task
+    // subtotal instead of silently treating it as free.
+    debate.onRoundUsage?.({ priced: false })
     for (const activity of activities) await appendHistory(activity)
     const finalReasoning = reasoning || result.reasoning
     const finalRawReasoning = rawReasoning || result.rawReasoning

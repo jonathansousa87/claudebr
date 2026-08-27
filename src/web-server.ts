@@ -87,6 +87,7 @@ import {
   type ConversationState,
   type ContextEntry,
   type ContextEntryDraft,
+  type TaskTelemetryOutcome,
   type TechnicalLeg,
   type WorkflowEvent,
   type WorkflowEventInput,
@@ -136,6 +137,7 @@ import {
   summarizeTurn,
   type RoundUsage,
 } from './turn-usage.js'
+import { TaskTelemetryFinalizer, TaskUsageAccumulator } from './task-telemetry.js'
 import {
   CONSENSUS_IMPLEMENTATION_LIMITS,
   CONSENSUS_REVIEWER_POLICY,
@@ -365,6 +367,12 @@ function contextLedgerEvent(entries: ContextEntry[]): StreamEvent {
       ...(entry.supersededBy ? { supersededBy: entry.supersededBy } : {}),
     })),
   }
+}
+
+function defaultTaskOutcome(mode: TurnMode): TaskTelemetryOutcome {
+  if (mode === 'chat') return 'chat'
+  if (mode === 'planning') return 'planned'
+  return 'impasse'
 }
 
 async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
@@ -1423,6 +1431,13 @@ export function createWebServer(config: WebConfig) {
           return
         }
 
+        // A turn id is allocated only after every request and provider choice
+        // validation has succeeded. It remains stable across the terminal
+        // summary, including an accepted turn that never reaches a model.
+        const turnId = randomUUID()
+        const turnStartedAt = Date.now()
+        const taskUsage = new TaskUsageAccumulator()
+        let taskOutcome = defaultTaskOutcome(mode)
         busy = true
         activeAbort = new AbortController()
         // Narrowed once for the whole turn: nested consensus helpers read the
@@ -1434,7 +1449,14 @@ export function createWebServer(config: WebConfig) {
           'cache-control': 'no-cache, no-transform',
           connection: 'keep-alive',
         })
-        const emit = (event: StreamEvent) => response.write(`${JSON.stringify(event)}\n`)
+        const emit = (event: StreamEvent) => {
+          if (event.type === 'consensus') {
+            if (event.phase === 'reached') taskOutcome = 'reached'
+            else if (event.phase === 'impasse') taskOutcome = 'impasse'
+            else if (event.phase === 'planning_ready') taskOutcome = 'planned'
+          }
+          response.write(`${JSON.stringify(event)}\n`)
+        }
         const translator = new Translator(config.translateFetch ?? fetch, config.translate)
         translator.setFailureHandler(failure => {
           emit({
@@ -1449,6 +1471,18 @@ export function createWebServer(config: WebConfig) {
         const prompt = await translateUserInput(translator, promptToTranslate)
 
         const active = await ensureConversation()
+        const taskFinalizer = new TaskTelemetryFinalizer(store, event => emit(event))
+        const finalizeTaskTelemetry = async (): Promise<void> => {
+          const summary = taskUsage.snapshot()
+          await taskFinalizer.finalize({
+            turnId,
+            conversationId: active.record.conversationId,
+            mode,
+            ...summary,
+            wallMs: Math.max(0, Date.now() - turnStartedAt),
+            outcome: taskOutcome,
+          })
+        }
         let contextEntries = await store.listContextEntries(active.record.conversationId)
         emit(contextLedgerEvent(contextEntries))
         let previousProviderId = active.record.activeProviderId
@@ -1940,6 +1974,7 @@ export function createWebServer(config: WebConfig) {
                   limits.maxBudgetUsd,
                   roundProfile.role,
                 )
+                taskUsage.recordClaude(round)
                 if (round) {
                   turnRounds.push(round)
                   emit({ type: 'usage', scope: 'round', ...round, text: formatRoundUsage(round) })
@@ -2030,6 +2065,7 @@ export function createWebServer(config: WebConfig) {
                 ...(planningMode ? { planning: true } : {}),
                 ...(planningFeedback ? { planningFeedback } : {}),
                 ...(onContextEntries ? { onContextEntries } : {}),
+                onRoundUsage: usage => taskUsage.record(usage),
                 brain: codexLeads
                   ? {
                       runtime: 'codex',
@@ -2385,6 +2421,7 @@ export function createWebServer(config: WebConfig) {
                 onRequest,
                 requestedCodexEffort,
               )
+              taskUsage.recordUnknown()
               // The turn is only over once everything it produced is written.
               await durableWrites
               await announceEmptyImplementation(before)
@@ -2457,6 +2494,7 @@ export function createWebServer(config: WebConfig) {
                   undefined,
                   requestedCodexEffort,
                 )
+                taskUsage.recordUnknown()
                 parecer = turn.text
               } catch (error) {
                 // A review that fails is not an implementation that failed:
@@ -2734,6 +2772,7 @@ export function createWebServer(config: WebConfig) {
               updatedAt: Date.now(),
             }
           }
+          await finalizeTaskTelemetry()
           emit({
             type: 'done',
             sessionId,
@@ -2745,6 +2784,7 @@ export function createWebServer(config: WebConfig) {
         } catch (error) {
           // The conversation survives: the error becomes a persisted event so it
           // is still there after a reload, sanitised of hosts and credentials.
+          taskOutcome = turnAbort.signal.aborted ? 'cancelled' : 'failure'
           const text = redactSecrets(error instanceof Error ? error.message : String(error))
           if (compactFailedBeyondContextLimit(rawPrompt, text)) {
             // The provider rejected the transcript before Claude Code could
@@ -2769,6 +2809,7 @@ export function createWebServer(config: WebConfig) {
             }
             emit(recovery)
             await appendHistory(recovery, recovery.message).catch(() => undefined)
+            await finalizeTaskTelemetry()
             emit({
               type: 'done',
               sessionId,
@@ -2805,6 +2846,7 @@ export function createWebServer(config: WebConfig) {
           }
         } finally {
           await reportTurnUsage()
+          await finalizeTaskTelemetry()
           translator.setFailureHandler()
           busy = false
           activeAbort = undefined

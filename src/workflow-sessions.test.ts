@@ -7,6 +7,7 @@ import {
   MemoryWorkflowSessionStore,
   SqliteWorkflowSessionStore,
   type ContextEntryInput,
+  type TaskTelemetry,
   acceptedHandoff,
   buildHandoff,
   clampText,
@@ -564,6 +565,23 @@ function contextInput(overrides: Partial<ContextEntryInput> = {}): ContextEntryI
   }
 }
 
+function taskTelemetry(overrides: Partial<TaskTelemetry> = {}): TaskTelemetry {
+  return {
+    turnId: 'turn-telemetry-1',
+    conversationId: 'conv-telemetry',
+    mode: 'chat',
+    estimatedCostUsd: 0,
+    unpricedRounds: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    wallMs: 4,
+    rounds: 1,
+    outcome: 'chat',
+    ...overrides,
+  }
+}
+
 describe('context ledger', () => {
   const stores = [
     { name: 'memória', open: () => ({ store: new MemoryWorkflowSessionStore(), cleanup: () => undefined }) },
@@ -669,6 +687,75 @@ describe('context ledger', () => {
       }
     })
   }
+})
+
+describe('task telemetry', () => {
+  const stores = [
+    { name: 'memória', open: () => ({ store: new MemoryWorkflowSessionStore(), cleanup: () => undefined }) },
+    {
+      name: 'sqlite',
+      open: () => {
+        const directory = mkdtempSync(join(tmpdir(), 'claudebr-telemetry-'))
+        const store = new SqliteWorkflowSessionStore(join(directory, 'events.sqlite'))
+        return { store, cleanup: () => { store.close(); rmSync(directory, { recursive: true, force: true }) } }
+      },
+    },
+  ]
+
+  for (const { name, open } of stores) {
+    test(`${name}: preserves null separately from known zero and is idempotent by turn`, async () => {
+      const { store, cleanup } = open()
+      try {
+        const zero = taskTelemetry()
+        const unknown = taskTelemetry({
+          turnId: 'turn-telemetry-2',
+          estimatedCostUsd: null,
+          unpricedRounds: 1,
+          inputTokens: null,
+          outputTokens: null,
+          cacheReadTokens: null,
+          rounds: 1,
+          outcome: 'cancelled',
+        })
+        assert.equal(await store.saveTaskTelemetry(zero), true)
+        assert.equal(await store.saveTaskTelemetry({ ...zero, wallMs: 99 }), false)
+        assert.equal(await store.saveTaskTelemetry(unknown), true)
+
+        assert.deepEqual(await store.listTaskTelemetry('conv-telemetry'), [zero, unknown])
+      } finally {
+        cleanup()
+      }
+    })
+
+    test(`${name}: deleting a conversation also removes its task summaries`, async () => {
+      const { store, cleanup } = open()
+      try {
+        await store.saveTaskTelemetry(taskTelemetry())
+        await store.deleteConversation('conv-telemetry')
+        assert.deepEqual(await store.listTaskTelemetry('conv-telemetry'), [])
+      } finally {
+        cleanup()
+      }
+    })
+  }
+
+  test('sqlite: task summaries survive reopening the workflow database', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-telemetry-reopen-'))
+    const path = join(directory, 'events.sqlite')
+    try {
+      const first = new SqliteWorkflowSessionStore(path)
+      await first.saveTaskTelemetry(taskTelemetry({ turnId: 'turn-reopen' }))
+      first.close()
+
+      const reopened = new SqliteWorkflowSessionStore(path)
+      assert.deepEqual(await reopened.listTaskTelemetry('conv-telemetry'), [
+        taskTelemetry({ turnId: 'turn-reopen' }),
+      ])
+      reopened.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('legacy migration', () => {

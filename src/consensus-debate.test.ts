@@ -325,3 +325,28 @@ test('records the validated plan as refuted when its proof already passes', asyn
   assert.match(writes[0]?.[0]?.text ?? '', /npm run check/)
   assert.match(writes[0]?.[0]?.text ?? '', /refutad/i)
 })
+
+test('marks a completed Codex round as unpriced for task telemetry', async () => {
+  const { debate } = debateFixture()
+  const usage: Array<{ priced: boolean }> = []
+  debate.respondents = [{
+    runtime: 'codex',
+    seat: 1,
+    providerId: 'codex',
+    modelId: 'codex-test',
+    access: 'opinion',
+    label: 'Codex',
+  }]
+  debate.codex.runTurn = async () => ({
+    text: 'Concordo com o plano.\nCONSENSO: SIM',
+    reasoning: '',
+    rawReasoning: '',
+    status: 'completed',
+  })
+  debate.onRoundUsage = entry => usage.push(entry)
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, { outcome: 'reached', round: 1 })
+  assert.deepEqual(usage, [{ priced: false }])
+})

@@ -89,6 +89,34 @@ export type ContextEntryInput = {
 
 export type ContextEntryDraft = Pick<ContextEntryInput, 'kind' | 'text'>
 
+export const TASK_TELEMETRY_MODES = ['chat', 'planning', 'consensus'] as const
+export type TaskTelemetryMode = (typeof TASK_TELEMETRY_MODES)[number]
+
+export const TASK_TELEMETRY_OUTCOMES = [
+  'reached',
+  'impasse',
+  'chat',
+  'planned',
+  'failure',
+  'cancelled',
+] as const
+export type TaskTelemetryOutcome = (typeof TASK_TELEMETRY_OUTCOMES)[number]
+
+/** One accepted user turn, including terminal turns with no priced rounds. */
+export type TaskTelemetry = {
+  turnId: string
+  conversationId: string
+  mode: TaskTelemetryMode
+  estimatedCostUsd: number | null
+  unpricedRounds: number
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  wallMs: number
+  rounds: number
+  outcome: TaskTelemetryOutcome
+}
+
 export type ConversationState = {
   record: ConversationRecord
   legs: TechnicalLeg[]
@@ -120,6 +148,9 @@ export type WorkflowSessionStore = {
   appendEvents(conversationId: string, events: WorkflowEventInput[]): Promise<WorkflowEvent[]>
   appendContextEntries(conversationId: string, entries: ContextEntryInput[]): Promise<ContextEntry[]>
   listContextEntries(conversationId: string): Promise<ContextEntry[]>
+  /** Returns true only when this turn id was written for the first time. */
+  saveTaskTelemetry(entry: TaskTelemetry): Promise<boolean>
+  listTaskTelemetry(conversationId: string): Promise<TaskTelemetry[]>
   findConversationBySessionId(sessionId: string): Promise<string | undefined>
   listConversations(limit: number): Promise<ConversationSummary[]>
   commitTransfer(commit: TransferCommit): Promise<void>
@@ -284,6 +315,39 @@ function normalizeContextEntry(conversationId: string, input: ContextEntryInput)
     createdAt,
     fromSeq,
     throughSeq,
+  }
+}
+
+function telemetryNumber(value: number | null, label: string): number | null {
+  if (value === null) return null
+  if (!Number.isFinite(value) || value < 0) throw new Error(`${label} precisa ser um número não negativo.`)
+  return value
+}
+
+function normalizeTaskTelemetry(entry: TaskTelemetry): TaskTelemetry {
+  if (!entry.turnId.trim()) throw new Error('A telemetria precisa de um id de turno.')
+  if (!entry.conversationId.trim()) throw new Error('A telemetria precisa de uma conversa.')
+  if (!(TASK_TELEMETRY_MODES as readonly string[]).includes(entry.mode)) {
+    throw new Error('Modo de telemetria inválido.')
+  }
+  if (!(TASK_TELEMETRY_OUTCOMES as readonly string[]).includes(entry.outcome)) {
+    throw new Error('Desfecho de telemetria inválido.')
+  }
+  if (!Number.isInteger(entry.unpricedRounds) || entry.unpricedRounds < 0) {
+    throw new Error('Rodadas sem preço precisam ser um inteiro não negativo.')
+  }
+  if (!Number.isInteger(entry.rounds) || entry.rounds < 0) {
+    throw new Error('Rodadas precisam ser um inteiro não negativo.')
+  }
+  if (!Number.isInteger(entry.wallMs) || entry.wallMs < 0) {
+    throw new Error('A duração da telemetria precisa ser um inteiro não negativo.')
+  }
+  return {
+    ...entry,
+    estimatedCostUsd: telemetryNumber(entry.estimatedCostUsd, 'O custo estimado'),
+    inputTokens: telemetryNumber(entry.inputTokens, 'Os tokens de entrada'),
+    outputTokens: telemetryNumber(entry.outputTokens, 'Os tokens de saída'),
+    cacheReadTokens: telemetryNumber(entry.cacheReadTokens, 'Os tokens de cache'),
   }
 }
 
@@ -631,6 +695,7 @@ function summarize(state: ConversationState): ConversationSummary {
 export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
   private readonly conversations = new Map<string, ConversationState>()
   private readonly contextEntries = new Map<string, ContextEntry[]>()
+  private readonly taskTelemetry = new Map<string, TaskTelemetry>()
 
   private state(conversationId: string): ConversationState {
     const existing = this.conversations.get(conversationId)
@@ -710,6 +775,19 @@ export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
     return structuredClone(this.contextEntries.get(conversationId) ?? [])
   }
 
+  async saveTaskTelemetry(entry: TaskTelemetry): Promise<boolean> {
+    const normalized = normalizeTaskTelemetry(entry)
+    if (this.taskTelemetry.has(normalized.turnId)) return false
+    this.taskTelemetry.set(normalized.turnId, structuredClone(normalized))
+    return true
+  }
+
+  async listTaskTelemetry(conversationId: string): Promise<TaskTelemetry[]> {
+    return structuredClone(
+      [...this.taskTelemetry.values()].filter(entry => entry.conversationId === conversationId),
+    )
+  }
+
   async findConversationBySessionId(sessionId: string): Promise<string | undefined> {
     for (const state of this.conversations.values()) {
       if (state.legs.some(leg => leg.sessionId === sessionId)) return state.record.conversationId
@@ -743,6 +821,9 @@ export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
   async deleteConversation(conversationId: string): Promise<void> {
     this.conversations.delete(conversationId)
     this.contextEntries.delete(conversationId)
+    for (const [turnId, entry] of this.taskTelemetry) {
+      if (entry.conversationId === conversationId) this.taskTelemetry.delete(turnId)
+    }
   }
 
   close(): void {}
@@ -769,10 +850,14 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
   private readonly selectContext: StatementSync
   private readonly insertContext: StatementSync
   private readonly updateContextSuperseded: StatementSync
+  private readonly selectTaskTelemetry: StatementSync
+  private readonly insertTaskTelemetry: StatementSync
+  private readonly listTaskTelemetryRows: StatementSync
   private readonly selectBySession: StatementSync
   private readonly listRecent: StatementSync
   private readonly deleteEvents: StatementSync
   private readonly deleteContext: StatementSync
+  private readonly deleteTaskTelemetry: StatementSync
   private readonly deleteLegs: StatementSync
   private readonly deleteRecord: StatementSync
 
@@ -829,6 +914,21 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       );
       CREATE INDEX IF NOT EXISTS workflow_context_live
         ON workflow_context(conversation_id, superseded_by, created_at);
+      CREATE TABLE IF NOT EXISTS workflow_task_telemetry (
+        turn_id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        estimated_cost_usd REAL,
+        unpriced_rounds INTEGER NOT NULL,
+        input_tokens REAL,
+        output_tokens REAL,
+        cache_read_tokens REAL,
+        wall_ms INTEGER NOT NULL,
+        rounds INTEGER NOT NULL,
+        outcome TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS workflow_task_telemetry_conversation
+        ON workflow_task_telemetry(conversation_id);
     `)
     this.selectConversation = this.database.prepare(
       'SELECT * FROM workflow_conversations WHERE conversation_id = ?',
@@ -878,6 +978,18 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     this.updateContextSuperseded = this.database.prepare(
       'UPDATE workflow_context SET superseded_by = ? WHERE conversation_id = ? AND entry_id = ?',
     )
+    this.selectTaskTelemetry = this.database.prepare(
+      'SELECT * FROM workflow_task_telemetry WHERE turn_id = ?',
+    )
+    this.insertTaskTelemetry = this.database.prepare(`
+      INSERT INTO workflow_task_telemetry
+        (turn_id, conversation_id, mode, estimated_cost_usd, unpriced_rounds,
+         input_tokens, output_tokens, cache_read_tokens, wall_ms, rounds, outcome)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    this.listTaskTelemetryRows = this.database.prepare(
+      'SELECT * FROM workflow_task_telemetry WHERE conversation_id = ? ORDER BY rowid',
+    )
     this.selectBySession = this.database.prepare(
       'SELECT conversation_id FROM workflow_legs WHERE session_id = ? LIMIT 1',
     )
@@ -891,6 +1003,9 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       'DELETE FROM workflow_events WHERE conversation_id = ?',
     )
     this.deleteContext = this.database.prepare('DELETE FROM workflow_context WHERE conversation_id = ?')
+    this.deleteTaskTelemetry = this.database.prepare(
+      'DELETE FROM workflow_task_telemetry WHERE conversation_id = ?',
+    )
     this.deleteLegs = this.database.prepare('DELETE FROM workflow_legs WHERE conversation_id = ?')
     this.deleteRecord = this.database.prepare(
       'DELETE FROM workflow_conversations WHERE conversation_id = ?',
@@ -902,6 +1017,7 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     try {
       this.deleteEvents.run(conversationId)
       this.deleteContext.run(conversationId)
+      this.deleteTaskTelemetry.run(conversationId)
       this.deleteLegs.run(conversationId)
       this.deleteRecord.run(conversationId)
       this.database.exec('COMMIT')
@@ -958,6 +1074,24 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       appended.push(entry)
     }
     return appended
+  }
+
+  private readTaskTelemetry(row: Record<string, unknown>): TaskTelemetry {
+    const mode = String(row.mode)
+    const outcome = String(row.outcome)
+    return normalizeTaskTelemetry({
+      turnId: String(row.turn_id),
+      conversationId: String(row.conversation_id),
+      mode: mode as TaskTelemetryMode,
+      estimatedCostUsd: row.estimated_cost_usd === null ? null : Number(row.estimated_cost_usd),
+      unpricedRounds: Number(row.unpriced_rounds),
+      inputTokens: row.input_tokens === null ? null : Number(row.input_tokens),
+      outputTokens: row.output_tokens === null ? null : Number(row.output_tokens),
+      cacheReadTokens: row.cache_read_tokens === null ? null : Number(row.cache_read_tokens),
+      wallMs: Number(row.wall_ms),
+      rounds: Number(row.rounds),
+      outcome: outcome as TaskTelemetryOutcome,
+    })
   }
 
   private readRecord(conversationId: string): ConversationRecord | undefined {
@@ -1112,6 +1246,32 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
 
   async listContextEntries(conversationId: string): Promise<ContextEntry[]> {
     return this.readContextEntries(conversationId)
+  }
+
+  async saveTaskTelemetry(entry: TaskTelemetry): Promise<boolean> {
+    const normalized = normalizeTaskTelemetry(entry)
+    return this.transaction(() => {
+      if (this.selectTaskTelemetry.get(normalized.turnId)) return false
+      this.insertTaskTelemetry.run(
+        normalized.turnId,
+        normalized.conversationId,
+        normalized.mode,
+        normalized.estimatedCostUsd,
+        normalized.unpricedRounds,
+        normalized.inputTokens,
+        normalized.outputTokens,
+        normalized.cacheReadTokens,
+        normalized.wallMs,
+        normalized.rounds,
+        normalized.outcome,
+      )
+      return true
+    })
+  }
+
+  async listTaskTelemetry(conversationId: string): Promise<TaskTelemetry[]> {
+    return (this.listTaskTelemetryRows.all(conversationId) as Array<Record<string, unknown>>)
+      .map(row => this.readTaskTelemetry(row))
   }
 
   async findConversationBySessionId(sessionId: string): Promise<string | undefined> {
