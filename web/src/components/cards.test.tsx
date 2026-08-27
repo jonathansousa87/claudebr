@@ -107,4 +107,22 @@ describe('primeira execução — custo por tarefa', () => {
     )
     expect(screen.getByRole('complementary', { name: 'Custo por tarefa' })).not.toHaveTextContent('US$ 0,00')
   })
+
+  it('preserva custo e tokens desconhecidos como indisponíveis', () => {
+    render(
+      <TaskCostBanner
+        event={{
+          estimatedCostUsd: null,
+          inputTokens: null,
+          outputTokens: null,
+          wallMs: 12,
+          outcome: 'failure',
+        }}
+      />,
+    )
+    const banner = screen.getByRole('complementary', { name: 'Custo por tarefa' })
+    expect(banner).toHaveTextContent('Custo: indisponível')
+    expect(banner).toHaveTextContent('Tokens: indisponível')
+    expect(banner).toHaveTextContent('Desfecho: Falha')
+  })
 })

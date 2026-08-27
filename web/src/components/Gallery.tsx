@@ -234,6 +234,9 @@ export function Gallery() {
             implementationReviewer=""
             reviewerOptions={GALLERY_CODEX_MODELS}
             onReviewerChange={() => undefined}
+            fallback={{ model: '', effort: '' }}
+            fallbackRuntime="codex"
+            onFallbackChange={() => undefined}
           />
         </div>
         <p className="gallery-note mt-2 text-xs text-ink-muted">

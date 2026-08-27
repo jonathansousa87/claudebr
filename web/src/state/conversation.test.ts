@@ -124,6 +124,32 @@ describe('conversation reducer', () => {
     expect(notice.omniRouteAction).toBe(true)
   })
 
+  it('mostra escalonamento no stream sem depender do rótulo do modelo', () => {
+    const state = reduce(initialConversation, [
+      { type: 'escalation', trigger: 'divergence', round: 3, from: 'Barato', to: 'Forte' },
+    ])
+    expect(state.items[0]).toMatchObject({
+      kind: 'consensus-status',
+      phase: 'escalation',
+      label: 'Fallback acionado após divergence: Barato → Forte',
+    })
+  })
+
+  it('mantém eventos de planejamento e a decisão humana como itens distintos', () => {
+    const state = reduce(initialConversation, [
+      { type: 'consensus_plan', round: 1, plan: '1. Validar contrato' },
+      {
+        type: 'interaction',
+        id: 'plan-1',
+        kind: 'plan_decision',
+        plan: '1. Validar contrato',
+        message: 'Escolha o próximo passo.',
+      },
+    ])
+    expect(state.items.map(item => item.kind)).toEqual(['plan', 'interaction'])
+    expect(state.items[1]).toMatchObject({ kind: 'interaction', interactionId: 'plan-1', status: 'active' })
+  })
+
   it('a entrega de uma mensagem guiada atualiza o rótulo e registra falha', () => {
     let state = applyConversationEvent(
       { ...initialConversation, nextId: -5 },

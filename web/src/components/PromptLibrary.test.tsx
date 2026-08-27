@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { Composer } from './Composer'
 import { EMPTY_SELECTION, PromptLibraryPanel, type LibrarySelection } from './PromptLibrary'
-import { MOCK_SKILLS, SKILL_STAGES } from '@/data/prompts'
+import { SKILL_STAGES, type PlatformSkill } from '@/data/prompts'
 import { EMPTY_CATALOG } from '@/lib/models'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
@@ -40,6 +40,49 @@ const baseComposerProps = {
   onError: () => {},
 }
 
+const FIXTURE_SKILLS: PlatformSkill[] = [
+  {
+    id: 'skill-research-context',
+    label: 'Context Engineering',
+    title: 'Context Engineering',
+    stage: 'research',
+    stageLabel: 'Pesquisa',
+    description: 'Investiga arquivos relevantes, histórico e restrições antes de propor mudanças.',
+  },
+  {
+    id: 'skill-spec-planning',
+    label: 'Spec-Driven Planning',
+    title: 'Spec-Driven Planning',
+    stage: 'planning',
+    stageLabel: 'Planejamento',
+    description: 'Elabora especificações formais e critérios de aceitação testáveis.',
+  },
+  {
+    id: 'skill-incremental-impl',
+    label: 'Incremental Implementation',
+    title: 'Incremental Implementation',
+    stage: 'implementation',
+    stageLabel: 'Implementação',
+    description: 'Implementa em fatias pequenas com validação contínua e foco no diff.',
+  },
+  {
+    id: 'skill-review-quality',
+    label: 'Code Review & Quality',
+    title: 'Code Review & Quality',
+    stage: 'review',
+    stageLabel: 'Revisão',
+    description: 'Verifica corretude, segurança, contratos e regressões no diff gerado.',
+  },
+  {
+    id: 'skill-investigation-debug',
+    label: 'Root Cause Investigation',
+    title: 'Root Cause Investigation',
+    stage: 'investigation',
+    stageLabel: 'Investigação',
+    description: 'Analisa falhas, rastreia logs e identifica causas raiz sem suposições.',
+  },
+]
+
 function StatefulLibrary() {
   const [selection, setSelection] = useState<LibrarySelection>(EMPTY_SELECTION)
   return (
@@ -49,6 +92,7 @@ function StatefulLibrary() {
       selection={selection}
       onSelectionChange={setSelection}
       onAttachPrompt={() => {}}
+      skills={FIXTURE_SKILLS}
     />
   )
 }
@@ -62,7 +106,7 @@ describe('U7 — skills por etapa', () => {
       SKILL_STAGES.length,
     )
 
-    const skill = MOCK_SKILLS[0]!
+    const skill = FIXTURE_SKILLS[0]!
     const card = screen.getByRole('option', { name: new RegExp(skill.title) })
     await user.click(card)
 
@@ -76,7 +120,8 @@ describe('U7 — skills por etapa', () => {
     render(
       <Composer
         {...baseComposerProps}
-        librarySelection={{ templates: [], skills: [MOCK_SKILLS[0]!] }}
+        librarySelection={{ templates: [], skills: [FIXTURE_SKILLS[0]!] }}
+        skills={FIXTURE_SKILLS}
         onLibrarySelectionChange={() => {}}
         onSubmit={onSubmit}
       />,
@@ -88,7 +133,7 @@ describe('U7 — skills por etapa', () => {
     await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'investigue o contexto')
     await user.click(screen.getByRole('button', { name: 'Enviar' }))
 
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ skills: [MOCK_SKILLS[0]!.id] }))
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ skills: [FIXTURE_SKILLS[0]!.id] }))
   })
 
   it('nomeia quando o filtro não encontra skills ou ações', async () => {

@@ -12,8 +12,8 @@ function render(ui: ReactElement) {
 
 const baseProps = {
   seats: [
-    { label: 'Padrão', runtime: 'claude' as const, access: 'repo' as const },
-    { label: 'GPT-5', runtime: 'codex' as const, access: 'opinion' as const },
+    { seat: 0, label: 'Padrão', runtime: 'claude' as const, access: 'repo' as const },
+    { seat: 1, label: 'GPT-5', runtime: 'codex' as const, access: 'opinion' as const },
   ],
   statuses: {},
   liveAvailable: false,
@@ -71,11 +71,11 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
         mode="consensus"
         round={10}
         seats={[
-          { label: 'Cérebro', runtime: 'claude', access: 'opinion' },
-          { label: 'Participante 1', runtime: 'claude', access: 'repo' },
-          { label: 'Participante 2', runtime: 'codex', access: 'opinion' },
-          { label: 'Participante 3', runtime: 'claude', access: 'opinion' },
-          { label: 'Participante 4', runtime: 'codex', access: 'repo' },
+          { seat: 0, label: 'Cérebro', runtime: 'claude', access: 'repo' },
+          { seat: 1, label: 'Participante 1', runtime: 'claude', access: 'repo' },
+          { seat: 2, label: 'Participante 2', runtime: 'codex', access: 'opinion' },
+          { seat: 3, label: 'Participante 3', runtime: 'claude', access: 'opinion' },
+          { seat: 4, label: 'Participante 4', runtime: 'codex', access: 'repo' },
         ]}
       />,
     )
@@ -89,7 +89,7 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
       <RightPanel
         {...baseProps}
         mode="consensus"
-        seats={[{ label: 'Padrão do settings.json', runtime: 'claude', access: 'opinion', hasModel: false }]}
+        seats={[{ seat: 0, label: 'Padrão do settings.json', runtime: 'claude', access: 'repo', hasModel: false }]}
       />,
     )
     expect(document.querySelectorAll('.participant-card')).toHaveLength(0)
@@ -121,10 +121,10 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
         liveAvailable
         mode="consensus"
         seats={[
-          { label: 'Cérebro', runtime: 'claude', access: 'opinion' },
-          { label: 'Participante 1', runtime: 'codex', access: 'repo' },
+          { seat: 0, label: 'Cérebro', runtime: 'claude', access: 'repo' },
+          { seat: 1, label: 'Participante 1', runtime: 'codex', access: 'repo' },
         ]}
-        statuses={{ 'Participante 1': { state: 'running', round: 2 } }}
+        statuses={{ '1': { state: 'running', round: 2 } }}
       />,
     )
     expect(document.querySelector('.orchestration-beam')).not.toBeNull()
@@ -137,10 +137,30 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
       <RightPanel
         {...baseProps}
         mode="consensus"
-        statuses={{ 'Participante 1': { state: 'running', round: 2 } }}
+        statuses={{ '1': { state: 'running', round: 2 } }}
       />,
     )
     expect(document.querySelector('.orchestration-beam')).toBeNull()
     expect(document.querySelector('.orchestration-circuit')).toBeNull()
+  })
+
+  it('usa o seat do servidor quando dois modelos compartilham o mesmo rótulo', () => {
+    render(
+      <RightPanel
+        {...baseProps}
+        mode="consensus"
+        seats={[
+          { seat: 0, label: 'Mesmo modelo', runtime: 'claude', access: 'repo' },
+          { seat: 1, label: 'Mesmo modelo', runtime: 'claude', access: 'opinion' },
+        ]}
+        liveAvailable
+        statuses={{
+          '0': { state: 'done', verdict: 'agreed' },
+          '1': { state: 'running' },
+        }}
+      />,
+    )
+    expect(document.querySelectorAll('.participant-card-done')).toHaveLength(1)
+    expect(document.querySelectorAll('.participant-card-running')).toHaveLength(1)
   })
 })

@@ -9,14 +9,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ModelPicker } from './ModelPicker'
-import { COMPOSER_TRIGGER_CLASS, MAX_PARTICIPANTS, type ParticipantSeat } from './types'
+import { COMPOSER_TRIGGER_CLASS, MAX_PARTICIPANTS, type FallbackSelection, type ParticipantSeat } from './types'
 import { ResponsivePopover } from './ResponsivePopover'
 import {
   EFFORT_LABELS,
   effortKey,
   parseIdentity,
   preferredEffort,
-  selectorOptions,
   supportedEffortsFor,
   type CodexModel,
   type ProviderCatalog,
@@ -144,6 +143,9 @@ type Props = {
   implementationReviewer: string
   reviewerOptions: CodexModel[]
   onReviewerChange: (value: string) => void
+  fallback: FallbackSelection
+  fallbackRuntime: 'claude' | 'codex'
+  onFallbackChange: (next: FallbackSelection) => void
 }
 
 /**
@@ -161,9 +163,11 @@ export function ParticipantsPopover({
   implementationReviewer,
   reviewerOptions,
   onReviewerChange,
+  fallback,
+  fallbackRuntime,
+  onFallbackChange,
 }: Props) {
   const [open, setOpen] = useState(false)
-  const options = selectorOptions(catalog, models, codexModels)
   const configuredSeats = seats.filter(seat => Boolean(seat.model)).length
   const pendingSeats = seats.length - configuredSeats
   const pendingLabel = pendingSeats === 1 ? '1 pendente' : `${pendingSeats} pendentes`
@@ -211,6 +215,7 @@ export function ParticipantsPopover({
         ) : (
           <ItemGroup className="gap-1.5">
             {seats.map((seat, index) => {
+              const access = seat.access || 'repo'
               const identity = seat.model ? parseIdentity(seat.model) : null
               const supported = identity ? supportedEffortsFor(catalog, codexModels, identity) : []
               return (
@@ -242,7 +247,7 @@ export function ParticipantsPopover({
                   </ItemContent>
                   <ItemActions>
                     <RoleDropdown
-                      value={seat.access}
+                      value={access}
                       disabled={disabled}
                       onChange={access => updateSeat(index, { ...seat, access })}
                     />
@@ -285,6 +290,39 @@ export function ParticipantsPopover({
             Quem <strong className="text-ink-secondary">opina</strong> julga pelo texto; quem{' '}
             <strong className="text-ink-secondary">lê o código</strong> abre o projeto e custa mais.
           </p>
+        </div>
+
+        <ItemSeparator className="my-2" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="block text-xs text-ink-secondary">Fallback do cérebro</span>
+            <span className="block text-[10.5px] leading-snug text-ink-muted">Usado uma vez se o runtime principal escalar.</span>
+          </div>
+          <ModelPicker
+            catalog={catalog}
+            models={models}
+            codexModels={codexModels}
+            runtime={fallbackRuntime}
+            selectedModelValue={fallback.model}
+            effort={fallback.effort}
+            placeholder="Nenhum fallback"
+            triggerClassName="max-w-[10rem] justify-end"
+            disabled={disabled}
+            onModelChange={model => {
+              const identity = model ? parseIdentity(model) : null
+              const levels = identity ? supportedEffortsFor(catalog, codexModels, identity) : []
+              const savedLevel = identity ? localStorage.getItem(effortKey(identity.modelId)) : null
+              onFallbackChange({
+                model,
+                effort: identity && levels.length ? preferredEffort(levels, savedLevel) : '',
+              })
+            }}
+            onEffortChange={level => {
+              const identity = parseIdentity(fallback.model)
+              if (identity.modelId) localStorage.setItem(effortKey(identity.modelId), level)
+              onFallbackChange({ ...fallback, effort: level })
+            }}
+          />
         </div>
 
         {showReviewer && (

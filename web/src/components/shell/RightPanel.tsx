@@ -10,6 +10,8 @@ import { ParticipantCard, type ParticipantState } from '@/components/product/Par
 import type { Mode } from '@/components/Composer'
 
 export type SeatSummary = {
+  /** Server-assigned seat; the brain is always 0. */
+  seat: number
   label: string
   runtime: 'claude' | 'codex'
   access: 'opinion' | 'repo'
@@ -34,7 +36,7 @@ function TurnCircuit({
   if (!firstSeat) return null
 
   const nodes = circuitSeats.map((seat, index) => {
-    const status = statuses[seat.label]?.state
+    const status = statuses[String(seat.seat)]?.state
     const x = circuitSeats.length === 1 ? 160 : 28 + (index * 264) / (circuitSeats.length - 1)
     return {
       id: `seat-${index}`,
@@ -49,7 +51,7 @@ function TurnCircuit({
   const connections = nodes.slice(1).map((node, index) => ({
     from: nodes[0]!.id,
     to: node.id,
-    animated: statuses[circuitSeats[index + 1]!.label]?.state === 'running',
+    animated: statuses[String(circuitSeats[index + 1]!.seat)]?.state === 'running',
     color: 'var(--color-graph-trace)',
     pulseColor: 'var(--color-consensus)',
   }))
@@ -108,7 +110,7 @@ function OrchestrationPane({
   const runningParticipant = !chat && liveAvailable && beamSource
     ? visibleSeats
         .slice(1)
-        .map(seat => ({ seat, status: statuses[seat.label] }))
+        .map(seat => ({ seat, status: statuses[String(seat.seat)] }))
         .find(entry => entry.status?.state === 'running')
     : undefined
   return (
@@ -168,11 +170,11 @@ function OrchestrationPane({
                 />
               )}
               {visibleSeats.map(seat => {
-                const status = liveAvailable ? statuses[seat.label] : undefined
+                const status = liveAvailable ? statuses[String(seat.seat)] : undefined
                 return (
                   <ParticipantCard
-                    key={seat.label}
-                    ref={seat.label === beamSource?.label ? brainCardRef : seat.label === runningParticipant?.seat.label ? runningCardRef : undefined}
+                    key={seat.seat}
+                    ref={seat.seat === beamSource?.seat ? brainCardRef : seat.seat === runningParticipant?.seat.seat ? runningCardRef : undefined}
                     label={seat.label}
                     runtime={seat.runtime}
                     access={seat.access}

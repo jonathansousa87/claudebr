@@ -33,6 +33,7 @@ type Props = {
   disabled?: boolean
   placeholder?: string
   triggerClassName?: string
+  runtime?: 'claude' | 'codex'
 }
 
 /**
@@ -53,11 +54,18 @@ export function ModelPicker({
   disabled,
   placeholder = 'Selecionar modelo',
   triggerClassName,
+  runtime,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
 
-  const options = useMemo(() => selectorOptions(catalog, models, codexModels), [catalog, models, codexModels])
+  const options = useMemo(() => {
+    const all = selectorOptions(catalog, models, codexModels)
+    if (!runtime) return all
+    return all
+      .filter(({ group }) => (runtime === 'codex' ? group.providerId === 'codex' : group.providerId !== 'codex'))
+      .map(entry => ({ ...entry, options: entry.options }))
+  }, [catalog, models, codexModels, runtime])
   const identity = useMemo(() => parseIdentity(selectedModelValue), [selectedModelValue])
   const supported = useMemo(
     () => supportedEffortsFor(catalog, codexModels, identity),

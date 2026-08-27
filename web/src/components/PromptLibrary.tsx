@@ -3,8 +3,8 @@ import { Check } from 'lucide-react'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 import { EmptyState } from '@/components/product/EmptyState'
-import { MOCK_SKILLS, PROMPT_TEMPLATES, SKILL_STAGES } from '@/data/prompts'
-import type { PromptTemplate } from '@/data/prompts'
+import { PROMPT_TEMPLATES, SKILL_STAGES } from '@/data/prompts'
+import type { PlatformSkill, PromptTemplate } from '@/data/prompts'
 
 /**
  * Ações preparadas e skills — portado de `web/prompt-library.js`, redesenhado
@@ -13,11 +13,9 @@ import type { PromptTemplate } from '@/data/prompts'
  * A seleção é controlada pelo App porque o chip e o envio dependem dela.
  */
 
-type Skill = (typeof MOCK_SKILLS)[number]
-
 export type LibrarySelection = {
   templates: PromptTemplate[]
-  skills: Skill[]
+  skills: PlatformSkill[]
 }
 
 export const EMPTY_SELECTION: LibrarySelection = { templates: [], skills: [] }
@@ -28,6 +26,8 @@ export function PromptLibraryPanel({
   selection,
   onSelectionChange,
   onAttachPrompt,
+  skills,
+  skillsError,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -35,6 +35,8 @@ export function PromptLibraryPanel({
   onSelectionChange: (next: LibrarySelection) => void
   /** Card de ação insere o prompt na caixa? Não: vira chip. Só devolve foco. */
   onAttachPrompt: () => void
+  skills: PlatformSkill[]
+  skillsError?: string
 }) {
   const [status, setStatus] = useState('')
 
@@ -50,11 +52,13 @@ export function PromptLibraryPanel({
     onAttachPrompt()
   }
 
-  function toggleSkill(skill: Skill) {
-    const has = selection.skills.includes(skill)
+  function toggleSkill(skill: PlatformSkill) {
+    const has = selection.skills.some(item => item.id === skill.id)
     onSelectionChange({
       ...selection,
-      skills: has ? selection.skills.filter(item => item !== skill) : [...selection.skills, skill],
+      skills: has
+        ? selection.skills.filter(item => item.id !== skill.id)
+        : [...selection.skills, skill],
     })
     setStatus(has ? 'Skill removida do envio.' : 'Skill anexada ao envio.')
     onAttachPrompt()
@@ -69,8 +73,17 @@ export function PromptLibraryPanel({
         {status}
       </p>
       <CommandList>
+        {skillsError && (
+          <p className="border-b border-line px-3 py-2 text-xs text-warning" data-skill-catalog-error>
+            {skillsError}
+          </p>
+        )}
         <CommandEmpty>
-          <EmptyState kind="skills" className="min-h-[180px] border-0 bg-transparent p-4" />
+          <EmptyState
+            kind="skills"
+            className="min-h-[180px] border-0 bg-transparent p-4"
+            description={skillsError ?? undefined}
+          />
         </CommandEmpty>
         <CommandGroup heading="Ações preparadas">
           {PROMPT_TEMPLATES.map(template => (
@@ -97,7 +110,7 @@ export function PromptLibraryPanel({
         </CommandGroup>
 
         {SKILL_STAGES.map(stage => {
-          const stageSkills = MOCK_SKILLS.filter(skill => skill.stage === stage.id)
+          const stageSkills = skills.filter(skill => skill.stage === stage.id)
           if (!stageSkills.length) return null
           return (
             <CommandGroup key={stage.id} heading={stage.label}>
@@ -108,10 +121,10 @@ export function PromptLibraryPanel({
                       value={`${skill.title} ${skill.description}`}
                       data-skill-id={skill.id}
                       data-stage={stage.id}
-                      className={selection.skills.includes(skill) ? 'selected' : undefined}
+                      className={selection.skills.some(item => item.id === skill.id) ? 'selected' : undefined}
                       onSelect={() => toggleSkill(skill)}
                     >
-                      {selection.skills.includes(skill) ? (
+                      {selection.skills.some(item => item.id === skill.id) ? (
                         <Check aria-hidden="true" className="size-4 shrink-0" />
                       ) : (
                         <span className="size-4 shrink-0" aria-hidden="true" />

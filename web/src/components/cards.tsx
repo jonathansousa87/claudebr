@@ -328,9 +328,9 @@ export function TranslationWarning({ message }: { message: string }) {
 }
 
 export type TaskCostEvent = {
-  estimatedCostUsd: number
-  inputTokens?: number
-  outputTokens?: number
+  estimatedCostUsd: number | null
+  inputTokens?: number | null
+  outputTokens?: number | null
   wallMs: number
   rounds?: number
   outcome?: string
@@ -357,15 +357,18 @@ export function TaskCostBanner({
     impasse: 'Sem consenso',
     chat: 'Chat concluído',
     planned: 'Plano proposto',
+    failure: 'Falha',
+    cancelled: 'Interrompido',
   }
-  const tokensCount = (cost.inputTokens ?? 0) + (cost.outputTokens ?? 0)
+  const tokensKnown = cost.inputTokens !== null && cost.inputTokens !== undefined && cost.outputTokens !== null && cost.outputTokens !== undefined
+  const tokensCount = tokensKnown ? (cost.inputTokens ?? 0) + (cost.outputTokens ?? 0) : null
   return (
     <aside className="task-cost-banner mb-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-sm border border-line bg-surface px-3 py-1.5 text-[11.5px] text-ink-secondary" aria-label="Custo por tarefa">
       <span className="task-cost-metric inline-flex items-center gap-1">
-        Custo: <strong className="font-semibold text-ink-primary">{formatUsd(cost.estimatedCostUsd)}</strong>
+        Custo: <strong className="font-semibold text-ink-primary">{cost.estimatedCostUsd === null ? 'indisponível' : formatUsd(cost.estimatedCostUsd)}</strong>
       </span>
       <span className="task-cost-metric inline-flex items-center gap-1">
-        Tokens: <strong className="font-semibold text-ink-primary">{tokensCount.toLocaleString('pt-BR')}</strong>
+        Tokens: <strong className="font-semibold text-ink-primary">{tokensCount === null ? 'indisponível' : tokensCount.toLocaleString('pt-BR')}</strong>
       </span>
       <span className="task-cost-metric inline-flex items-center gap-1">
         Tempo: <strong className="font-semibold text-ink-primary">{formatDurationMs(cost.wallMs)}</strong>

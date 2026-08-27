@@ -4,7 +4,7 @@ import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Composer, MAX_PARTICIPANTS, type ParticipantSeat, type TurnPayload } from './Composer'
+import { Composer, MAX_PARTICIPANTS, normalizeParticipantSeats, type ParticipantSeat, type TurnPayload } from './Composer'
 import { EMPTY_SELECTION, type LibrarySelection } from './PromptLibrary'
 import { EMPTY_CATALOG, type ProviderCatalog } from '@/lib/models'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -99,6 +99,16 @@ describe('composer — comandos slash', () => {
 })
 
 describe('composer — participantes', () => {
+  it('normaliza assentos persistidos sem acesso para repo', () => {
+    expect(normalizeParticipantSeats([
+      { model: 'primary\u001fclaude-sonnet-4', effort: 'medium' },
+      { model: 'codex\u001fgpt-5', effort: 'high', access: 'opinion' },
+    ])).toEqual([
+      { model: 'primary\u001fclaude-sonnet-4', effort: 'medium', access: 'repo' },
+      { model: 'codex\u001fgpt-5', effort: 'high', access: 'opinion' },
+    ])
+  })
+
   it('o primeiro assento nasce "Lê o código" e o segundo "Opina"', async () => {
     const user = userEvent.setup()
     render(<StatefulComposer />)
@@ -159,6 +169,32 @@ describe('composer — participantes', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Configure um modelo para cada participante ou remova os assentos pendentes.')
   })
 
+  it('envia repo quando um assento antigo não tinha acesso', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    const catalog: ProviderCatalog = {
+      groups: [{
+        providerId: 'primary',
+        providerLabel: 'Assinatura Anthropic',
+        ready: true,
+        options: [{ providerId: 'primary', modelId: 'claude-sonnet-4', label: 'Sonnet 4' }],
+      }],
+    }
+    render(
+      <Composer
+        {...baseProps}
+        catalog={catalog}
+        seats={[{ model: 'primary\u001fclaude-sonnet-4', effort: '', access: undefined } as unknown as ParticipantSeat]}
+        onSubmit={onSubmit}
+      />,
+    )
+    await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'considere o participante')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(onSubmit.mock.calls[0]![0]!.participants).toEqual([
+      { providerId: 'primary', modelId: 'claude-sonnet-4', access: 'repo' },
+    ])
+  })
+
   it('explica como habilitar o OmniRoute quando o catálogo não tem modelos', async () => {
     const user = userEvent.setup()
     const catalog: ProviderCatalog = {
@@ -179,7 +215,7 @@ describe('composer — participantes', () => {
     ).toBeInTheDocument()
   })
 
-  it('o corpo do turno leva identidade composta, modo e consenso coerentes', async () => {
+  it('o corpo do turno leva identidade composta e modo coerentes', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
     const catalog: ProviderCatalog = {
@@ -212,10 +248,10 @@ describe('composer — participantes', () => {
     // Identidade composta: nunca só o modelId.
     expect(payload.modelId).toBe('claude-opus-4')
     expect(payload.mode).toBe('consensus')
-    expect(payload.consensus).toBe(true)
+    expect(payload).not.toHaveProperty('consensus')
   })
 
-  it('modo chat envia consensus=false pela regra de compatibilidade do contrato', async () => {
+  it('modo chat envia somente mode=chat', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
     render(<Composer {...baseProps} mode="chat" onSubmit={onSubmit} />)
@@ -223,10 +259,10 @@ describe('composer — participantes', () => {
     await user.click(screen.getByRole('button', { name: 'Enviar' }))
     const payload = onSubmit.mock.calls[0]![0]!
     expect(payload.mode).toBe('chat')
-    expect(payload.consensus).toBe(false)
+    expect(payload).not.toHaveProperty('consensus')
   })
 
-  it('modo planejamento envia mode=planning com consensus=true', async () => {
+  it('modo planejamento envia somente mode=planning', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
     render(<Composer {...baseProps} mode="planning" onSubmit={onSubmit} />)
@@ -234,7 +270,26 @@ describe('composer — participantes', () => {
     await user.click(screen.getByRole('button', { name: 'Enviar' }))
     const payload = onSubmit.mock.calls[0]![0]!
     expect(payload.mode).toBe('planning')
-    expect(payload.consensus).toBe(true)
+    expect(payload).not.toHaveProperty('consensus')
+  })
+
+  it('inclui a identidade do fallback escolhido no mesmo runtime', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    render(
+      <Composer
+        {...baseProps}
+        fallback={{ model: 'primary\u001fclaude-haiku-4', effort: 'medium' }}
+        onSubmit={onSubmit}
+      />,
+    )
+    await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'use o fallback se necessário')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+    expect(onSubmit.mock.calls[0]![0]!.fallback).toEqual({
+      providerId: 'primary',
+      modelId: 'claude-haiku-4',
+      effort: 'medium',
+    })
   })
 })
 

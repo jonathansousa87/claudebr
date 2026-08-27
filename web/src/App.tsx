@@ -2,7 +2,6 @@ import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState
 
 import {
   applyConversationEvent,
-  applyLiveUsage,
   initialConversation,
   type LiveMetrics,
   markDelivery,
@@ -15,6 +14,9 @@ import {
   type StreamEvent,
 } from '@/state/conversation'
 import { readNdjson } from '@/lib/api'
+import { buildTurnRequest } from '@/lib/turn-request'
+import { applyTurnStreamEvent, initialTurnStreamState } from '@/lib/turn-events'
+import { parsePublicSkills } from '@/lib/platform-skills'
 import { notifyError, notifyInfo, notifyWarning } from '@/lib/notifications'
 import { isTurnDisconnected, turnErrorMessage, TURN_INTERRUPTED_MESSAGE } from '@/lib/turn-status'
 import {
@@ -32,7 +34,7 @@ import { useConversationScroll } from '@/hooks/useConversationScroll'
 import { usePersistentFlag } from '@/hooks/usePersistentFlag'
 import { CodexReasoningCard, DebateRoundRow } from '@/components/cards'
 import { RoundSeparator } from '@/components/product/ParticipantCard'
-import { Composer, type Mode, type ParticipantSeat, type TurnPayload, type TaskCostState } from '@/components/Composer'
+import { Composer, normalizeParticipantSeats, type Mode, type ParticipantSeat, type TurnPayload, type TaskCostState } from '@/components/Composer'
 import { TopBar } from '@/components/shell/TopBar'
 import { LeftSidebar } from '@/components/shell/LeftSidebar'
 import { RightPanel, type ParticipantStatusMap, type SeatSummary } from '@/components/shell/RightPanel'
@@ -40,6 +42,7 @@ import { CommandPalette } from '@/components/shell/CommandPalette'
 import type { ReplyOutcome } from '@/components/InteractionCard'
 import { ConversationItemRenderer } from '@/components/ConversationItemRenderer'
 import { PromptLibraryPanel, EMPTY_SELECTION, type LibrarySelection } from '@/components/PromptLibrary'
+import type { PlatformSkill } from '@/data/prompts'
 import { CodeGraphPanel } from '@/components/CodeGraphPanel'
 import { FirstRunWelcome } from '@/components/FirstRunWelcome'
 import { GenerationIndicator } from '@/components/GenerationIndicator'
@@ -117,6 +120,8 @@ export function App() {
   const [modal, setModal] = useState<ModalKind>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [librarySelection, setLibrarySelection] = useState<LibrarySelection>(EMPTY_SELECTION)
+  const [skills, setSkills] = useState<PlatformSkill[]>([])
+  const [skillsError, setSkillsError] = useState('')
   const [graphOpen, setGraphOpen] = useState(false)
   // U2 — casca: colapso lembrado, métricas ao vivo, painéis novos.
   // A sidebar esquerda lembra o próprio colapso (M4, cookie sidebar_state).
@@ -136,7 +141,7 @@ export function App() {
       const saved = localStorage.getItem('claudebr:participants')
       if (saved) {
         const list = JSON.parse(saved)
-        if (Array.isArray(list)) return list.slice(0, 4)
+        if (Array.isArray(list)) return normalizeParticipantSeats(list)
       }
     } catch {
       // registro corrompido: começa vazio
@@ -146,8 +151,9 @@ export function App() {
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 820px)').matches)
 
   const changeSeats = useCallback((next: ParticipantSeat[]) => {
-    localStorage.setItem('claudebr:participants', JSON.stringify(next))
-    setSeats(next)
+    const normalized = normalizeParticipantSeats(next)
+    localStorage.setItem('claudebr:participants', JSON.stringify(normalized))
+    setSeats(normalized)
   }, [])
 
   const conversationRef = useRef<HTMLDivElement | null>(null)
@@ -161,6 +167,7 @@ export function App() {
   const codexModelsRef = useRef(codexModels)
   codexModelsRef.current = codexModels
   const stopRequestedRef = useRef(false)
+  const turnStreamStateRef = useRef(initialTurnStreamState)
 
   const { following, scrollToBottom } = useConversationScroll(conversationRef)
 
@@ -206,9 +213,7 @@ export function App() {
       // Enquanto verifica, o seletor fica desabilitado e a preferência salva
       // só é aplicada quando a descoberta assenta.
       if (state !== 'checking') {
-        const savedMode =
-          localStorage.getItem('claudebr:mode') ??
-          (localStorage.getItem('claudebr:consensus') === 'off' ? 'chat' : 'consensus')
+        const savedMode = localStorage.getItem('claudebr:mode') ?? 'consensus'
         setMode(available && savedMode !== 'chat' ? (savedMode as Mode) : 'chat')
       }
       return state
@@ -285,6 +290,8 @@ export function App() {
 
   const handleEvent = useCallback(
     (event: StreamEvent) => {
+      const nextTurnStreamState = applyTurnStreamEvent(turnStreamStateRef.current, event)
+      turnStreamStateRef.current = nextTurnStreamState
       switch (event.type) {
         case 'metadata': {
           setActiveModelLabel(event.model || '—')
@@ -340,34 +347,22 @@ export function App() {
         case 'usage': {
           dispatch(event)
           // Custo ao vivo e contexto na barra superior (U2).
-          setLiveMetrics(current => applyLiveUsage(current, event))
+          setLiveMetrics(nextTurnStreamState.liveMetrics)
           break
         }
 
         case 'participant_status': {
           // B2 — estado ao vivo de cada assento; um painel desenhado inteiro
           // em cima disto. Sem o evento, os cartões ficam em queued.
-          setParticipantLiveAvailable(true)
-          setCurrentRound(typeof event.round === 'number' ? event.round : currentRound)
-          setParticipantStatuses(current => ({
-            ...current,
-            [String(event.label)]: {
-              state: event.state,
-              verdict: event.verdict,
-              evidence: event.evidence,
-              round: event.round,
-            },
-            ...(typeof event.modelId === 'string' && event.modelId
-              ? {
-                  [event.modelId]: {
-                    state: event.state,
-                    verdict: event.verdict,
-                    evidence: event.evidence,
-                    round: event.round,
-                  },
-                }
-              : {}),
-          }))
+          setParticipantLiveAvailable(nextTurnStreamState.participantLiveAvailable)
+          setCurrentRound(nextTurnStreamState.currentRound)
+          setParticipantStatuses(nextTurnStreamState.participantStatuses)
+          break
+        }
+        case 'escalation': {
+          dispatch(event)
+          setStatus(`Fallback acionado: ${event.from} → ${event.to}`)
+          notifyInfo(`Fallback acionado após ${event.trigger || 'a divergência'}.`)
           break
         }
         case 'consensus': {
@@ -393,7 +388,6 @@ export function App() {
             }
             setMode('chat')
             localStorage.setItem('claudebr:mode', 'chat')
-            localStorage.setItem('claudebr:consensus', 'off')
             updateAgentActivity(
               'claude',
               `Implementando com ${event.modelLabel || event.providerLabel || 'Codex'}`,
@@ -422,7 +416,7 @@ export function App() {
               compactionInProgress.current = false
             }
           }
-          if (event.type === 'context_ledger') setLedger(event.entries ?? [])
+          if (event.type === 'context_ledger') setLedger(nextTurnStreamState.ledger)
           else {
             dispatch(event)
             if (event.type === 'translation_warning') {
@@ -472,7 +466,7 @@ export function App() {
         }
         case 'task_cost': {
           receivedTaskCost.current = true
-          setTaskCost({ kind: 'shown', event })
+          if (nextTurnStreamState.taskCostEvent) setTaskCost({ kind: 'shown', event: nextTurnStreamState.taskCostEvent })
           break
         }
         case 'done': {
@@ -534,6 +528,7 @@ export function App() {
       stopRequestedRef.current = false
       receivedTaskCost.current = false
       setTaskCost({ kind: 'hidden' })
+      turnStreamStateRef.current = initialTurnStreamState
       setBusy(true)
       setStatus('Claude está trabalhando…')
       // O turno novo abre seus próprios medidores.
@@ -564,21 +559,7 @@ export function App() {
         const response = await fetch('/api/turn', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            prompt: payload.prompt,
-            instructions: payload.instructions,
-            skills: payload.skills,
-            providerId: payload.providerId,
-            modelId: payload.modelId,
-            permissionMode: payload.permissionMode,
-            mode: payload.mode,
-            consensus: payload.consensus,
-            groundPlanProof: payload.groundPlanProof,
-            effort: payload.effort,
-            implementationReviewer: payload.implementationReviewer,
-            participants: payload.participants,
-            attachments: payload.attachments,
-          }),
+          body: JSON.stringify(buildTurnRequest(payload)),
         })
         if (!response.ok) {
           const body = await response.json()
@@ -736,6 +717,31 @@ export function App() {
     })()
   }, [applyCodexState, addError])
 
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const response = await fetch('/api/skills')
+        const body = await response.json()
+        if (!response.ok) throw new Error(body.error || 'Não foi possível carregar as skills.')
+        if (!Array.isArray(body.skills)) throw new Error('O catálogo de skills veio em formato inválido.')
+        const next = parsePublicSkills(body.skills)
+        if (!cancelled) {
+          setSkills(next)
+          setSkillsError('')
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setSkills([])
+          setSkillsError(error instanceof Error ? error.message : 'Não foi possível carregar as skills.')
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   // Layout estreito: sidebar e mapa disputam a mesma tela.
   useEffect(() => {
     const onChange = () => {
@@ -839,17 +845,19 @@ export function App() {
   }
   const orchestrationSeats: SeatSummary[] = [
     {
+      seat: 0,
       label: orchestrationLabel(selectedModelValue),
       runtime: parseIdentity(selectedModelValue).providerId === 'codex' ? 'codex' : 'claude',
-      access: 'opinion',
+      access: 'repo',
       hasModel: Boolean(parseIdentity(selectedModelValue).modelId),
     },
-    ...seats.map(seat => {
+    ...seats.map((seat, index) => {
       const identity = parseIdentity(seat.model)
       return {
+        seat: index + 1,
         label: orchestrationLabel(seat.model),
         runtime: identity.providerId === 'codex' ? ('codex' as const) : ('claude' as const),
-        access: seat.access,
+        access: seat.access || 'repo',
         hasModel: Boolean(identity.modelId),
       }
     }),
@@ -994,6 +1002,8 @@ export function App() {
             selection={librarySelection}
             onSelectionChange={setLibrarySelection}
             onAttachPrompt={() => document.querySelector<HTMLTextAreaElement>('#prompt')?.focus()}
+            skills={skills}
+            skillsError={skillsError}
           />
 
           <Composer
@@ -1011,7 +1021,6 @@ export function App() {
             onModeChange={next => {
               setMode(next)
               localStorage.setItem('claudebr:mode', next)
-              localStorage.setItem('claudebr:consensus', next === 'chat' ? 'off' : 'on')
             }}
             seats={seats}
             onSeatsChange={changeSeats}

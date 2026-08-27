@@ -8,7 +8,7 @@ import { ModelPicker } from './composer/ModelPicker'
 import { PermissionPicker } from './composer/PermissionPicker'
 import { ParticipantsPopover } from './composer/ParticipantsPopover'
 import { InstructionsAndAttachments } from './composer/InstructionsAndAttachments'
-import { MAX_PARTICIPANTS, type ParticipantSeat } from './composer/types'
+import { MAX_PARTICIPANTS, normalizeParticipantSeats, type FallbackSelection, type ParticipantSeat } from './composer/types'
 import {
   fileAsBase64,
   SUPPORTED_IMAGE_TYPES,
@@ -24,7 +24,7 @@ import type { LibrarySelection } from './PromptLibrary'
 
 export type Mode = 'chat' | 'planning' | 'consensus'
 
-export { MAX_PARTICIPANTS, type ParticipantSeat }
+export { MAX_PARTICIPANTS, normalizeParticipantSeats, type FallbackSelection, type ParticipantSeat }
 
 export type CommandEntry = {
   name: string
@@ -56,8 +56,7 @@ export type TurnPayload = {
   modelId: string
   permissionMode: string
   mode: Mode
-  /** Regra de compatibilidade do contrato: convive até a tarefa B4. */
-  consensus: boolean
+  fallback?: { providerId: string; modelId: string; effort?: string }
   groundPlanProof: boolean
   effort: string
   implementationReviewer: string
@@ -80,6 +79,9 @@ type Props = {
   onModeChange: (mode: Mode) => void
   seats: ParticipantSeat[]
   onSeatsChange: (next: ParticipantSeat[]) => void
+  /** Optional controlled fallback; omitted callers keep it local to the composer. */
+  fallback?: FallbackSelection
+  onFallbackChange?: (next: FallbackSelection) => void
   groundProof: 'off' | 'on'
   libraryOpen: boolean
   librarySelection: LibrarySelection
@@ -121,6 +123,7 @@ export function Composer(props: Props) {
   const [dragging, setDragging] = useState(false)
   const [reviewerOptions, setReviewerOptions] = useState<CodexModel[]>(codexModels)
   const [participantError, setParticipantError] = useState('')
+  const [fallback, setFallback] = useState<FallbackSelection>({ model: '', effort: '' })
   const [commandMenuDismissed, setCommandMenuDismissed] = useState(false)
   const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(0)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -132,6 +135,7 @@ export function Composer(props: Props) {
   const { seats } = props
 
   const identity = useMemo(() => parseIdentity(selectedModelValue), [selectedModelValue])
+  const fallbackSelection = props.fallback ?? fallback
   const slashCommand = findSlashCommand(prompt)
   const slashQuery = slashCommand?.query ?? null
   const filteredCommands = useMemo(() => {
@@ -192,6 +196,7 @@ export function Composer(props: Props) {
     const sentAttachments = attachments
     const instructions = props.librarySelection.templates
     const skills = props.librarySelection.skills.map(skill => skill.id)
+    const fallbackIdentity = parseIdentity(fallbackSelection.model)
     if (!text && !sentAttachments.length) return
     if (mode !== 'chat' && seats.some(seat => !seat.model)) {
       setParticipantError('Configure um modelo para cada participante ou remova os assentos pendentes.')
@@ -216,7 +221,14 @@ export function Composer(props: Props) {
       modelId: identity.modelId,
       permissionMode,
       mode,
-      consensus: mode !== 'chat',
+      ...(mode !== 'chat' && fallbackIdentity.modelId
+        ? {
+            fallback: {
+              ...fallbackIdentity,
+              ...(fallbackSelection.effort ? { effort: fallbackSelection.effort } : {}),
+            },
+          }
+        : {}),
       groundPlanProof: groundProof === 'on',
       effort,
       implementationReviewer,
@@ -227,7 +239,7 @@ export function Composer(props: Props) {
           return {
             ...seatIdentity,
             ...(seat.effort ? { effort: seat.effort } : {}),
-            access: seat.access || 'opinion',
+            access: seat.access || 'repo',
           }
         }),
       attachments: payloadAttachments,
@@ -442,6 +454,12 @@ export function Composer(props: Props) {
                 showReviewer={showReviewer}
                 implementationReviewer={implementationReviewer}
                 reviewerOptions={reviewerOptions}
+                fallback={fallbackSelection}
+                fallbackRuntime={identity.providerId === 'codex' ? 'codex' : 'claude'}
+                onFallbackChange={next => {
+                  if (props.fallback === undefined) setFallback(next)
+                  props.onFallbackChange?.(next)
+                }}
                 onReviewerChange={value => {
                   setImplementationReviewer(value)
                   if (value) localStorage.setItem('claudebr:implementation-reviewer', value)

@@ -373,6 +373,14 @@ export function applyConversationEvent(
         label: consensusLabel(event),
       })
     }
+    case 'escalation': {
+      return append(state, {
+        kind: 'consensus-status',
+        id: state.nextId,
+        phase: 'escalation',
+        label: `Fallback acionado após ${event.trigger || 'a divergência'}: ${event.from} → ${event.to}`,
+      })
+    }
     case 'review': {
       if (event.phase === 'started') {
         return append(state, {

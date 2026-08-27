@@ -14,3 +14,22 @@ export type ParticipantSeat = {
   effort: string
   access: 'repo' | 'opinion'
 }
+
+export type FallbackSelection = {
+  model: string
+  effort: string
+}
+
+/** Restores persisted seats to the same repo-first default as the server. */
+export function normalizeParticipantSeats(value: unknown): ParticipantSeat[] {
+  if (!Array.isArray(value)) return []
+  return value.slice(0, MAX_PARTICIPANTS).flatMap(entry => {
+    if (!entry || typeof entry !== 'object') return []
+    const seat = entry as Record<string, unknown>
+    return [{
+      model: typeof seat.model === 'string' ? seat.model : '',
+      effort: typeof seat.effort === 'string' ? seat.effort : '',
+      access: seat.access === 'opinion' ? 'opinion' as const : 'repo' as const,
+    }]
+  })
+}
