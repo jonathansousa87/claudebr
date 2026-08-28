@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import {
   applyConversationEvent,
   expireInteractions,
+  finalizeStreamingItems,
+  groupDebateItems,
   initialConversation,
   markDelivery,
   resolveInteraction,
@@ -31,6 +33,95 @@ describe('conversation reducer', () => {
     const state = reduce(initialConversation, [{ type: 'message', html: '<p>Histórico</p>' }])
 
     expect(state.items[0]).toEqual({ kind: 'assistant', id: 1, html: '<p>Histórico</p>', model: undefined, requestedModel: undefined })
+  })
+
+  it('claude_delta abre uma linha ao vivo e a mensagem final a substitui no lugar', () => {
+    const state = reduce(initialConversation, [
+      { type: 'claude_delta', delta: 'Olá, ' },
+      { type: 'claude_delta', delta: 'mundo' },
+      { type: 'message', html: '<p>Olá, mundo!</p>', text: 'Olá, mundo!', model: 'sonnet', requestedModel: 'opus', timestamp: 42 },
+    ])
+
+    expect(state.items).toHaveLength(1)
+    expect(state.items[0]).toMatchObject({
+      kind: 'assistant',
+      id: 1,
+      html: '<p>Olá, mundo!</p>',
+      text: 'Olá, mundo!',
+      model: 'sonnet',
+      requestedModel: 'opus',
+      timestamp: 42,
+    })
+    expect((state.items[0] as any).live).toBe(false)
+    expect((state.items[0] as any).streamed).toBe(false)
+  })
+
+  it('deltas de uma segunda mensagem abrem outra linha, sem reaproveitar a anterior', () => {
+    const state = reduce(initialConversation, [
+      { type: 'claude_delta', delta: 'primeira' },
+      { type: 'message', html: '<p>primeira</p>', text: 'primeira' },
+      { type: 'claude_delta', delta: 'segunda' },
+    ])
+
+    expect(state.items).toHaveLength(2)
+    expect(state.items[0]).toMatchObject({ kind: 'assistant', text: 'primeira', live: false, streamed: false })
+    expect(state.items[1]).toMatchObject({ kind: 'assistant', text: 'segunda', live: true, streamed: true })
+  })
+
+  it('finalizeStreamingItems preserva o texto parcial recebido e desliga o estado ao vivo', () => {
+    const streamed = reduce(initialConversation, [
+      { type: 'claude_delta', delta: 'resposta parcial' },
+    ])
+    const finalized = finalizeStreamingItems(streamed)
+
+    expect(finalized.items[0]).toMatchObject({ kind: 'assistant', text: 'resposta parcial', live: false, streamed: false })
+    // sem linhas em streaming, o estado é o mesmo objeto
+    expect(finalizeStreamingItems(finalized)).toBe(finalized)
+  })
+
+  it('recarregar a sessão reproduz o agrupamento do debate visto ao vivo', () => {
+    // Ao vivo: eventos de fase do debate separam as posições de cada rodada.
+    const live = [
+      { type: 'user', text: 'planeje X' },
+      { type: 'message', role: 'assistant', text: 'Posição inicial', html: '<p>Posição inicial</p>' },
+      { type: 'consensus', phase: 'started', rounds: 3 },
+      { type: 'consensus', phase: 'claude', round: 1, participant: 'Claude' },
+      { type: 'message', role: 'assistant', text: 'Defendo o plano A', html: '<p>Defendo o plano A</p>' },
+      { type: 'consensus', phase: 'codex', round: 1, participant: 'Codex' },
+      { type: 'codex_reasoning_complete', round: 1, text: 'resumo' },
+      { type: 'codex_message', text: 'Objeto', html: '<p>Objeto</p>', round: 1 },
+      { type: 'consensus', phase: 'reached', round: 1 },
+      { type: 'consensus_plan', plan: 'PLANO', round: 1 },
+    ]
+    // Persistido: o servidor grava agora os mesmos eventos (fases, escalação,
+    // usage) que antes existiam só no stream — a ordem é a mesma.
+    const persisted = live.map(event => {
+      if (event.type === 'message') return { ...event, type: 'assistant' as const }
+      return event
+    })
+
+    const run = (events: Array<Record<string, unknown>>) => {
+      let state = initialConversation
+      for (const event of events) state = applyConversationEvent(state, { ...event, live: false } as any)
+      return state
+    }
+
+    const liveState = run(live)
+    const replayedState = run(persisted)
+
+    const signature = (state: ConversationState) =>
+      groupDebateItems(state.items).map(group =>
+        group.kind === 'single'
+          ? ['single', group.item.kind]
+          : ['debate', group.round, group.main.map(item => item.kind), group.aside.length],
+      )
+
+    expect(signature(replayedState)).toEqual(signature(liveState))
+    // Os separadores de rodada existem nos dois caminhos — é o que impede as
+    // posições de se reagruparem lado a lado no recarregamento.
+    expect(replayedState.items.filter(item => item.kind === 'consensus-status')).toHaveLength(
+      liveState.items.filter(item => item.kind === 'consensus-status').length,
+    )
   })
 
   it('o raciocínio do Codex é chaveado por rodada e substituído no lugar', () => {
@@ -135,19 +226,39 @@ describe('conversation reducer', () => {
     })
   })
 
-  it('mantém eventos de planejamento e a decisão humana como itens distintos', () => {
+  it('mantém eventos de planejamento e a decisão humana como itens distintos e carrega melhorias', () => {
     const state = reduce(initialConversation, [
-      { type: 'consensus_plan', round: 1, plan: '1. Validar contrato' },
+      {
+        type: 'consensus_plan',
+        round: 1,
+        plan: '1. Validar contrato',
+        improvements: ['[Codex]: Usar cache', '[Revisor]: Adicionar log'],
+      },
       {
         type: 'interaction',
         id: 'plan-1',
         kind: 'plan_decision',
         plan: '1. Validar contrato',
+        improvements: ['[Codex]: Usar cache', '[Revisor]: Adicionar log'],
         message: 'Escolha o próximo passo.',
       },
     ])
     expect(state.items.map(item => item.kind)).toEqual(['plan', 'interaction'])
-    expect(state.items[1]).toMatchObject({ kind: 'interaction', interactionId: 'plan-1', status: 'active' })
+    expect(state.items[0]).toMatchObject({
+      kind: 'plan',
+      agreed: true,
+      round: 1,
+      text: '1. Validar contrato',
+      improvements: ['[Codex]: Usar cache', '[Revisor]: Adicionar log'],
+    })
+    expect(state.items[1]).toMatchObject({
+      kind: 'interaction',
+      interactionId: 'plan-1',
+      status: 'active',
+      event: {
+        improvements: ['[Codex]: Usar cache', '[Revisor]: Adicionar log'],
+      },
+    })
   })
 
   it('a entrega de uma mensagem guiada atualiza o rótulo e registra falha', () => {
@@ -160,5 +271,43 @@ describe('conversation reducer', () => {
     const row = state.items[0]
     if (row?.kind !== 'user') throw new Error()
     expect(row.delivery).toBe('Enviando…')
+  })
+
+  it('filtra defensivamente marcadores de consenso em mensagens de chat, mas não no debate', () => {
+    const textWithMarkers = 'Minha resposta final.\nCONSENSO: SIM\nMELHORIA: usar buffer\nBLOQUEIO: nenhum'
+    const state = reduce(initialConversation, [
+      { type: 'message', text: textWithMarkers, origin: 'brain', speakerLabel: 'Claude' },
+      { type: 'codex_message', text: textWithMarkers, origin: 'participant', speakerLabel: 'Consultor' },
+      { type: 'codex_message', text: textWithMarkers, origin: 'debate', round: 1 },
+    ])
+
+    expect((state.items[0] as any).text).toBe('Minha resposta final.')
+    expect((state.items[0] as any).origin).toBe('brain')
+    expect((state.items[0] as any).speakerLabel).toBe('Claude')
+
+    expect((state.items[1] as any).text).toBe('Minha resposta final.')
+    expect((state.items[1] as any).origin).toBe('participant')
+    expect((state.items[1] as any).speakerLabel).toBe('Consultor')
+
+    expect((state.items[2] as any).text).toBe(textWithMarkers)
+    expect((state.items[2] as any).origin).toBe('debate')
+  })
+
+  it('groupDebateItems não agrupa mensagens de chat em colunas mas agrupa debate', () => {
+    const chatItems = [
+      { kind: 'user', id: 1, text: 'Oi', attachments: [], instructions: [] },
+      { kind: 'assistant', id: 2, html: '<p>Cérebro</p>', text: 'Cérebro', origin: 'brain' },
+      { kind: 'codex-message', id: 3, html: '<p>Participante</p>', text: 'Participante', origin: 'participant' },
+    ] as any
+    const chatGroups = groupDebateItems(chatItems)
+    expect(chatGroups.map(g => g.kind)).toEqual(['single', 'single', 'single'])
+
+    const debateItems = [
+      { kind: 'assistant', id: 4, html: '<p>Claude deb</p>', text: 'Claude deb', origin: 'debate' },
+      { kind: 'codex-message', id: 5, html: '<p>Codex deb</p>', text: 'Codex deb', origin: 'debate', round: 1 },
+    ] as any
+    const debateGroups = groupDebateItems(debateItems)
+    expect(debateGroups).toHaveLength(1)
+    expect(debateGroups[0]!.kind).toBe('debate')
   })
 })

@@ -15,6 +15,7 @@ const payload: TurnPayload = {
   groundPlanProof: false,
   effort: 'high',
   implementationReviewer: '',
+  implementationReviewerEffort: '',
   participants: [
     { providerId: 'primary', modelId: 'claude-sonnet-4', access: 'repo' },
   ],
@@ -45,6 +46,16 @@ describe('turn request', () => {
       providerId: 'primary',
       modelId: 'claude-haiku-4',
       effort: 'medium',
+    })
+  })
+
+  it('inclui o esforço do revisor da implementação somente quando um nível foi escolhido', () => {
+    expect(buildTurnRequest(payload)).not.toHaveProperty('implementationReviewerEffort')
+    expect(
+      buildTurnRequest({ ...payload, implementationReviewer: 'gpt-5.6', implementationReviewerEffort: 'high' }),
+    ).toMatchObject({
+      implementationReviewer: 'gpt-5.6',
+      implementationReviewerEffort: 'high',
     })
   })
 })

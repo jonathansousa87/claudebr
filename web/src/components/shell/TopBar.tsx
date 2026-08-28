@@ -5,7 +5,7 @@ import { shortenPath } from '@/lib/format'
 /**
  * S1 — barra superior (U2). Projeto/sessão e modelo ativo. Custo ao vivo
  * e janela de contexto moram aqui, sempre visíveis — é o dado mais caro do
- * produto, não mora em modal. O seletor de modo (Chat/Planejamento/Consenso)
+ * produto, não mora em modal. O seletor de modo (Chat/Consenso)
  * mora no composer (M4.1): é uma escolha por turno, não do produto inteiro.
  */
 export function TopBar({

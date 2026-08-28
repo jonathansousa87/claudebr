@@ -6,6 +6,7 @@ import { describe, test } from 'node:test'
 import {
   buildProviderModelCatalog,
   chosenImplementer,
+  chosenImplementerEffort,
   implementerChoices,
   parseLocalModels,
   publishPrimaryModels,
@@ -382,6 +383,33 @@ describe('choosing who implements an agreed plan', () => {
 
   test('resolves the option the user picked', () => {
     assert.equal(chosenImplementer(implementerChoices(catalogWithCodex()), { option: 2 })?.modelId, 'glm')
+  })
+
+  test('carries the effort levels each model declares into the choices', () => {
+    const withEfforts = implementerChoices({
+      catalog: catalog(),
+      codexModels: [{ id: 'gpt-5.6', displayName: 'GPT-5.6', supportedEfforts: ['low', 'medium', 'ultra'] }],
+    })
+    const codexChoice = withEfforts.find(choice => choice.runtime === 'codex')
+    assert.deepEqual(codexChoice?.supportedEfforts, ['low', 'medium', 'ultra'])
+    // Um modelo que não declara níveis simplesmente não carrega o campo.
+    const plain = implementerChoices(catalogWithCodex())
+    assert.ok(plain.every(choice => choice.supportedEfforts === undefined))
+  })
+
+  test('accepts the picked effort only when the chosen model declares it', () => {
+    const choices = implementerChoices({
+      catalog: catalog(),
+      codexModels: [{ id: 'gpt-5.6', displayName: 'GPT-5.6', supportedEfforts: ['low', 'medium'] }],
+    })
+    const codexChoice = choices.find(choice => choice.runtime === 'codex')!
+    const claudeChoice = choices.find(choice => choice.runtime === 'claude' && choice.providerId === 'primary')!
+    assert.equal(chosenImplementerEffort(codexChoice, 'ultra'), undefined)
+    assert.equal(chosenImplementerEffort(codexChoice, 'medium'), 'medium')
+    assert.equal(chosenImplementerEffort(codexChoice, undefined), undefined)
+    // O nível é do modelo escolhido: um nível válido para o Codex não vale
+    // para um assento Claude que não o declara.
+    assert.equal(chosenImplementerEffort(claudeChoice, 'medium'), undefined)
   })
 
   test('implements nothing when the user declines or answers with nonsense', () => {

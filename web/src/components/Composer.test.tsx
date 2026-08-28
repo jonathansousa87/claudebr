@@ -130,20 +130,20 @@ describe('composer — participantes', () => {
     expect(add.closest('button')).toBeDisabled()
   })
 
-  it('em Chat o bloco de participantes e a prova do plano desaparecem', async () => {
+  it('em Chat a prova do plano desaparece, mas os agentes da conversa ficam', async () => {
     const user = userEvent.setup()
     render(<Composer {...baseProps} mode="chat" />)
-    expect(screen.queryByRole('button', { name: /participante/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /participante/ })).toBeInTheDocument()
     await user.click(screen.getByText('Manual'))
     expect(screen.queryByText('Prova do plano')).toBeNull()
   })
 
-  it('em Planejamento o revisor da implementação não aparece, mas os participantes sim', async () => {
+  it('em Consenso o revisor da implementação aparece dentro dos participantes', async () => {
     const user = userEvent.setup()
-    render(<Composer {...baseProps} mode="planning" />)
+    render(<Composer {...baseProps} mode="consensus" />)
     await openParticipants(user)
     expect(screen.getByText('Quem debate o plano')).toBeInTheDocument()
-    expect(screen.queryByText('Revisa o que foi implementado')).toBeNull()
+    expect(screen.getByText('Revisa o que foi implementado')).toBeInTheDocument()
   })
 
   it('nomeia o estado sem participantes extras e explica a próxima ação', async () => {
@@ -262,7 +262,7 @@ describe('composer — participantes', () => {
     expect(payload).not.toHaveProperty('consensus')
   })
 
-  it('modo planejamento envia somente mode=planning', async () => {
+  it('modo consenso envia somente mode=consensus', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
     render(<Composer {...baseProps} mode="planning" onSubmit={onSubmit} />)
@@ -271,6 +271,24 @@ describe('composer — participantes', () => {
     const payload = onSubmit.mock.calls[0]![0]!
     expect(payload.mode).toBe('planning')
     expect(payload).not.toHaveProperty('consensus')
+  })
+
+  it('envia o esforço escolhido para o revisor da implementação', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    localStorage.setItem('claudebr:implementation-reviewer', 'gpt-5.6')
+    localStorage.setItem('claudebr:implementation-reviewer-effort', 'high')
+    try {
+      render(<Composer {...baseProps} mode="consensus" onSubmit={onSubmit} />)
+      await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'debata o plano')
+      await user.click(screen.getByRole('button', { name: 'Enviar' }))
+      const payload = onSubmit.mock.calls[0]![0]!
+      expect(payload.implementationReviewer).toBe('gpt-5.6')
+      expect(payload.implementationReviewerEffort).toBe('high')
+    } finally {
+      localStorage.removeItem('claudebr:implementation-reviewer')
+      localStorage.removeItem('claudebr:implementation-reviewer-effort')
+    }
   })
 
   it('inclui a identidade do fallback escolhido no mesmo runtime', async () => {
@@ -300,21 +318,72 @@ describe('composer — modo (M4.2)', () => {
     render(<Composer {...baseProps} onModeChange={onModeChange} />)
     expect(screen.queryByRole('combobox', { name: /modo/i })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Consenso' }))
-    for (const label of ['Chat', 'Planejamento', 'Consenso']) {
+    // Só dois modos: o Planejamento foi absorvido pelo Consenso.
+    for (const label of ['Chat', 'Consenso']) {
       expect(screen.getByRole('menuitemradio', { name: label })).toBeInTheDocument()
     }
+    expect(screen.queryByRole('menuitemradio', { name: 'Planejamento' })).toBeNull()
     expect(screen.getByRole('menuitemradio', { name: 'Consenso' }).getAttribute('aria-checked')).toBe('true')
     await user.click(screen.getByRole('menuitemradio', { name: 'Chat' }))
     expect(onModeChange).toHaveBeenCalledWith('chat')
   })
 
-  it('com o Codex indisponível, Planejamento e Consenso ficam desabilitados', async () => {
+  it('com o Codex indisponível e sem agentes, só o Chat fica habilitado', async () => {
     const user = userEvent.setup()
-    render(<Composer {...baseProps} codexAvailable={false} />)
+    render(<Composer {...baseProps} codexAvailable={false} seats={[]} />)
     await user.click(screen.getByRole('button', { name: 'Consenso' }))
     expect(screen.getByRole('menuitemradio', { name: 'Chat' })).not.toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('menuitemradio', { name: 'Planejamento' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('menuitemradio', { name: 'Consenso' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  it('com agentes configurados, o Consenso fica habilitado mesmo sem Codex', async () => {
+    const user = userEvent.setup()
+    render(
+      <Composer
+        {...baseProps}
+        codexAvailable={false}
+        seats={[{ model: 'primary\u001fclaude-sonnet-4', effort: 'medium', access: 'repo' }]}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Consenso' }))
+    expect(screen.getByRole('menuitemradio', { name: 'Consenso' })).not.toHaveAttribute('aria-disabled', 'true')
+  })
+})
+
+describe('composer — anexos', () => {
+  function png(name: string) {
+    return new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: 'image/png' })
+  }
+
+  async function upload(user: ReturnType<typeof userEvent.setup>, input: HTMLInputElement, ...files: File[]) {
+    await user.upload(input, ...files)
+    input.value = ''
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  it('aceita novas seleções depois da primeira e depois de remover um anexo', async () => {
+    const user = userEvent.setup()
+    render(<StatefulComposer />)
+    const input = document.getElementById('file-input') as HTMLInputElement
+    const textarea = screen.getByLabelText('Mensagem ou instrução técnica')
+
+    await upload(user, input, png('a.png'))
+    expect(screen.getByAltText('a.png')).toBeInTheDocument()
+    // O marcador textual é inserido no prompt junto do anexo (não só o chip).
+    expect(textarea).toHaveValue('[Image #1]')
+
+    await upload(user, input, png('b.png'))
+    expect(screen.getAllByAltText(/\.png/)).toHaveLength(2)
+    expect(textarea).toHaveValue('[Image #1] [Image #2]')
+
+    // Remover a imagem também retira o marcador correspondente do texto.
+    await user.click(screen.getByRole('button', { name: 'Remover a.png' }))
+    expect(screen.getAllByAltText(/\.png/)).toHaveLength(1)
+    expect(textarea).toHaveValue('[Image #2]')
+
+    await upload(user, input, png('c.png'))
+    expect(screen.getAllByAltText(/\.png/)).toHaveLength(2)
+    expect(textarea).toHaveValue('[Image #2] [Image #3]')
   })
 })
 

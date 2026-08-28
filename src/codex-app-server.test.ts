@@ -8,6 +8,8 @@ import {
   type CodexServerRequest,
   CodexTransportError,
   declinedCodexServerRequest,
+  DEFAULT_CODEX_CHAT_INSTRUCTIONS,
+  DEFAULT_CODEX_DEBATE_INSTRUCTIONS,
   extractConsensus,
   stripTerminalControlSequences,
 } from './codex-app-server.js'
@@ -257,12 +259,53 @@ describe('Codex consensus protocol', () => {
     })
   })
 
-  test('keeps disagreement content and recognizes accents or plain ASCII', () => {
+  test('extracts SIM with single or multiple non-blocking improvements', () => {
+    assert.deepEqual(
+      extractConsensus('A solução está correta.\nMELHORIA: Usar Map em vez de objeto\nCONSENSO: SIM'),
+      {
+        text: 'A solução está correta.\nMELHORIA: Usar Map em vez de objeto',
+        agreed: true,
+        improvements: ['Usar Map em vez de objeto'],
+      },
+    )
+    assert.deepEqual(
+      extractConsensus(
+        'Plano sólido.\nMELHORIA: Adicionar tipagem no retorno\nMELHORIA: Documentar no README\nCONSENSO: SIM',
+      ),
+      {
+        text: 'Plano sólido.\nMELHORIA: Adicionar tipagem no retorno\nMELHORIA: Documentar no README',
+        agreed: true,
+        improvements: ['Adicionar tipagem no retorno', 'Documentar no README'],
+      },
+    )
+  })
+
+  test('keeps disagreement content and recognizes accents, plain ASCII and blockers', () => {
     assert.deepEqual(extractConsensus('Ainda falta validar o rollback.\nCONSENSO: NÃO'), {
       text: 'Ainda falta validar o rollback.',
       agreed: false,
     })
     assert.equal(extractConsensus('posição\nCONSENSO: NAO').agreed, false)
+    assert.deepEqual(
+      extractConsensus(
+        'O endpoint proposto quebra retrocompatibilidade.\nBLOQUEIO: Risco real\nCONSENSO: NÃO',
+      ),
+      {
+        text: 'O endpoint proposto quebra retrocompatibilidade.\nBLOQUEIO: Risco real',
+        agreed: false,
+        blocker: 'Risco real',
+      },
+    )
+  })
+
+  test('ignores improvements placed after the consensus marker', () => {
+    assert.deepEqual(
+      extractConsensus('CONSENSO: SIM\nMELHORIA: Esta melhoria veio depois e é ignorada'),
+      {
+        text: '',
+        agreed: true,
+      },
+    )
   })
 
   test('does not infer consensus when the required marker is absent', () => {
@@ -428,6 +471,32 @@ describe('Codex app-server stream', () => {
     try {
       assert.equal(await client.startOrResumeThread('codex-thread-antiga'), 'codex-thread-nova')
       assert.equal(fake.received.some(message => message.method === 'thread/start'), true)
+    } finally {
+      client.close()
+    }
+  })
+
+  test('uses default debate instructions when no instructions are given', async () => {
+    const fake = fakeProcess(answerHandshake)
+    const client = new CodexAppServer('/project', () => fake)
+    try {
+      await client.startOrResumeThread()
+      const start = fake.received.find(message => message.method === 'thread/start')
+      assert.equal(start?.params?.developerInstructions, DEFAULT_CODEX_DEBATE_INSTRUCTIONS)
+      assert.match(String(start?.params?.developerInstructions), /CONSENSO: SIM/)
+    } finally {
+      client.close()
+    }
+  })
+
+  test('sends custom chat developer instructions without consensus markers', async () => {
+    const fake = fakeProcess(answerHandshake)
+    const client = new CodexAppServer('/project', () => fake)
+    try {
+      await client.startOrResumeThread(undefined, undefined, DEFAULT_CODEX_CHAT_INSTRUCTIONS)
+      const start = fake.received.find(message => message.method === 'thread/start')
+      assert.equal(start?.params?.developerInstructions, DEFAULT_CODEX_CHAT_INSTRUCTIONS)
+      assert.doesNotMatch(String(start?.params?.developerInstructions), /CONSENSO/)
     } finally {
       client.close()
     }

@@ -25,6 +25,61 @@ function permissionItem(event: Partial<PermissionEvent>): Extract<
   }
 }
 
+function optionItem(
+  kind: 'implementer_choice',
+  options: Array<{ label: string; providerLabel?: string; efforts?: string[] }>,
+): Extract<ConversationItem, { kind: 'interaction' }> {
+  return {
+    kind: 'interaction',
+    id: 1,
+    interactionId: 'impl-1',
+    status: 'active',
+    event: {
+      id: 'impl-1',
+      kind,
+      options,
+    },
+  }
+}
+
+describe('a escolha do implementador oferece o esforço do modelo', () => {
+  it('mostra os níveis declarados e envia o esforço junto da escolha', async () => {
+    const user = userEvent.setup()
+    const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
+    render(
+      <InteractionCard
+        item={optionItem('implementer_choice', [
+          { label: 'Opus 4', providerLabel: 'Anthropic' },
+          { label: 'GPT-5.6', providerLabel: 'Codex', efforts: ['low', 'medium', 'high'] },
+        ])}
+        onReply={onReply}
+      />,
+    )
+    // O modelo com níveis nasce marcado, com o primeiro nível selecionado.
+    expect(screen.getByRole('radio', { name: /GPT-5\.6/ })).toBeChecked()
+    expect(screen.getByText('Esforço')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'low' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'high' }))
+    await user.click(screen.getByRole('button', { name: 'Implementar' }))
+    expect(onReply.mock.calls[0]![0]!.payload).toEqual({ option: 1, effort: 'high' })
+    expect(onReply.mock.calls[0]![0]!.status).toBe('answered')
+  })
+
+  it('modelo sem níveis declarados envia a escolha sem esforço', async () => {
+    const user = userEvent.setup()
+    const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
+    render(
+      <InteractionCard
+        item={optionItem('implementer_choice', [{ label: 'Opus 4', providerLabel: 'Anthropic' }])}
+        onReply={onReply}
+      />,
+    )
+    expect(screen.queryByText('Esforço')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Implementar' }))
+    expect(onReply.mock.calls[0]![0]!.payload).toEqual({ option: 0 })
+  })
+})
+
 describe('a permissão destaca a concessão de menor alcance', () => {
   it('oferece negar, permitir uma vez, nesta sessão e sempre neste projeto', () => {
     const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
@@ -73,12 +128,12 @@ function planDecisionItem(): Extract<ConversationItem, { kind: 'interaction' }> 
   }
 }
 
-describe('plan_decision — U6: a decisão que pode gastar dinheiro', () => {
-  it('explicita que aprovar o plano não inicia a implementação', () => {
+describe('plan_decision — o portão humano do Consenso', () => {
+  it('explicita que aprovar libera a implementação', () => {
     render(<InteractionCard item={planDecisionItem()} onReply={vi.fn()} />)
-    expect(screen.getByText('Fim do Planejamento · decisão sua')).toBeInTheDocument()
+    expect(screen.getByText('Plano acordado · decisão sua')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Aprovar plano' })).toBeInTheDocument()
-    expect(screen.getByText('Aprovar o plano encerra o planejamento; a implementação ainda não começa.')).toBeInTheDocument()
+    expect(screen.getByText('Aprovar libera a implementação do plano; corrigir ou redirecionar reabre o debate com a sua direção.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Corrigir' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Redirecionar' })).toBeInTheDocument()
   })
@@ -124,5 +179,28 @@ describe('plan_decision — U6: a decisão que pode gastar dinheiro', () => {
   it('sem custo disponível, a faixa diz e não inventa número', () => {
     const { container } = render(<InteractionCard item={planDecisionItem()} onReply={vi.fn()} />)
     expect(container.querySelector('.decision-cost-band')!.textContent).toContain('indisponível')
+  })
+
+  it('renderiza o bloco de melhorias dos participantes quando presentes', () => {
+    const item: Extract<ConversationItem, { kind: 'interaction' }> = {
+      kind: 'interaction',
+      id: 8,
+      interactionId: 'plan-dec-2',
+      status: 'active',
+      event: {
+        id: 'plan-dec-2',
+        kind: 'plan_decision',
+        plan: '1. Migrar a fila para Redis',
+        message: 'O plano está pronto.',
+        improvements: [
+          '[Codex]: Considerar usar pooling de conexões',
+          '[Revisor]: Adicionar métricas de latência',
+        ],
+      },
+    }
+    render(<InteractionCard item={item} onReply={vi.fn()} />)
+    expect(screen.getByText('Melhorias dos participantes')).toBeInTheDocument()
+    expect(screen.getByText('[Codex]: Considerar usar pooling de conexões')).toBeInTheDocument()
+    expect(screen.getByText('[Revisor]: Adicionar métricas de latência')).toBeInTheDocument()
   })
 })

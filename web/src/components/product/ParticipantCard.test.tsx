@@ -31,6 +31,12 @@ describe('ParticipantCard — estados ao vivo (U4)', () => {
     expect(screen.getByText(/3 evid\./)).toBeInTheDocument()
   })
 
+  it('cartão done com melhorias mostra indicador de melhorias', () => {
+    render(<ParticipantCard {...base} state="done" verdict="agreed_with_improvements" evidence={2} />)
+    expect(screen.getByText(/✓ concorda · com melhorias/)).toBeInTheDocument()
+    expect(screen.getByText(/2 evid\./)).toBeInTheDocument()
+  })
+
   it('objeção usa o marcador △', () => {
     render(<ParticipantCard {...base} state="done" verdict="objected" access="opinion" />)
     expect(screen.getByText(/△ objeta/)).toBeInTheDocument()

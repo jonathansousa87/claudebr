@@ -273,33 +273,6 @@ test('treats preparation as round zero and grants the next investigation after i
   assert.match(bRounds[1]?.prompt ?? '', /EVIDÊNCIA JÁ LEVANTADA/)
 })
 
-test('planning asks each participant once and lets the brain synthesize without consensus markers', async () => {
-  const { debate, rounds } = debateFixture()
-  const artifacts: unknown[] = []
-  const outputs = ['Análise do primeiro participante.', 'Análise do segundo participante.', 'Proposta sintetizada.']
-  debate.planning = true
-  debate.respondents = [
-    { runtime: 'claude', seat: 1, providerId: 'primary', modelId: 'a', access: 'repo', label: 'Participante A' },
-    { runtime: 'claude', seat: 2, providerId: 'primary', modelId: 'b', access: 'opinion', label: 'Participante B' },
-  ]
-  debate.onArtifact = artifact => artifacts.push(artifact)
-  debate.runClaudeRound = async (prompt, policy, overrides) => {
-    rounds.push({ prompt, policy, overrides })
-    return outputs[rounds.length - 1] ?? outputs.at(-1)!
-  }
-
-  const result = await runConsensusDebate(debate)
-
-  assert.deepEqual(result, { outcome: 'reached', round: 1 })
-  assert.equal(rounds.length, 3)
-  assert.doesNotMatch(rounds[0]?.prompt ?? '', /CONSENSO:/)
-  assert.doesNotMatch(rounds[1]?.prompt ?? '', /CONSENSO:/)
-  assert.doesNotMatch(rounds[2]?.prompt ?? '', /CONSENSO:/)
-  assert.match(rounds[2]?.prompt ?? '', /Análise do primeiro participante\./)
-  assert.match(rounds[2]?.prompt ?? '', /Análise do segundo participante\./)
-  assert.deepEqual(artifacts, [{ kind: 'agreed-plan', plan: 'Proposta sintetizada.' }])
-})
-
 test('writes a validated decision to the context ledger when consensus closes', async () => {
   const { debate } = debateFixture()
   const writes: Array<Array<{ kind: string; text: string }>> = []
@@ -349,4 +322,103 @@ test('marks a completed Codex round as unpriced for task telemetry', async () =>
 
   assert.deepEqual(result, { outcome: 'reached', round: 1 })
   assert.deepEqual(usage, [{ priced: false }])
+})
+
+test('unanimity with improvements closes in round 1 and carries improvements to artifact and ready event', async () => {
+  const { debate, events } = debateFixture()
+  const artifacts: Array<Record<string, unknown>> = []
+  debate.onArtifact = artifact => artifacts.push(artifact as unknown as Record<string, unknown>)
+  let respondentCall = 0
+  debate.runClaudeRound = async (prompt, _policy) => {
+    if (prompt.includes('MOST RECENT POSITION')) {
+      respondentCall += 1
+      if (respondentCall === 1) {
+        return 'Ótimo plano.\nMELHORIA: Usar Map em vez de objeto\nCONSENSO: SIM'
+      }
+      return 'Concordo plenamente.\nMELHORIA: Adicionar teste de carga\nCONSENSO: SIM'
+    }
+    return 'Posição inicial.\n' + PLAN
+  }
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, {
+    outcome: 'reached',
+    round: 1,
+    improvements: [
+      '[Opinião]: Usar Map em vez de objeto',
+      '[Repo]: Adicionar teste de carga',
+    ],
+  })
+  assert.deepEqual(artifacts, [
+    {
+      kind: 'agreed-plan',
+      plan: 'Plano de teste.\nPROVA: npm run check',
+      improvements: [
+        '[Opinião]: Usar Map em vez de objeto',
+        '[Repo]: Adicionar teste de carga',
+      ],
+    },
+  ])
+
+  const readyEvent = events.find(event => event.type === 'consensus' && event.phase === 'ready')
+  assert.ok(readyEvent)
+  assert.deepEqual(readyEvent.improvements, [
+    '[Opinião]: Usar Map em vez de objeto',
+    '[Repo]: Adicionar teste de carga',
+  ])
+
+  const statuses = events.filter(event => event.type === 'participant_status' && event.state === 'done')
+  const opinionStatus = statuses.find(s => s.label === 'Opinião')
+  assert.equal(opinionStatus?.verdict, 'agreed_with_improvements')
+})
+
+test('veto with BLOQUEIO reopens the debate while unanimity is preserved', async () => {
+  const { debate } = debateFixture()
+  debate.maxRounds = 2
+  let roundCount = 0
+  debate.runClaudeRound = async prompt => {
+    if (prompt.startsWith('Revise your position')) {
+      return `Posição revisada.\n${PLAN}`
+    }
+    roundCount += 1
+    if (roundCount === 1) {
+      return 'BLOQUEIO: Risco real\nFalta tratar rollback em caso de falha.\nCONSENSO: NÃO'
+    }
+    return 'Agora sim está seguro.\nCONSENSO: SIM'
+  }
+
+  const result = await runConsensusDebate(debate)
+
+  assert.deepEqual(result, { outcome: 'reached', round: 2 })
+})
+
+test('round 3 escalation ignores SIM with improvements and triggers only on veto', async () => {
+  const { debate } = debateFixture()
+  debate.maxRounds = 4
+  const escalations: Array<{ trigger: string; round: number }> = []
+  debate.onEscalation = (_p, event) => escalations.push(event)
+
+  // Simulation: respondents in round 1 & 2 reject, in round 3 one agrees with improvements, one agrees
+  let callIndex = 0
+  debate.runClaudeRound = async prompt => {
+    if (prompt.startsWith('Revise your position')) {
+      return `Posição revisada.\n${PLAN}`
+    }
+    callIndex += 1
+    // Round 1 (2 calls), Round 2 (2 calls), Round 3 (2 calls)
+    if (callIndex <= 4) {
+      return 'BLOQUEIO: Não executável\nAinda falta definir contrato.\nCONSENSO: NÃO'
+    }
+    // Round 3: Both agree (one with improvement)
+    return 'MELHORIA: Pequeno ajuste\nCONSENSO: SIM'
+  }
+
+  const result = await runConsensusDebate(debate)
+
+  assert.equal(result.outcome, 'reached')
+  assert.equal(result.round, 3)
+  // No divergence escalation because in round 3 there was no agreed === false
+  const divergenceEscalations = escalations.filter(e => e.trigger === 'divergence')
+  assert.equal(divergenceEscalations.length, 0)
 })

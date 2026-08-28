@@ -35,6 +35,12 @@ export type CodexTurnResult = {
   status: string
 }
 
+export type CodexAttachment = {
+  name: string
+  mediaType: string
+  data: string
+}
+
 export type CodexModelInfo = {
   id: string
   displayName: string
@@ -80,7 +86,16 @@ type ActiveTurn = {
 
 export type SpawnCodex = () => ChildProcessWithoutNullStreams
 
-const CONSENSUS_PATTERN = /(?:^|\n)\s*CONSENSO:\s*(SIM|NÃO|NAO)\s*$/i
+export type ExtractedConsensus = {
+  text: string
+  agreed?: boolean
+  improvements?: string[]
+  blocker?: string
+}
+
+const CONSENSUS_PATTERN = /(?:^|\n)\s*CONSENSO:\s*(SIM|NÃO|NAO)(?:\s*$|\s*\n)/i
+const IMPROVEMENT_LINE_PATTERN = /^\s*MELHORIA:\s*(.+)$/i
+const BLOCKER_LINE_PATTERN = /^\s*BLOQUEIO:\s*(.+)$/i
 const TERMINAL_CONTROL_SEQUENCE = /\u001B\[[0-?]*[ -/]*[@-~]/g
 const REQUEST_TIMEOUT_MS = 30_000
 
@@ -101,12 +116,33 @@ export function stripTerminalControlSequences(text: string): string {
   return text.replace(TERMINAL_CONTROL_SEQUENCE, '')
 }
 
-export function extractConsensus(text: string): { text: string; agreed?: boolean } {
+export function extractConsensus(text: string): ExtractedConsensus {
   const match = CONSENSUS_PATTERN.exec(text)
   if (!match) return { text: text.trim() }
+  const agreed = match[1]?.toUpperCase() === 'SIM'
+  const beforeMarker = text.slice(0, match.index).trim()
+  const lines = beforeMarker.split('\n')
+  const improvements: string[] = []
+  let blocker: string | undefined
+
+  for (const line of lines) {
+    const impMatch = IMPROVEMENT_LINE_PATTERN.exec(line)
+    if (impMatch && impMatch[1]?.trim()) {
+      improvements.push(impMatch[1].trim())
+    }
+    if (!agreed && !blocker) {
+      const blkMatch = BLOCKER_LINE_PATTERN.exec(line)
+      if (blkMatch && blkMatch[1]?.trim()) {
+        blocker = blkMatch[1].trim()
+      }
+    }
+  }
+
   return {
-    text: text.slice(0, match.index).trim(),
-    agreed: match[1]?.toUpperCase() === 'SIM',
+    text: beforeMarker,
+    agreed,
+    ...(improvements.length > 0 ? { improvements } : {}),
+    ...(blocker ? { blocker } : {}),
   }
 }
 
@@ -124,6 +160,17 @@ export function declinedCodexServerRequest(method: string): JsonObject {
   if (method === 'mcpServer/elicitation/request') return { action: 'decline', content: null }
   return {}
 }
+
+export const DEFAULT_CODEX_DEBATE_INSTRUCTIONS =
+  'You take part in a technical debate with Claude Code. Always answer in English. ' +
+  'Analyse independently, confront premises, present evidence and look for a common solution. ' +
+  'You are read-only: do not edit files. End every position with the isolated line ' +
+  'CONSENSO: SIM only if you fully agree with the current solution; otherwise use CONSENSO: NÃO.'
+
+export const DEFAULT_CODEX_CHAT_INSTRUCTIONS =
+  'You are answering in a direct chat session. ' +
+  'Analyse independently, provide direct and clear answers. ' +
+  'You are read-only: do not edit files.'
 
 export class CodexAppServer {
   private child?: ChildProcessWithoutNullStreams
@@ -191,17 +238,17 @@ export class CodexAppServer {
     })
   }
 
-  async startOrResumeThread(threadId?: string, signal?: AbortSignal): Promise<string> {
+  async startOrResumeThread(
+    threadId?: string,
+    signal?: AbortSignal,
+    instructions?: string,
+  ): Promise<string> {
     await this.ensureInitialized(signal)
     const common = {
       cwd: this.cwd,
       approvalPolicy: 'never',
       sandbox: 'read-only',
-      developerInstructions:
-        'You take part in a technical debate with Claude Code. Always answer in English. ' +
-        'Analyse independently, confront premises, present evidence and look for a common solution. ' +
-        'You are read-only: do not edit files. End every position with the isolated line ' +
-        'CONSENSO: SIM only if you fully agree with the current solution; otherwise use CONSENSO: NÃO.',
+      developerInstructions: instructions ?? DEFAULT_CODEX_DEBATE_INSTRUCTIONS,
     }
     try {
       const result = (await this.request(
@@ -231,6 +278,7 @@ export class CodexAppServer {
     model?: string,
     onRequest?: CodexServerRequestHandler,
     effort?: string,
+    attachments?: CodexAttachment[],
   ): Promise<CodexTurnResult> {
     return this.startTurn({
       threadId,
@@ -243,6 +291,7 @@ export class CodexAppServer {
       model,
       onRequest,
       effort,
+      attachments,
     })
   }
 
@@ -341,8 +390,10 @@ export class CodexAppServer {
      * client never has to import the debate's type and invert the dependency.
      */
     effort?: string
+    /** Anexos binários que o modelo nativo suporta (imagens, PDF, etc). */
+    attachments?: CodexAttachment[]
   }): Promise<CodexTurnResult> {
-    const { threadId, prompt, onEvent, signal, approvalPolicy, sandboxPolicy, implementation, model, onRequest, effort } = input
+    const { threadId, prompt, onEvent, signal, approvalPolicy, sandboxPolicy, implementation, model, onRequest, effort, attachments } = input
     if (signal?.aborted) throw abortedError()
     await this.ensureInitialized(signal)
     if (this.activeTurn) throw new Error('Codex já está processando outro turno.')
@@ -381,9 +432,28 @@ export class CodexAppServer {
     }
     signal?.addEventListener('abort', abort, { once: true })
     try {
+      const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+      // Formato VERDADEIRO do protocolo do Codex app-server (gerado pelo
+      // `codex app-server generate-json-schema` v0.150.1):
+      // Imagem: { type: 'image', url: 'data:...', detail?: 'auto'|'low'|'high'|'original' }
+      // Texto:  { type: 'text', text: '...' }
+      const contentBlocks = attachments?.length
+        ? [
+            ...attachments.map(att => {
+              if (IMAGE_TYPES.has(att.mediaType)) {
+                return { type: 'image' as const, url: `data:${att.mediaType};base64,${att.data}`, detail: 'auto' as const }
+              }
+              if (att.mediaType === 'application/pdf') {
+                return { type: 'text' as const, text: `[PDF: ${att.name}]` }
+              }
+              return { type: 'text' as const, text: Buffer.from(att.data, 'base64').toString('utf8') }
+            }),
+            { type: 'text' as const, text: prompt },
+          ]
+        : [{ type: 'text' as const, text: prompt }]
       const started = (await this.request('turn/start', {
         threadId,
-        input: [{ type: 'text', text: prompt }],
+        input: contentBlocks,
         cwd: this.cwd,
         approvalPolicy,
         sandboxPolicy,

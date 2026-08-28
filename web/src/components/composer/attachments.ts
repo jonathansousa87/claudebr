@@ -3,6 +3,25 @@ export type LocalAttachment = {
   file: File
   mediaType: string
   previewUrl?: string
+  /**
+   * Número do marcador `[Image #N]` inserido no texto (só imagens), no padrão
+   * do Claude Code/Codex CLI: a imagem fica na ordem em que o marcador está
+   * no texto, não empilhada antes dele.
+   */
+  marker?: number
+}
+
+/** `crypto.randomUUID` só existe em contexto seguro (https/localhost). */
+export function safeRandomId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+/** Marcador textual de uma imagem no prompt, no padrão `[Image #N]`. */
+export function imageMarker(marker: number): string {
+  return `[Image #${marker}]`
 }
 
 export const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])

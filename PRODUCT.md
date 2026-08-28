@@ -29,8 +29,11 @@ derivada dos planos de interface e do contrato do produto.
 ## Operating Context
 
 - A pessoa acompanha uma sessão aberta por minutos enquanto o debate roda.
-- O fluxo passa por Chat, Planejamento e Consenso; consenso pode envolver
-  participantes com papéis de opinião ou leitura do código.
+- O fluxo tem dois modos, Chat e Consenso, alternáveis a qualquer momento sem
+  perder contexto; o Chat pode envolver agentes opcionais consultados na
+  conversa, e o Consenso pode envolver participantes com papéis de opinião ou
+  leitura do código, portão humano do plano e escolha de implementador com
+  esforço.
 - O painel de orquestração mostra rodada, contexto, custo, atividade, arquivos
   e estados dos participantes quando esses eventos estão disponíveis.
 - A interface precisa degradar com clareza quando Codex, OmniRoute, mapa do

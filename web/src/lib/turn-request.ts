@@ -17,6 +17,9 @@ export function buildTurnRequest(payload: TurnPayload): Record<string, unknown> 
     groundPlanProof: payload.groundPlanProof,
     effort: payload.effort,
     implementationReviewer: payload.implementationReviewer,
+    ...(payload.implementationReviewerEffort
+      ? { implementationReviewerEffort: payload.implementationReviewerEffort }
+      : {}),
     participants: payload.participants,
     attachments: payload.attachments,
   }

@@ -29,6 +29,8 @@ nas conversas atuais.
 - perguntas interativas do `AskUserQuestion`;
 - permissões por ação, por sessão ou persistentes no projeto;
 - modos Manual, Aceitar edições, Planejamento e Automático;
+- modos **Chat** (conversa livre, agentes opcionais) e **Consenso** (debate,
+  plano e implementação), alternáveis a qualquer momento sem perder contexto;
 - seleção dos modelos disponíveis no Claude Code e no `settings.json`;
 - lista dos comandos `/` disponíveis na instalação atual;
 - retomada de sessões anteriores, equivalente a `claude --resume`;

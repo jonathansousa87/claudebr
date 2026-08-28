@@ -62,6 +62,20 @@
   --color-action-soft: rgba(59, 130, 246, 0.1);
   --color-action-hover: #60a5fa;
 
+  /* Participantes do chat (paleta de 6 tons acessíveis no tema escuro) */
+  --color-speaker-1: #38bdf8;
+  --color-speaker-1-soft: rgba(56, 189, 248, 0.15);
+  --color-speaker-2: #a78bfa;
+  --color-speaker-2-soft: rgba(167, 139, 250, 0.15);
+  --color-speaker-3: #f472b6;
+  --color-speaker-3-soft: rgba(244, 114, 182, 0.15);
+  --color-speaker-4: #fb923c;
+  --color-speaker-4-soft: rgba(251, 146, 60, 0.15);
+  --color-speaker-5: #2dd4bf;
+  --color-speaker-5-soft: rgba(45, 212, 191, 0.15);
+  --color-speaker-6: #e879f9;
+  --color-speaker-6-soft: rgba(232, 121, 249, 0.15);
+
   /* Geometria compartilhada pelos utilitários e pelos poucos estilos residuais. */
   --radius-xs: 3px;
   --radius-sm: 5px;

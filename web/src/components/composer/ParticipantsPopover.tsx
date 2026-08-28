@@ -11,6 +11,7 @@ import {
 import { ModelPicker } from './ModelPicker'
 import { COMPOSER_TRIGGER_CLASS, MAX_PARTICIPANTS, type FallbackSelection, type ParticipantSeat } from './types'
 import { ResponsivePopover } from './ResponsivePopover'
+import type { Mode } from '../Composer'
 import {
   EFFORT_LABELS,
   effortKey,
@@ -139,10 +140,13 @@ type Props = {
   models: Array<{ value: string; displayName?: string }>
   codexModels: CodexModel[]
   disabled: boolean
+  mode: Mode
   showReviewer: boolean
   implementationReviewer: string
+  implementationReviewerEffort: string
   reviewerOptions: CodexModel[]
   onReviewerChange: (value: string) => void
+  onReviewerEffortChange: (level: string) => void
   fallback: FallbackSelection
   fallbackRuntime: 'claude' | 'codex'
   onFallbackChange: (next: FallbackSelection) => void
@@ -150,7 +154,9 @@ type Props = {
 
 /**
  * Assentos vivem aqui — zero por padrão, um `Item` por participante. Portado
- * de `Composer.tsx`'s `fieldset` (Parte 4.1 do PLANO-UI-MELHORIAS).
+ * de `Composer.tsx`'s `fieldset` (Parte 4.1 do PLANO-UI-MELHORIAS). No Chat os
+ * mesmos assentos viram agentes consultados na conversa; no Consenso eles
+ * debatem o plano.
  */
 export function ParticipantsPopover({
   seats,
@@ -159,10 +165,13 @@ export function ParticipantsPopover({
   models,
   codexModels,
   disabled,
+  mode,
   showReviewer,
   implementationReviewer,
+  implementationReviewerEffort,
   reviewerOptions,
   onReviewerChange,
+  onReviewerEffortChange,
   fallback,
   fallbackRuntime,
   onFallbackChange,
@@ -171,6 +180,9 @@ export function ParticipantsPopover({
   const configuredSeats = seats.filter(seat => Boolean(seat.model)).length
   const pendingSeats = seats.length - configuredSeats
   const pendingLabel = pendingSeats === 1 ? '1 pendente' : `${pendingSeats} pendentes`
+  // O esforço do revisor só existe para o modelo que declara níveis: um
+  // modelo sem catálogo não oferece o seletor, igual a qualquer outro assento.
+  const reviewerEfforts = reviewerOptions.find(model => model.id === implementationReviewer)?.supportedEfforts ?? []
 
   function updateSeat(index: number, next: ParticipantSeat) {
     onSeatsChange(seats.map((seat, seatIndex) => (seatIndex === index ? next : seat)))
@@ -186,7 +198,7 @@ export function ParticipantsPopover({
       onOpenChange={setOpen}
       title={
         <span className="flex items-center justify-between gap-3">
-          <span>Quem debate o plano</span>
+          <span>{mode === 'chat' ? 'Agentes da conversa' : 'Quem debate o plano'}</span>
           <span className="text-xs font-normal text-muted-foreground">
             {configuredSeats} de {MAX_PARTICIPANTS}{pendingSeats > 0 ? ` · ${pendingLabel}` : ''}
           </span>
@@ -330,12 +342,22 @@ export function ParticipantsPopover({
             <ItemSeparator className="my-2" />
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-ink-secondary">Revisa o que foi implementado</span>
-              <ReviewerDropdown
-                value={implementationReviewer}
-                options={reviewerOptions}
-                onChange={onReviewerChange}
-                disabled={disabled}
-              />
+              <div className="flex items-center gap-1">
+                <ReviewerDropdown
+                  value={implementationReviewer}
+                  options={reviewerOptions}
+                  onChange={onReviewerChange}
+                  disabled={disabled}
+                />
+                {Boolean(implementationReviewer) && (
+                  <EffortDropdown
+                    value={implementationReviewerEffort}
+                    levels={reviewerEfforts}
+                    onChange={onReviewerEffortChange}
+                    disabled={disabled}
+                  />
+                )}
+              </div>
             </div>
           </>
         )}

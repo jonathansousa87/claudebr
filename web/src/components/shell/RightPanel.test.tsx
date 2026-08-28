@@ -36,7 +36,7 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
 
   it('em Chat mostra só contexto e custo — sem RODADA e sem cartões', async () => {
     const user = userEvent.setup()
-    render(<RightPanel {...baseProps} mode="chat" />)
+    render(<RightPanel {...baseProps} mode="chat" seats={[baseProps.seats[0]!]} />)
     expect(screen.getByText('CONTEXTO')).toBeInTheDocument()
     expect(screen.getByText('CUSTO')).toBeInTheDocument()
     expect(screen.queryByText('RODADA')).toBeNull()
@@ -45,6 +45,13 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     expect(chatHelp).toBeInTheDocument()
     await user.hover(chatHelp)
     expect(await screen.findByText(/Conversa direta com o modelo/)).toBeInTheDocument()
+  })
+
+  it('em Chat com agentes, os cartões dos agentes aparecem — sem RODADA', () => {
+    render(<RightPanel {...baseProps} mode="chat" />)
+    expect(screen.queryByText('RODADA')).toBeNull()
+    expect(screen.queryByText('Padrão')).toBeNull()
+    expect(screen.getByText('GPT-5')).toBeInTheDocument()
   })
 
   it('em Consenso mostra rodada e os cartões dos participantes', () => {
@@ -56,12 +63,6 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     expect(screen.queryByText(/Conversa direta com o modelo/)).toBeNull()
     expect(screen.getByText('Estado ao vivo indisponível')).toBeInTheDocument()
     expect(document.querySelector('[data-empty-state="degraded"]')).not.toBeNull()
-  })
-
-  it('em Planejamento mostra os cartões (participantes visíveis, opcionais)', () => {
-    render(<RightPanel {...baseProps} mode="planning" />)
-    expect(screen.getByText('RODADA')).toBeInTheDocument()
-    expect(screen.getByText('Padrão')).toBeInTheDocument()
   })
 
   it('mantém quatro participantes e a décima rodada representados', () => {

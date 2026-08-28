@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { DebateRoundRow, PlanCard, TaskCostBanner } from './cards'
+import { AssistantCard, CodexMessageCard, DebateRoundRow, PlanCard, TaskCostBanner, UserCard } from './cards'
 import { groupDebateItems, type ConversationItem, type DebateMainItem } from '@/state/conversation'
 
 let id = 0
@@ -65,7 +65,6 @@ describe('groupDebateItems — U4: debatedores da mesma rodada', () => {
     expect(groups.map(g => g.kind)).toEqual(['single', 'single', 'single'])
   })
 })
-
 describe('DebateRoundRow — renderização lado a lado', () => {
   it('duas posições na mesma rodada ficam no mesmo contêiner de fila', () => {
     const main: DebateMainItem[] = [
@@ -97,6 +96,24 @@ describe('DebateRoundRow — renderização lado a lado', () => {
 
     expect(screen.getByText('Histórico')).toBeInTheDocument()
   })
+
+  it('renderiza as melhorias anexadas ao plano acordado', () => {
+    render(
+      <PlanCard
+        item={{
+          kind: 'plan',
+          id: 101,
+          agreed: true,
+          round: 1,
+          text: 'Plano acordado.',
+          improvements: ['[Codex]: Melhoria 1', '[Revisor]: Melhoria 2'],
+        }}
+      />,
+    )
+    expect(screen.getByText('Melhorias dos participantes:')).toBeInTheDocument()
+    expect(screen.getByText('[Codex]: Melhoria 1')).toBeInTheDocument()
+    expect(screen.getByText('[Revisor]: Melhoria 2')).toBeInTheDocument()
+  })
 })
 
 describe('primeira execução — custo por tarefa', () => {
@@ -124,5 +141,112 @@ describe('primeira execução — custo por tarefa', () => {
     expect(banner).toHaveTextContent('Custo: indisponível')
     expect(banner).toHaveTextContent('Tokens: indisponível')
     expect(banner).toHaveTextContent('Desfecho: Falha')
+  })
+})
+
+describe('UserCard — imagens inline na ordem do marcador', () => {
+  it('substitui o marcador [Image #N] pela prévia no lugar do texto, não acima', () => {
+    const item: ConversationItem = {
+      kind: 'user',
+      id: nextId(),
+      text: 'veja o erro [Image #1] e analise',
+      attachments: [
+        { name: 'erro.png', mediaType: 'image/png', previewUrl: 'blob:erro', marker: 1 },
+        { name: 'doc.txt', mediaType: 'text/plain' },
+      ],
+      instructions: [],
+    }
+    const { container } = render(<UserCard item={item} />)
+
+    // A imagem aparece no meio do texto (inline), não há marcador literal.
+    const img = screen.getByRole('img', { name: 'erro.png' })
+    expect(img).toHaveAttribute('src', 'blob:erro')
+    expect(container.textContent).not.toContain('[Image #1]')
+    // O texto antes e depois do marcador permanece.
+    expect(container.textContent).toContain('veja o erro')
+    expect(container.textContent).toContain('e analise')
+    // Documento não-imagem continua como chip acima, não vira img inline.
+    expect(screen.getByText('doc.txt')).toBeInTheDocument()
+    // Garante que não sobrou um bloco separado empilhando só imagens.
+    expect(container.querySelectorAll('.message-images img')).toHaveLength(0)
+  })
+})
+
+describe('Identidade visual — Cérebro e Participantes', () => {
+  it('mensagem de participante Claude mostra avatar com iniciais e selo com speakerLabel', () => {
+    const item: ConversationItem = {
+      kind: 'assistant',
+      id: nextId(),
+      html: '<p>Análise do consultor</p>',
+      text: 'Análise do consultor',
+      origin: 'participant',
+      speakerLabel: 'Consultor Claude',
+      model: 'claude-3-7-sonnet',
+    }
+    const { container } = render(<AssistantCard item={item} />)
+    const avatar = container.querySelector('.avatar')!
+    expect(avatar.textContent).toBe('CC')
+    expect(screen.getAllByText('Consultor Claude').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('· claude-3-7-sonnet')).toBeInTheDocument()
+  })
+
+  it('mensagem do cérebro Claude mostra avatar C e selo Cérebro', () => {
+    const item: ConversationItem = {
+      kind: 'assistant',
+      id: nextId(),
+      html: '<p>Resposta do cérebro</p>',
+      text: 'Resposta do cérebro',
+      origin: 'brain',
+      model: 'claude-3-7-sonnet',
+    }
+    const { container } = render(<AssistantCard item={item} />)
+    const avatar = container.querySelector('.avatar')!
+    expect(avatar.textContent).toBe('C')
+    expect(screen.getByText('Cérebro')).toBeInTheDocument()
+  })
+
+  it('mensagem legada de Claude sem origin cai no visual neutro', () => {
+    const item: ConversationItem = {
+      kind: 'assistant',
+      id: nextId(),
+      html: '<p>Legado</p>',
+      text: 'Legado',
+      model: 'claude-3-7-sonnet',
+    }
+    render(<AssistantCard item={item} />)
+    expect(screen.queryByText('Cérebro')).not.toBeInTheDocument()
+    expect(screen.getByText('API reportou: claude-3-7-sonnet')).toBeInTheDocument()
+  })
+
+  it('mensagem de participante Codex mostra avatar com iniciais e selo com speakerLabel', () => {
+    const item: ConversationItem = {
+      kind: 'codex-message',
+      id: nextId(),
+      html: '<p>Análise do Codex</p>',
+      text: 'Análise do Codex',
+      origin: 'participant',
+      speakerLabel: 'Revisor Codex',
+      model: 'gpt-5.6-luna',
+    }
+    const { container } = render(<CodexMessageCard item={item} />)
+    const avatar = container.querySelector('.avatar')!
+    expect(avatar.textContent).toBe('RC')
+    expect(screen.getAllByText('Revisor Codex').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('· gpt-5.6-luna')).toBeInTheDocument()
+  })
+
+  it('mensagem do cérebro Codex mostra avatar X e selo Cérebro', () => {
+    const item: ConversationItem = {
+      kind: 'codex-message',
+      id: nextId(),
+      html: '<p>Resposta do cérebro Codex</p>',
+      text: 'Resposta do cérebro Codex',
+      origin: 'brain',
+      model: 'gpt-5.6-sol',
+    }
+    const { container } = render(<CodexMessageCard item={item} />)
+    const avatar = container.querySelector('.avatar')!
+    expect(avatar.textContent).toBe('X')
+    expect(screen.getByText('Cérebro')).toBeInTheDocument()
   })
 })

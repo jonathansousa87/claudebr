@@ -89,7 +89,7 @@ export type ContextEntryInput = {
 
 export type ContextEntryDraft = Pick<ContextEntryInput, 'kind' | 'text'>
 
-export const TASK_TELEMETRY_MODES = ['chat', 'planning', 'consensus'] as const
+export const TASK_TELEMETRY_MODES = ['chat', 'consensus'] as const
 export type TaskTelemetryMode = (typeof TASK_TELEMETRY_MODES)[number]
 
 export const TASK_TELEMETRY_OUTCOMES = [
@@ -327,7 +327,10 @@ function telemetryNumber(value: number | null, label: string): number | null {
 function normalizeTaskTelemetry(entry: TaskTelemetry): TaskTelemetry {
   if (!entry.turnId.trim()) throw new Error('A telemetria precisa de um id de turno.')
   if (!entry.conversationId.trim()) throw new Error('A telemetria precisa de uma conversa.')
-  if (!(TASK_TELEMETRY_MODES as readonly string[]).includes(entry.mode)) {
+  // `planning` é o modo removido: sessões antigas gravaram esse valor antes de
+  // o Consenso absorver o Planejamento, e o histórico continua legível.
+  const mode = entry.mode === ('planning' as TaskTelemetryMode) ? 'consensus' : entry.mode
+  if (!(TASK_TELEMETRY_MODES as readonly string[]).includes(mode)) {
     throw new Error('Modo de telemetria inválido.')
   }
   if (!(TASK_TELEMETRY_OUTCOMES as readonly string[]).includes(entry.outcome)) {
@@ -344,6 +347,7 @@ function normalizeTaskTelemetry(entry: TaskTelemetry): TaskTelemetry {
   }
   return {
     ...entry,
+    mode,
     estimatedCostUsd: telemetryNumber(entry.estimatedCostUsd, 'O custo estimado'),
     inputTokens: telemetryNumber(entry.inputTokens, 'Os tokens de entrada'),
     outputTokens: telemetryNumber(entry.outputTokens, 'Os tokens de saída'),

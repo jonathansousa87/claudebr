@@ -11,6 +11,8 @@ import { InstructionsAndAttachments } from './composer/InstructionsAndAttachment
 import { MAX_PARTICIPANTS, normalizeParticipantSeats, type FallbackSelection, type ParticipantSeat } from './composer/types'
 import {
   fileAsBase64,
+  imageMarker,
+  safeRandomId,
   SUPPORTED_IMAGE_TYPES,
   validateFile,
   type LocalAttachment,
@@ -22,7 +24,7 @@ export type TaskCostState =
   | { kind: 'shown'; event: Record<string, any> }
 import type { LibrarySelection } from './PromptLibrary'
 
-export type Mode = 'chat' | 'planning' | 'consensus'
+export type Mode = 'chat' | 'consensus'
 
 export { MAX_PARTICIPANTS, normalizeParticipantSeats, type FallbackSelection, type ParticipantSeat }
 
@@ -60,9 +62,10 @@ export type TurnPayload = {
   groundPlanProof: boolean
   effort: string
   implementationReviewer: string
+  implementationReviewerEffort: string
   participants: Array<{ providerId: string; modelId: string; effort?: string; access: 'repo' | 'opinion' }>
   attachments: Array<{ name: string; mediaType: string; data: string }>
-  attachmentViews: Array<{ name: string; mediaType: string; previewUrl?: string }>
+  attachmentViews: Array<{ name: string; mediaType: string; previewUrl?: string; marker?: number }>
 }
 
 type Props = {
@@ -120,6 +123,9 @@ export function Composer(props: Props) {
   const [implementationReviewer, setImplementationReviewer] = useState(
     () => localStorage.getItem('claudebr:implementation-reviewer') ?? '',
   )
+  const [implementationReviewerEffort, setImplementationReviewerEffort] = useState(
+    () => localStorage.getItem('claudebr:implementation-reviewer-effort') ?? '',
+  )
   const [dragging, setDragging] = useState(false)
   const [reviewerOptions, setReviewerOptions] = useState<CodexModel[]>(codexModels)
   const [participantError, setParticipantError] = useState('')
@@ -129,6 +135,11 @@ export function Composer(props: Props) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const commandSelectionRef = useRef<number | null>(null)
+  // Caret do textarea no momento em que o seletor de arquivo abriu; o diálogo
+  // rouba o foco e o marcador precisa voltar exatamente aonde o cursor estava.
+  const attachCaretRef = useRef<{ start: number; end: number } | null>(null)
+  // Numeração dos marcadores `[Image #N]` no prompt; histórica, não recomeça.
+  const nextImageMarkerRef = useRef(1)
 
   useEffect(() => setReviewerOptions(codexModels), [codexModels])
 
@@ -150,7 +161,9 @@ export function Composer(props: Props) {
     )
   }, [props.commands, slashQuery])
   const commandMenuOpen = slashCommand !== null && !commandMenuDismissed
-  const enabled = !busy && codexAvailable && mode !== 'chat'
+  // Agentes são configuráveis nos dois modos: no Chat eles entram na conversa,
+  // no Consenso debatem o plano. Só o turno em curso trava a configuração.
+  const enabled = !busy
 
   useEffect(() => {
     setHighlightedCommandIndex(0)
@@ -169,23 +182,90 @@ export function Composer(props: Props) {
   }, [prompt])
 
   function addFiles(files: Iterable<File>) {
-    setAttachments(current => {
-      const next = [...current]
-      const errors: string[] = []
-      for (const file of files) {
-        const { mediaType, error } = validateFile(file, next.length)
-        if (error) {
-          errors.push(error)
-          continue
-        }
-        next.push({
-          id: crypto.randomUUID(),
-          file,
-          mediaType: mediaType!,
-          previewUrl: SUPPORTED_IMAGE_TYPES.has(mediaType!) ? URL.createObjectURL(file) : undefined,
-        })
+    // Snapshot em array: o `FileList` do input é vivo e `input.value = ''`
+    // (no onChange) o esvazia antes do updater do React rodar — era o motivo
+    // de a segunda seleção (e a pós-remoção) não inserir nada.
+    const incoming = [...files]
+    if (!incoming.length) return
+    // Tudo calculado de forma síncrona aqui: os marcadores dos anexos novos não
+    // podem depender de um updater de estado (que o React executa depois) —
+    // antes o marcador nunca chegava ao prompt e a imagem virava só um anexo.
+    const errors: string[] = []
+    const newAttachments: LocalAttachment[] = []
+    const markers: Array<{ id: string; marker: number }> = []
+    for (const file of incoming) {
+      const { mediaType, error } = validateFile(file, attachments.length + newAttachments.length)
+      if (error) {
+        errors.push(error)
+        continue
       }
-      for (const message of errors) queueMicrotask(() => props.onError(message))
+      const isImage = SUPPORTED_IMAGE_TYPES.has(mediaType!)
+      const attachment: LocalAttachment = {
+        id: safeRandomId(),
+        file,
+        mediaType: mediaType!,
+        previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+        ...(isImage ? { marker: nextImageMarkerRef.current++ } : {}),
+      }
+      if (isImage) markers.push({ id: attachment.id, marker: attachment.marker! })
+      newAttachments.push(attachment)
+    }
+    for (const message of errors) queueMicrotask(() => props.onError(message))
+    if (newAttachments.length) setAttachments(current => [...current, ...newAttachments])
+    // O marcador vai para o texto na posição do cursor: a imagem fica na
+    // ordem da escrita, como no Claude Code/Codex CLI — nunca empilhada
+    // sobre o texto.
+    if (markers.length) {
+      queueMicrotask(() => {
+        // Restaura o caret salvo quando o seletor abriu (foco perdido no
+        // diálogo) para o marcador entrar de fato na posição do cursor.
+        const resume = attachCaretRef.current
+        attachCaretRef.current = null
+        if (resume && textareaRef.current) {
+          const textarea = textareaRef.current
+          textarea.focus()
+          textarea.setSelectionRange(resume.start, resume.end)
+        }
+        const insertion = markers.map(({ marker }) => imageMarker(marker)).join(' ')
+        insertAtCaret(insertion)
+      })
+    }
+  }
+
+  /** Insere texto na posição do cursor do textarea (ou no fim, sem seleção). */
+  function insertAtCaret(text: string) {
+    const textarea = textareaRef.current
+    if (!textarea) {
+      setPrompt(current => (current ? `${current} ${text}` : text))
+      return
+    }
+    const start = textarea.selectionStart ?? textarea.value.length
+    const end = textarea.selectionEnd ?? start
+    const current = textarea.value
+    const before = current.slice(0, start)
+    const after = current.slice(end)
+    // Espaço separador quando o marcador encosta em texto nos dois lados.
+    const lead = before && !/\s$/.test(before) ? ' ' : ''
+    const trail = after && !/^\s/.test(after) ? ' ' : ''
+    const next = `${before}${lead}${text}${trail}${after}`
+    setPrompt(next)
+    const caret = `${before}${lead}${text}`.length
+    requestAnimationFrame(() => {
+      textarea.focus()
+      textarea.setSelectionRange(caret, caret)
+      textarea.style.height = 'auto'
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`
+    })
+  }
+
+  /** Remove do prompt o marcador da imagem excluída, se ainda estiver lá. */
+  function removeMarker(marker: number) {
+    const token = imageMarker(marker)
+    setPrompt(current => {
+      const index = current.indexOf(token)
+      if (index < 0) return current
+      let next = current.slice(0, index) + current.slice(index + token.length)
+      next = next.replace(/ {2,}/g, ' ').trim()
       return next
     })
   }
@@ -198,7 +278,7 @@ export function Composer(props: Props) {
     const skills = props.librarySelection.skills.map(skill => skill.id)
     const fallbackIdentity = parseIdentity(fallbackSelection.model)
     if (!text && !sentAttachments.length) return
-    if (mode !== 'chat' && seats.some(seat => !seat.model)) {
+    if (seats.some(seat => !seat.model)) {
       setParticipantError('Configure um modelo para cada participante ou remova os assentos pendentes.')
       return
     }
@@ -232,6 +312,7 @@ export function Composer(props: Props) {
       groundPlanProof: groundProof === 'on',
       effort,
       implementationReviewer,
+      implementationReviewerEffort,
       participants: seats
         .filter(seat => seat.model)
         .map(seat => {
@@ -247,6 +328,7 @@ export function Composer(props: Props) {
         name: attachment.file.name,
         mediaType: attachment.mediaType,
         previewUrl: attachment.previewUrl,
+        ...(attachment.marker !== undefined ? { marker: attachment.marker } : {}),
       })),
     }
 
@@ -273,9 +355,9 @@ export function Composer(props: Props) {
     setCommandMenuDismissed(true)
   }
 
-  const showParticipants = mode !== 'chat'
+  const showParticipants = true
   const showGroundProof = mode !== 'chat'
-  const showReviewer = mode !== 'chat' && mode !== 'planning'
+  const showReviewer = mode !== 'chat'
 
   return (
     <footer className="composer-wrap col-start-1 row-start-2 min-w-0 bg-gradient-to-b from-transparent via-canvas via-40% to-canvas px-[max(24px,calc((100%-var(--measure))/2))] pb-4 pt-1.5 max-[820px]:px-2 max-[820px]:pb-3">
@@ -304,14 +386,19 @@ export function Composer(props: Props) {
           librarySelection={props.librarySelection}
           onLibrarySelectionChange={props.onLibrarySelectionChange}
           attachments={attachments}
-          onRemoveAttachment={id =>
+          onRemoveAttachment={id => {
+            const removed = attachments.find(candidate => candidate.id === id)
+            if (removed) {
+              if (removed.previewUrl) URL.revokeObjectURL(removed.previewUrl)
+              if (removed.marker !== undefined) removeMarker(removed.marker)
+            }
             setAttachments(current =>
               current.filter(candidate => {
                 if (candidate.id === id && candidate.previewUrl) URL.revokeObjectURL(candidate.previewUrl)
                 return candidate.id !== id
               }),
             )
-          }
+          }}
         />
 
         {participantError && (
@@ -421,7 +508,11 @@ export function Composer(props: Props) {
 
         <div className="composer-controls-bar flex flex-wrap items-center justify-between gap-2 rounded-b-[inherit] border-t border-line bg-canvas px-3 py-2 max-[820px]:flex-col max-[820px]:items-stretch">
           <div className="flex flex-wrap items-center gap-1">
-            <ModeDropdown mode={mode} codexAvailable={codexAvailable} onModeChange={props.onModeChange} />
+            <ModeDropdown
+              mode={mode}
+              consensusAvailable={codexAvailable || seats.some(seat => seat.model)}
+              onModeChange={props.onModeChange}
+            />
             <ModelPicker
               catalog={catalog}
               models={models}
@@ -451,8 +542,10 @@ export function Composer(props: Props) {
                 models={models}
                 codexModels={codexModels}
                 disabled={!enabled}
+                mode={mode}
                 showReviewer={showReviewer}
                 implementationReviewer={implementationReviewer}
+                implementationReviewerEffort={implementationReviewerEffort}
                 reviewerOptions={reviewerOptions}
                 fallback={fallbackSelection}
                 fallbackRuntime={identity.providerId === 'codex' ? 'codex' : 'claude'}
@@ -464,6 +557,11 @@ export function Composer(props: Props) {
                   setImplementationReviewer(value)
                   if (value) localStorage.setItem('claudebr:implementation-reviewer', value)
                   else localStorage.removeItem('claudebr:implementation-reviewer')
+                }}
+                onReviewerEffortChange={level => {
+                  setImplementationReviewerEffort(level)
+                  if (level) localStorage.setItem('claudebr:implementation-reviewer-effort', level)
+                  else localStorage.removeItem('claudebr:implementation-reviewer-effort')
                 }}
               />
             )}
@@ -487,7 +585,14 @@ export function Composer(props: Props) {
               type="button"
               title="Anexar arquivos"
               disabled={busy}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => {
+                const textarea = textareaRef.current
+                attachCaretRef.current =
+                  textarea && document.activeElement === textarea
+                    ? { start: textarea.selectionStart ?? textarea.value.length, end: textarea.selectionEnd ?? textarea.value.length }
+                    : null
+                fileInputRef.current?.click()
+              }}
             >
               <span aria-hidden="true" className="btn-icon">
                 ＋
@@ -501,9 +606,12 @@ export function Composer(props: Props) {
               type="file"
               accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*,.md,.markdown,.json,.jsonl,.yaml,.yml,.xml,.csv,.tsv,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.kt,.kts,.go,.rs,.c,.h,.cpp,.hpp,.cs,.php,.rb,.swift,.scala,.sh,.bash,.zsh,.ps1,.bat,.cmd,.sql,.html,.htm,.css,.scss,.less,.vue,.svelte,.toml,.ini,.cfg,.conf,.properties,.gradle,.graphql,.gql,.proto,.log,.diff,.patch,.env"
               multiple
-              onChange={() => {
-                if (fileInputRef.current?.files) addFiles(fileInputRef.current.files)
-                if (fileInputRef.current) fileInputRef.current.value = ''
+              onChange={event => {
+                const input = event.currentTarget
+                if (input.files) addFiles(input.files)
+                // Após o snapshot (addFiles copiou o FileList), limpar aqui é
+                // seguro e permite selecionar o mesmo arquivo de novo.
+                input.value = ''
               }}
             />
           </div>

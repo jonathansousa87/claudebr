@@ -132,7 +132,6 @@ describe('Claude and Codex orchestration', () => {
     assert.match(prompt, /INSTRUÇÕES SELECIONADAS:\nDo not implement yet\.\n\nTAREFA DO USUÁRIO:/)
   })
 })
-
 describe('interactive questions', () => {
   test('forces AskUserQuestion through the web permission callback in every mode', async () => {
     assert.deepEqual(await askUserQuestionPermissionHook(), {
@@ -900,7 +899,9 @@ describe('Claude and Codex consensus loop', () => {
           codexModel: 'codex-reviewer',
         },
         event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
+          // O portão humano do plano recusa: o turno guarda o plano e não gasta
+          // mais nada — a preparação efêmera continua sendo a única rodada.
+          event.type === 'interaction' && event.kind === 'plan_decision'
             ? { choice: 'deny' }
             : undefined,
       )
@@ -921,6 +922,78 @@ describe('Claude and Codex consensus loop', () => {
       const state = await store.loadConversation(conversationId)
       assert.equal(state?.legs.find(leg => leg.providerId === 'primary')?.sessionId, undefined)
       assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'ready'))
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('propagates debate improvements to plan_decision interaction and ready event', async () => {
+    const captured: CapturedTurn[] = []
+    const store = new MemoryWorkflowSessionStore()
+    let planDecisionPayload: Record<string, unknown> | undefined
+    const running = await withServer({
+      workflowStore: store,
+      createQuery: scriptedQuery(
+        () => [assistantText('sessao-planejamento', comPlano('Plano inicial.')), successResult('sessao-planejamento')],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-reviewer', displayName: 'Codex reviewer', isDefault: true }],
+        startOrResumeThread: async () => 'thread-1',
+        runTurn: async () =>
+          codexTurn('Plano válido.\nMELHORIA: Usar TypeScript estrito\nMELHORIA: Adicionar testes de unidade\nCONSENSO: SIM'),
+        close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje a correção com melhorias.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') {
+            planDecisionPayload = event
+            return { choice: 'deny' }
+          }
+          return undefined
+        },
+      )
+
+      assert.ok(planDecisionPayload, 'plan_decision interaction must be triggered')
+      assert.deepEqual(planDecisionPayload.improvements, [
+        '[Codex reviewer]: Usar TypeScript estrito',
+        '[Codex reviewer]: Adicionar testes de unidade',
+      ])
+
+      const readyEvent = events.find(event => event.type === 'consensus' && event.phase === 'ready')
+      assert.ok(readyEvent)
+      assert.deepEqual(readyEvent.improvements, [
+        '[Codex reviewer]: Usar TypeScript estrito',
+        '[Codex reviewer]: Adicionar testes de unidade',
+      ])
     } finally {
       await running.close()
     }
@@ -975,10 +1048,11 @@ describe('Claude and Codex consensus loop', () => {
           consensus: true,
           codexModel: 'codex-reviewer',
         },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { option: 1 }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 1 }
+          return undefined
+        },
       )
 
       const question = events.find(
@@ -1051,10 +1125,11 @@ describe('Claude and Codex consensus loop', () => {
       const events = await turnAnsweringInteractions(
         running.origin,
         { prompt: 'Planeje.', providerId: 'primary', modelId: 'opus', consensus: true },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { choice: 'deny' }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { choice: 'deny' }
+          return undefined
+        },
       )
 
       // Without a ready OmniRoute profile the subscription still appears among
@@ -1428,7 +1503,9 @@ describe('participant contract', () => {
 
   test('normalizes explicit mode before the legacy consensus fallback', () => {
     assert.equal(normalizeMode('chat', true), 'chat')
-    assert.equal(normalizeMode('planning', false), 'planning')
+    // `planning` foi removido: o Consenso absorveu o Planejamento e um cliente
+    // antigo que ainda envia o valor é encaminhado para lá, não rejeitado.
+    assert.equal(normalizeMode('planning', false), 'consensus')
     assert.equal(normalizeMode('consensus', false), 'consensus')
     assert.equal(normalizeMode(undefined, false), 'chat')
     assert.equal(normalizeMode(undefined, true), 'consensus')
@@ -1541,13 +1618,13 @@ describe('participant contract', () => {
     }
   })
 
-  test('planning runs the debate but never reviews, implements or transfers', async () => {
+  test('consensus gates the agreed plan behind the human decision; denial keeps it unimplemented', async () => {
     const captured: CapturedTurn[] = []
     let reviewCalls = 0
     let implementationCalls = 0
     const running = await withServer({
       createQuery: scriptedQuery(
-        () => [assistantText('sess-b0-planning', comPlano('Plano de planejamento.')), successResult('sess-b0-planning')],
+        () => [assistantText('sess-b0-consensus', comPlano('Plano acordado.')), successResult('sess-b0-consensus')],
         captured,
       ),
       fetchClaudeCatalog: async () => ({
@@ -1557,7 +1634,7 @@ describe('participant contract', () => {
       createCodex: () => ({
         probe: async () => ({ available: true }),
         listModels: async () => [{ id: 'codex-default', displayName: 'Codex', isDefault: true }],
-        startOrResumeThread: async () => 'thread-b0-planning',
+        startOrResumeThread: async () => 'thread-b0-consensus',
         runTurn: async () => codexTurn('Concordo com a posição.\nCONSENSO: SIM'),
         close: () => undefined,
         startReviewThread: async () => {
@@ -1583,17 +1660,23 @@ describe('participant contract', () => {
           prompt: 'Planeje a correção.',
           providerId: 'primary',
           modelId: 'brain',
+          // O modo removido continua aceito e roteado ao Consenso.
           mode: 'planning',
           consensus: false,
           reviewers: [{ providerId: 'primary', modelId: 'brain' }],
           implementationReviewer: 'codex-default',
         },
-        event => event.type === 'interaction' ? { choice: 'deny' } : undefined,
+        event => {
+          // O portão humano do plano é a primeira interação do turno.
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'deny' }
+          return undefined
+        },
       )
 
-      assert.equal(captured.length, 1, 'planning must stop after its preparation/debate')
+      assert.equal(captured.length, 1, 'a recusa do plano encerra o turno após o debate')
       assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'reached'))
-      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'planning_ready'))
+      assert.ok(events.some(event => event.type === 'interaction' && event.kind === 'plan_decision'))
+      assert.ok(events.some(event => event.type === 'consensus' && event.phase === 'implementation_declined'))
       assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementing'), false)
       assert.equal(events.some(event => event.type === 'implementation_review'), false)
       assert.equal(events.some(event => event.type === 'provider_transfer_pending' || event.type === 'provider_transfer'), false)
@@ -1709,6 +1792,7 @@ describe('reviewers and the post-consensus gate', () => {
           reviewers: reviewersBody,
         },
         event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
           if (event.type === 'interaction' && event.kind === 'review_decision') return { option: 0 }
           if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 0 }
           return undefined
@@ -1754,6 +1838,7 @@ describe('reviewers and the post-consensus gate', () => {
           implementationReviewer: 'codex-reviewer',
         },
         event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
           if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
           // The Codex is the implementer here: the fake reports a file change,
           // which is what makes the review worth running.
@@ -1815,6 +1900,7 @@ describe('reviewers and the post-consensus gate', () => {
           implementationReviewer: 'codex-reviewer',
         },
         event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
           if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
           const options = event.options as Array<{ providerLabel: string }>
           return { option: options.findIndex(option => option.providerLabel === 'Codex') }
@@ -1844,10 +1930,11 @@ describe('reviewers and the post-consensus gate', () => {
           codexModel: 'codex-reviewer',
           reviewers: reviewersBody,
         },
-        event =>
-          event.type === 'interaction' && event.kind === 'review_decision'
-            ? { option: 2 }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'review_decision') return { option: 2 }
+          return undefined
+        },
       )
 
       assert.ok(events.some(event =>
@@ -1876,6 +1963,7 @@ describe('reviewers and the post-consensus gate', () => {
           reviewers: reviewersBody,
         },
         event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
           if (event.type === 'interaction' && event.kind === 'review_decision') return { option: 1 }
           if (event.type === 'interaction' && event.kind === 'implementer_choice') return { choice: 'deny' }
           return undefined
@@ -2025,10 +2113,11 @@ describe('the Codex implements on its own runtime', () => {
           consensus: true,
           codexModel: 'gpt-5.6',
         },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { option: 2 }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 2 }
+          return undefined
+        },
       )
 
       // choices: 0 = Assinatura/Opus, 1 = Implementador/DeepSeek, 2 = Codex/GPT-5.6.
@@ -2559,13 +2648,13 @@ async function capturedPromptText(turn: CapturedTurn | undefined): Promise<strin
 
 /** A Query stand-in: proves the turn wiring without spawning a paid CLI. */
 function scriptedQuery(
-  script: () => Array<Record<string, unknown>>,
+  script: (params?: { prompt: unknown; options: Record<string, unknown> }) => Array<Record<string, unknown>>,
   captured: CapturedTurn[],
 ): never {
   return ((params: { prompt: unknown; options: Record<string, unknown> }) => {
     captured.push({ options: params.options, prompt: params.prompt })
     const iterator = (async function* stream() {
-      for (const message of script()) yield message
+      for (const message of script(params)) yield message
     })()
     return Object.assign(iterator, {
       initializationResult: async () => ({
@@ -2833,10 +2922,11 @@ describe('provider switching inside one conversation', () => {
           prompt: 'Continue a partir da decisão anterior.', conversationId,
           providerId: 'primary', consensus: true, codexModel: 'reviewer',
         },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { choice: 'deny' }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { choice: 'deny' }
+          return undefined
+        },
       )
 
       assert.equal(captured.length, 2)
@@ -3410,10 +3500,11 @@ describe('a round capped by its own policy degrades instead of failing the turn'
           consensus: true,
           codexModel: 'codex-reviewer',
         },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { choice: 'deny' }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { choice: 'deny' }
+          return undefined
+        },
       )
 
       // The turn cap must not be treated as a crash: no failure card, and
@@ -3532,10 +3623,11 @@ describe('the agreed plan waits for a chosen implementer', () => {
           consensus: true,
           codexModel: 'codex-reviewer',
         },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { choice: 'deny' }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { choice: 'deny' }
+          return undefined
+        },
       )
 
       // Only the preparation ran: declining must not spend another quota.
@@ -4156,10 +4248,11 @@ describe('spending limits on every round', () => {
       const events = await turnAnsweringInteractions(
         running.origin,
         { prompt: 'Planeje e implemente.', providerId: 'primary', modelId: 'opus', consensus: true },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { option: 1 }
-            : { choice: 'once' },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 1 }
+          return { choice: 'once' }
+        },
       )
 
       const incomplete = events.find(event =>
@@ -4218,10 +4311,11 @@ describe('spending limits on every round', () => {
           consensus: true,
           codexModel: 'codex-reviewer',
         },
-        event =>
-          event.type === 'interaction' && event.kind === 'implementer_choice'
-            ? { option: 1 }
-            : undefined,
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 1 }
+          return undefined
+        },
       )
 
       assert.equal(captured.length, 2)
@@ -4430,10 +4524,11 @@ describe('the Codex implementation is part of the durable log', () => {
         consensus: true,
         codexModel: 'codex-impl',
       },
-      event =>
-        event.type === 'interaction' && event.kind === 'implementer_choice'
-          ? { option: 1 }
-          : undefined,
+      event => {
+        if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+        if (event.type === 'interaction' && event.kind === 'implementer_choice') return { option: 1 }
+        return undefined
+      },
     )
     const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
     const reloaded = await fetch(`${running.origin}/api/sessions/resume`, {
@@ -4529,10 +4624,11 @@ describe('canonical synchronisation by sequence', () => {
     return turnAnsweringInteractions(
       origin,
       { providerId: 'primary', modelId: 'sonnet', ...body },
-      event =>
-        event.type === 'interaction' && event.kind === 'implementer_choice'
-          ? { choice: 'deny' }
-          : undefined,
+      event => {
+        if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+        if (event.type === 'interaction' && event.kind === 'implementer_choice') return { choice: 'deny' }
+        return undefined
+      },
     )
   }
 
@@ -5432,6 +5528,157 @@ describe('the picked model is the one that opens the debate', () => {
         }),
       })
       assert.equal(refused.status, 400)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('chat participants session and thread persistence', () => {
+  test('Codex participant resumes thread on second turn and isolates across conversations and models', async () => {
+    const startedThreads: Array<string | undefined> = []
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-brain', 'Resposta do Claude'), successResult('sess-brain')],
+        captured,
+      ),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [
+          { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol', isDefault: true, supportedEfforts: [] },
+          { id: 'gpt-5.6-luna', displayName: 'GPT-5.6-Luna', isDefault: false, supportedEfforts: [] },
+        ],
+        startOrResumeThread: async (threadId?: string) => {
+          startedThreads.push(threadId)
+          return threadId ?? `codex-thread-${startedThreads.length}`
+        },
+        runTurn: async () => codexTurn('Opinião do participante Codex'),
+        close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn(''),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+
+      // Turno 1 na conversa 1: abre thread do participante Codex
+      const res1 = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Primeira pergunta',
+          consensus: false,
+          participants: [{ providerId: 'codex', modelId: 'gpt-5.6-luna', label: 'Consultor Codex' }],
+        }),
+      })
+      await res1.text()
+      assert.deepEqual(startedThreads, [undefined])
+
+      // Turno 2 na mesma conversa: retoma a thread do participante Codex
+      const res2 = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Segunda pergunta',
+          consensus: false,
+          participants: [{ providerId: 'codex', modelId: 'gpt-5.6-luna', label: 'Consultor Codex' }],
+        }),
+      })
+      await res2.text()
+      assert.deepEqual(startedThreads, [undefined, 'codex-thread-1'])
+
+      // Turno 3 com troca de modelId do participante: abre nova thread
+      const res3 = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Terceira pergunta com modelo trocado',
+          consensus: false,
+          participants: [{ providerId: 'codex', modelId: 'gpt-5.6-sol', label: 'Consultor Codex' }],
+        }),
+      })
+      await res3.text()
+      assert.deepEqual(startedThreads, [undefined, 'codex-thread-1', undefined])
+
+      // Nova conversa: não enxerga threads da conversa anterior
+      await fetch(`${running.origin}/api/sessions/new`, { method: 'POST' })
+      const res4 = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Pergunta em conversa nova',
+          consensus: false,
+          participants: [{ providerId: 'codex', modelId: 'gpt-5.6-luna', label: 'Consultor Codex' }],
+        }),
+      })
+      await res4.text()
+      assert.deepEqual(startedThreads, [undefined, 'codex-thread-1', undefined, undefined])
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('Claude participant resumes session across turns without corrupting brain leg', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [
+          { value: 'default', displayName: 'Padrão', description: '' },
+          { value: 'sonnet', displayName: 'Sonnet', description: '' },
+        ],
+      }),
+      createQuery: scriptedQuery(
+        params => {
+          const isConsult = typeof params?.options.systemPrompt === 'string'
+          const sid = isConsult ? 'sess-consult' : 'sess-brain'
+          return [
+            assistantText(sid, isConsult ? 'Opinião do consultor' : 'Resposta do cérebro'),
+            successResult(sid),
+          ]
+        },
+        captured,
+      ),
+    })
+    try {
+      // Turno 1 no chat: cérebro + participante Claude
+      const res1 = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Primeira pergunta',
+          consensus: false,
+          participants: [{ providerId: 'primary', modelId: 'sonnet', label: 'Consultor Claude' }],
+        }),
+      })
+      await res1.text()
+
+      // Deve ter chamado cérebro (sem resume) e participante (sem resume)
+      assert.equal(captured.length, 2)
+      assert.equal(captured[0]?.options.resume, undefined)
+      assert.equal(captured[1]?.options.resume, undefined)
+
+      // Turno 2 no chat na mesma conversa: cérebro deve retomar 'sess-brain' e participante deve retomar 'sess-consult'
+      const res2 = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Segunda pergunta',
+          consensus: false,
+          participants: [{ providerId: 'primary', modelId: 'sonnet', label: 'Consultor Claude' }],
+        }),
+      })
+      await res2.text()
+
+      assert.equal(captured.length, 4)
+      assert.equal(captured[2]?.options.resume, 'sess-brain')
+      assert.equal(captured[3]?.options.resume, 'sess-consult')
     } finally {
       await running.close()
     }

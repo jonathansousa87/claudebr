@@ -4,7 +4,7 @@ import type { LedgerEntry } from '@/components/Sidebar'
 
 export type ParticipantStatusSnapshot = {
   state: ParticipantState
-  verdict?: 'agreed' | 'objected'
+  verdict?: 'agreed' | 'agreed_with_improvements' | 'objected'
   evidence?: number
   round?: number
 }

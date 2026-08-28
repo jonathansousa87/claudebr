@@ -527,8 +527,8 @@ export function Gallery() {
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Fim do Planejamento</DialogTitle>
-                <DialogDescription>O plano está pronto. Decidir aqui é decidir gasto.</DialogDescription>
+                <DialogTitle>Plano acordado</DialogTitle>
+                <DialogDescription>O plano está pronto. Decidir aqui é decidir gasto: aprovar libera a implementação.</DialogDescription>
               </DialogHeader>
               <div className="status-band flex items-center gap-2.5 rounded-md border border-warning/35 bg-warning-soft px-4 py-2.5 text-sm" role="status">
                 <span aria-hidden="true">◇</span>

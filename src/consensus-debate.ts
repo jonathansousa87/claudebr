@@ -1,6 +1,7 @@
 import MarkdownIt from 'markdown-it'
 import {
   extractConsensus,
+  type CodexAttachment,
   type CodexServerRequest,
   type CodexServerRequestHandler,
   type CodexStreamEvent,
@@ -116,13 +117,26 @@ function instructionsBlock(instructions: string[]): string {
   return `INSTRUÇÕES SELECIONADAS:\n${clampText(clean.join('\n\n'), INSTRUCTION_CHARS)}\n\n`
 }
 
-/** The respondente's whole role: accept only the exact block, and only if proven. */
+const MAX_IMPROVEMENTS_PER_DEBATE = 4
+const MAX_IMPROVEMENT_CHARS = 500
+
+/** The respondente's role: evaluate the plan against a closed checklist of critical blockers. */
 // CONSENSO: SIM/NÃO stays literal in every language: it is the sentinel
 // `extractConsensus` matches, not prose, and the same is true of the plan block
-// tag and of PROVA:. Translating them would move the protocol, not the debate.
+// tag, PROVA:, MELHORIA: and BLOQUEIO:. Translating them would move the protocol, not the debate.
 const RESPONDENTE_INSTRUCTION =
-  'Answer with the isolated line CONSENSO: SIM only if you fully agree with the plan in the ' +
-  '<plano-acordado> block above; otherwise use CONSENSO: NÃO followed by your objections and amendments. ' +
+  'Evaluate the plan in the <plano-acordado> block above. ' +
+  'If you agree with the plan, answer with CONSENSO: SIM. Any optional, non-blocking adjustments, ' +
+  'preferences or ideas must be recorded as lines starting with MELHORIA: <suggestion> before CONSENSO: SIM. ' +
+  'MELHORIA does not block consensus and will be presented directly to the user.\n\n' +
+  'CONSENSO: NÃO is strictly reserved for critical blockers that make the plan impossible to execute or dangerous. ' +
+  'You may only use CONSENSO: NÃO if your objection matches one of these criteria and you explicitly state it on a separate line BLOQUEIO: <criterion>:\n' +
+  '1. Não executável — impossible steps, missing files/contracts, unviable sequence.\n' +
+  '2. Premissa falsa comprovada — repository evidence or executed proof shows the problem does not exist or is different.\n' +
+  '3. Risco real — data loss, security flaw, leak of secrets, breaking change, or unauthorized disproportionate cost.\n' +
+  '4. Restrição violada — violates explicit user constraints, selected instructions, or repository rules (AGENTS.md / CLAUDE.md).\n' +
+  '5. Fora do escopo — addresses a problem other than the requested task.\n\n' +
+  'Do not use CONSENSO: NÃO for stylistic preferences, alternative implementations, or desirable refactors: record those with MELHORIA:. ' +
   `Do not answer CONSENSO: SIM without having established that the proof on the ${PLAN_PROOF_MARKER} line ` +
   'fails today: run it and report the exit code, if you have tools for that; otherwise state exactly what ' +
   'output it produces today and why that is a failure. Refuse consensus if it is not executable as ' +
@@ -142,7 +156,8 @@ const RESPONDENTE_INSTRUCTION =
 export type ClaudeConsensusPolicy = {
   /** Shown in the consumption report. `réplica` is numbered per turn. */
   label: string
-  ephemeral: true
+  ephemeral: boolean
+  sessionKey?: string
   /** `project` keeps the Claude Code preset and the filesystem settings. */
   harness: 'project' | 'isolated'
   /** Replaces the preset entirely. Only read when `harness` is `isolated`. */
@@ -338,6 +353,35 @@ export const CONSENSUS_REVIEWER_POLICY: ClaudeConsensusPolicy = {
   effort: 'low',
 }
 
+const CHAT_CONSULTATION_SYSTEM_PROMPT =
+  'You are a specialist invited into an open conversation between the user and another assistant. ' +
+  'Answer the latest message directly and concisely in English, adding what only your perspective ' +
+  'contributes: corrections, risks the main answer missed, and concrete alternatives. Do not restate ' +
+  'what was already said, and do not implement anything.'
+
+/**
+ * Chat mode with agents: a participant is consulted once per turn, after the
+ * main answer, with no debate rounds, plan block or consensus marker. The
+ * conversation itself stays free — these policies only bound the consultation.
+ */
+export const CHAT_CONSULTATION_REPO_POLICY: ClaudeConsensusPolicy = {
+  label: 'consulta',
+  ephemeral: false,
+  sessionKey: 'consulta',
+  harness: 'isolated',
+  systemPrompt: CHAT_CONSULTATION_SYSTEM_PROMPT,
+  tools: ['Read', 'Grep', 'Glob'],
+  disallowedTools: ['mcp__*'],
+  maxTurns: 12,
+  maxBudgetUsd: 0.8,
+  effort: 'low',
+}
+
+export const CHAT_CONSULTATION_OPINION_POLICY: ClaudeConsensusPolicy = {
+  ...CHAT_CONSULTATION_REPO_POLICY,
+  tools: [],
+}
+
 
 /**
  * The plan block is the thing under vote. Clamping a position by raw length
@@ -401,7 +445,7 @@ export type ConsensusToolUse = {
 export type ConsensusToolObserver = (toolName: string, detail?: string, itemId?: string) => void
 
 export type ConsensusCodexClient = {
-  startOrResumeThread(threadId?: string, signal?: AbortSignal): Promise<string>
+  startOrResumeThread(threadId?: string, signal?: AbortSignal, instructions?: string): Promise<string>
   runTurn(
     threadId: string,
     prompt: string,
@@ -410,6 +454,7 @@ export type ConsensusCodexClient = {
     model?: string,
     onRequest?: CodexServerRequestHandler,
     effort?: string,
+    attachments?: CodexAttachment[],
   ): Promise<CodexTurnResult>
 }
 
@@ -486,9 +531,7 @@ export type ConsensusDebate = {
   respondents: DebateParticipant[]
   /** Read events collected while the Claude brain prepared its opening. */
   initialEvidence?: ConsensusToolUse[]
-  /** Switches the debate adapter to the one-shot planning flow. */
-  planning?: boolean
-  /** Human direction attached to a planning revision or redirection. */
+  /** Human direction attached to a plan revision or redirection. */
   planningFeedback?: string
   /** Reviewer pareceres from a previous cycle, loaded as context for a new debate. */
   reviewContext?: string
@@ -503,10 +546,12 @@ export type ConsensusDebate = {
    * is available and the debate closes on agreement alone, as it always did.
    */
   runPlanProof?: (proof: string) => Promise<PlanProofRun>
+  /** Anexos enviados pelo usuário (imagens, PDFs, texto/código) para incluir nos turns do Codex. */
+  attachments?: CodexAttachment[]
 }
 
 export type ConsensusDebateResult =
-  | { outcome: 'reached'; round: number }
+  | { outcome: 'reached'; round: number; improvements?: string[] }
   | { outcome: 'impasse'; rounds: number }
 
 export async function runConsensusDebate(debate: ConsensusDebate): Promise<ConsensusDebateResult> {
@@ -600,7 +645,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   let invalidPlanStreak = Math.max(0, debate.initialInvalidPlanStreak ?? 0)
   let queuedBrainRound: number | undefined
   const allVoices = (): DebateParticipant[] => [activeBrain, ...respondents]
-  const activateEscalation = (trigger: EscalationTrigger, round: number): void => {
+  const activateEscalation = async (trigger: EscalationTrigger, round: number): Promise<void> => {
     if (!debate.fallback || escalationUsed) return
     const from = activeBrain
     const next = {
@@ -619,6 +664,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       to: next.label,
     }
     emit(event)
+    await appendHistory(event)
     debate.onEscalation?.(next, event)
     emitParticipantStatus(next, round + 1, 'queued')
   }
@@ -646,28 +692,50 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     }
   }
   emit({ type: 'consensus', phase: 'started', rounds: maxRounds, threadId: codexThreadId })
+  await appendHistory({ type: 'consensus', phase: 'started', rounds: maxRounds })
 
   let reachedConsensus = false
   let reachedRound = 0
+  let reachedImprovements: string[] | undefined
   // What the proof actually printed, carried into the next revision. Argument
   // is what the seats produce; this is the only line in the debate that came
   // from running something.
   let groundingEvidence = ''
-  const closeAgreement = async (plan: string, round: number): Promise<void> => {
+  const closeAgreement = async (
+    plan: string,
+    round: number,
+    improvements?: string[],
+  ): Promise<void> => {
     reachedConsensus = true
     reachedRound = round
-    emit({ type: 'consensus', phase: 'reached', round })
+    reachedImprovements = improvements
+    emit({
+      type: 'consensus',
+      phase: 'reached',
+      round,
+      ...(improvements?.length ? { improvements } : {}),
+    })
     const planEvent = {
       type: 'consensus_plan',
       plan,
       round,
       model: activeBrain.modelId ?? debate.displayModel,
+      ...(improvements?.length ? { improvements } : {}),
     }
     emit(planEvent)
     await appendHistory(planEvent, plan)
-    await appendHistory({ type: 'consensus', phase: 'reached', round })
+    await appendHistory({
+      type: 'consensus',
+      phase: 'reached',
+      round,
+      ...(improvements?.length ? { improvements } : {}),
+    })
     await debate.onContextEntries?.([{ kind: 'decision', text: plan }])
-    debate.onArtifact?.({ kind: 'agreed-plan', plan })
+    debate.onArtifact?.({
+      kind: 'agreed-plan',
+      plan,
+      ...(improvements?.length ? { improvements } : {}),
+    })
   }
 
   /** One voice, one turn. The runtime decides how it speaks, not what it says. */
@@ -696,13 +764,18 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       storeEvidence(voice, round, { name, detail, itemId }, `${observedReadTools}`)
     }
     emitParticipantStatus(voice, round, 'running')
-    emit({
+    const phaseEvent = {
       type: 'consensus',
       phase: voice.runtime === 'codex' ? 'codex' : 'claude',
       round,
       participant: voice.label,
       ...(voice.runtime === 'codex' ? { model: spokenModel } : {}),
-    })
+    }
+    // Persistido junto do emit: sem ele, o recarregamento da sessão perde os
+    // separadores "em ação · rodada N" e as posições do debate se reagrupam
+    // de um jeito que nunca existiu na tela.
+    emit(phaseEvent)
+    await appendHistory(phaseEvent)
     if (voice.runtime === 'claude') {
       // The same override the reviewers already use: an arbitrary provider and
       // model on an ephemeral round. An opinion seat or a non-investigator repo
@@ -778,6 +851,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       voice.modelId ?? debate.model,
       onCodexRequest,
       voice.effort ?? debate.effort,
+      debate.attachments,
     )
     // The Codex app-server result has no token or cost fields. Counting the
     // completed round as unpriced is honest and keeps it visible in the task
@@ -797,8 +871,14 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     const shown = extractConsensus(result.text).text
     if (shown) {
       const codexMessage = {
-        type: 'codex_message', text: shown, html: markdown.render(shown), round, timestamp: Date.now(),
+        type: 'codex_message',
+        text: shown,
+        html: markdown.render(shown),
+        round,
+        timestamp: Date.now(),
         model: spokenModel,
+        origin: 'debate' as const,
+        speakerRuntime: 'codex' as const,
       }
       emit(codexMessage)
       await appendHistory(codexMessage)
@@ -810,82 +890,6 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   const hasRepositoryAccess = (voice: DebateParticipant): boolean => (voice.access ?? 'repo') === 'repo'
   let requestedInvestigator: DebateParticipant | undefined
 
-  if (debate.planning) {
-    const feedback = debate.planningFeedback?.trim()
-      ? `HUMAN PLANNING FEEDBACK:\n${clampText(debate.planningFeedback.trim(), PLANNING_FEEDBACK_CHARS)}\n\n`
-      : ''
-    const planningTaskBlock = `${reviewContext}${instructions}${platformSkillBlock(debate.skills ?? [], 'planning')}${feedback}ORIGINAL TASK:\n` +
-      `${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
-    const brainCanInvestigate = !brainPosition && hasRepositoryAccess(activeBrain)
-    const investigator = respondents.find(hasRepositoryAccess)
-    for (const voice of allVoices()) emitParticipantStatus(voice, 1, 'queued')
-
-    if (!brainPosition) {
-      const opening =
-        'Structure the technical problem and propose a complete solution for a planning review. ' +
-        'Inspect the project read-only if you have repository access. Do not implement anything and ' +
-        'do not write a consensus marker; this is analysis, not a vote.\n\n' +
-        `${platformSkillBlock(debate.skills ?? [], 'research')}${brainCanInvestigate ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${planningTaskBlock}`
-      const openingResult = await speak(activeBrain, opening, 1, { allowRepositoryTools: brainCanInvestigate })
-      brainPosition = extractConsensus(openingResult.text).text
-      emitParticipantStatus(activeBrain, 1, 'done', {
-        evidence: Math.max(openingResult.evidence, initialEvidenceCount),
-      })
-      recordBrainPosition(brainPosition, 1)
-    } else {
-      emitParticipantStatus(activeBrain, 1, 'done', { evidence: initialEvidenceCount })
-    }
-
-    const analyses: Array<{ participant: string; text: string }> = []
-    for (const respondent of respondents) {
-      const canInspectRepository = !brainCanInvestigate && respondent === investigator && hasRepositoryAccess(respondent)
-      const instruction = canInspectRepository
-        ? 'Analyze the structure and proposal below. Inspect the project read-only only to ground your analysis. ' +
-          'Do not implement, vote or write either consensus marker.'
-        : 'Analyze the structure and proposal below using only the text and evidence in this message. ' +
-          'You have no repository tools. Do not implement, vote or write either consensus marker.'
-      const spoken = await speak(
-        respondent,
-        `${canInspectRepository ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE FROM ${activeBrain.label}:\n` +
-        `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
-        1,
-        { allowRepositoryTools: canInspectRepository },
-      )
-      const analysis = extractConsensus(spoken.text).text.trim()
-      emitParticipantStatus(respondent, 1, 'done', { evidence: spoken.evidence })
-      if (analysis) analyses.push({ participant: respondent.label, text: clampText(analysis, SUBSEQUENT_POSITION_CHARS) })
-    }
-
-    let proposal = brainPosition.trim()
-    if (respondents.length) {
-      const analysisBlock = analyses.length
-        ? analyses.map(analysis => `ANALYSIS FROM ${analysis.participant}:\n${analysis.text}`).join('\n\n')
-        : 'No participant analysis was returned.'
-      const synthesis =
-        'Synthesize the brain structure and the participant analyses into one actionable technical proposal. ' +
-        'Do not use tools, do not implement anything and do not write a consensus marker. ' +
-        'Return only the proposal, keeping concrete decisions, risks and validation steps.\n\n' +
-        `${planningTaskBlock}${evidenceBlock()}BRAIN STRUCTURE:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n` +
-        `${analysisBlock}`
-      const synthesized = await speak(activeBrain, synthesis, 2, {
-        allowRepositoryTools: false,
-        policy: CONSENSUS_REVIEWER_POLICY,
-      })
-      emitParticipantStatus(activeBrain, 2, 'done', { evidence: synthesized.evidence })
-      proposal = extractConsensus(synthesized.text).text.trim() || proposal
-    }
-
-    const boundedProposal = clampPosition(proposal, CODEX_POSITION_CHARS).trim()
-    if (!boundedProposal) return { outcome: 'impasse', rounds: 1 }
-    const plan = boundedProposal
-    const planEvent = { type: 'consensus_plan', plan, round: 1, model: debate.displayModel }
-    emit({ type: 'consensus', phase: 'reached', round: 1 })
-    emit(planEvent)
-    await appendHistory(planEvent, plan)
-    await appendHistory({ type: 'consensus', phase: 'reached', round: 1 })
-    debate.onArtifact?.({ kind: 'agreed-plan', plan })
-    return { outcome: 'reached', round: 1 }
-  }
 
   for (let round = 1; round <= maxRounds; round += 1) {
     const brainCanInvestigate = !brainPosition && hasRepositoryAccess(activeBrain)
@@ -926,28 +930,35 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
 
     // Every respondent answers the same position, in the order the user picked
     // them. Consensus is unanimity: one objection and the plan goes back.
-    const verdicts: Array<{ label: string; agreed?: boolean; text: string }> = []
+    const verdicts: Array<{
+      label: string
+      agreed?: boolean
+      text: string
+      improvements?: string[]
+      blocker?: string
+    }> = []
     for (const respondent of respondents) {
       const canInspectRepository = !brainCanInvestigate && respondent === investigator && hasRepositoryAccess(respondent)
       const instruction =
         round === 1
           ? canInspectRepository
             ? 'Talk technically with the plan\'s author: inspect the project read-only, confront the ' +
-              'position, name divergences with evidence and propose a common solution. ' +
-              `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
+              'position, name only critical blockers from the checklist (or record non-blocking suggestions with MELHORIA:) ' +
+              `and propose a common solution.\n\n${RESPONDENTE_INSTRUCTION}`
             : 'Judge the proposed plan from the text in this message, confront its premises, name ' +
-              'divergences and propose a common solution. You have no repository tools; do not ' +
+              'only critical blockers from the checklist (or record non-blocking suggestions with MELHORIA:) ' +
+              'and propose a common solution. You have no repository tools; do not ' +
               'inspect files or claim evidence that is not in the message. Use the evidence already ' +
-              'listed and mark a separate line with EVIDÊNCIA_INSUFICIENTE: if it is not enough. ' +
-              `Do not agree merely to close.\n\n${RESPONDENTE_INSTRUCTION}`
+              'listed and mark a separate line with EVIDÊNCIA_INSUFICIENTE: if it is not enough.\n\n' +
+              RESPONDENTE_INSTRUCTION
           : canInspectRepository
             ? 'Continue the debate from the new position below. Inspect the project read-only only ' +
-              'to resolve what the existing evidence cannot establish. Name remaining changes and ' +
-              `divergences.\n\n${RESPONDENTE_INSTRUCTION}`
+              'to resolve what the existing evidence cannot establish. Name only remaining critical blockers from the ' +
+              `checklist or record non-blocking suggestions as MELHORIA:.\n\n${RESPONDENTE_INSTRUCTION}`
             : 'Continue the debate from the new position below. Do not use tools and do not re-inspect ' +
               'the project. Use the evidence already listed and mark a separate line with ' +
-              'EVIDÊNCIA_INSUFICIENTE: if it is not enough. Name only the remaining changes and ' +
-              `divergences.\n\n${RESPONDENTE_INSTRUCTION}`
+              'EVIDÊNCIA_INSUFICIENTE: if it is not enough. Name only remaining critical blockers from the ' +
+              `checklist or record non-blocking suggestions as MELHORIA:.\n\n${RESPONDENTE_INSTRUCTION}`
       const spoken = await speak(
         respondent,
         `${round === 1 ? taskBlock : ''}${canInspectRepository ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${evidenceBlock()}MOST RECENT POSITION FROM ${activeBrain.label}:\n` +
@@ -956,17 +967,30 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         { allowRepositoryTools: canInspectRepository },
       )
       const parsed = extractConsensus(spoken.text)
+      const hasImprovements = Boolean(parsed.improvements && parsed.improvements.length > 0)
+      const verdictStatus =
+        parsed.agreed === true
+          ? hasImprovements
+            ? 'agreed_with_improvements'
+            : 'agreed'
+          : parsed.agreed === false
+            ? 'objected'
+            : undefined
       emitParticipantStatus(
         respondent,
         round,
         'done',
-        parsed.agreed === true
-          ? { verdict: 'agreed', evidence: spoken.evidence }
-          : parsed.agreed === false
-            ? { verdict: 'objected', evidence: spoken.evidence }
-            : { evidence: spoken.evidence },
+        verdictStatus
+          ? { verdict: verdictStatus, evidence: spoken.evidence }
+          : { evidence: spoken.evidence },
       )
-      verdicts.push({ label: respondent.label, agreed: parsed.agreed, text: parsed.text })
+      verdicts.push({
+        label: respondent.label,
+        agreed: parsed.agreed,
+        text: parsed.text,
+        improvements: parsed.improvements,
+        blocker: parsed.blocker,
+      })
       if (/EVIDÊNCIA_INSUFICIENTE\s*:/i.test(spoken.text)) {
         if (hasRepositoryAccess(respondent)) requestedInvestigator = respondent
         else if (!requestedInvestigator) requestedInvestigator = respondents.find(hasRepositoryAccess)
@@ -997,7 +1021,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
             kind: 'refuted',
             text: `Plano refutado pela prova ${validated.proof}: ${validated.plan}`,
           }])
-          activateEscalation('proof_refuted', round)
+          await activateEscalation('proof_refuted', round)
           groundingEvidence =
             `EXECUTED PROOF — the plan states this check fails today. It was run, and it passes:\n` +
             `$ ${validated.proof}\nexit 0\n${clampText(grounding.output, PROOF_OUTPUT_CHARS)}\n\n` +
@@ -1020,7 +1044,19 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
             emit(settled)
             await appendHistory(settled)
           }
-          await closeAgreement(validated.plan, round)
+          const collectedImprovements: string[] = []
+          for (const verdict of verdicts) {
+            for (const imp of verdict.improvements ?? []) {
+              if (collectedImprovements.length >= MAX_IMPROVEMENTS_PER_DEBATE) break
+              const clamped = clampText(imp, MAX_IMPROVEMENT_CHARS)
+              collectedImprovements.push(`[${verdict.label}]: ${clamped}`)
+            }
+          }
+          await closeAgreement(
+            validated.plan,
+            round,
+            collectedImprovements.length > 0 ? collectedImprovements : undefined,
+          )
           break
         }
       } else {
@@ -1035,14 +1071,14 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
               : 'ela não contém um bloco <plano-acordado> válido') +
             '. O consenso não fecha; o plano é revisado.',
         })
-        if (invalidPlanStreak >= 2) activateEscalation('invalid_plan', round)
+        if (invalidPlanStreak >= 2) await activateEscalation('invalid_plan', round)
       }
     } else {
       invalidPlanStreak = 0
     }
 
-    if (round === 3 && verdicts.length && !verdicts.every(verdict => verdict.agreed === true)) {
-      activateEscalation('divergence', round)
+    if (round === 3 && verdicts.length && verdicts.some(verdict => verdict.agreed === false)) {
+      await activateEscalation('divergence', round)
     }
 
     if (round < maxRounds) {
@@ -1071,9 +1107,21 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   }
 
   if (reachedConsensus) {
-    emit({ type: 'consensus', phase: 'ready' })
-    await appendHistory({ type: 'consensus', phase: 'ready' })
-    return { outcome: 'reached', round: reachedRound }
+    emit({
+      type: 'consensus',
+      phase: 'ready',
+      ...(reachedImprovements?.length ? { improvements: reachedImprovements } : {}),
+    })
+    await appendHistory({
+      type: 'consensus',
+      phase: 'ready',
+      ...(reachedImprovements?.length ? { improvements: reachedImprovements } : {}),
+    })
+    return {
+      outcome: 'reached',
+      round: reachedRound,
+      ...(reachedImprovements?.length ? { improvements: reachedImprovements } : {}),
+    }
   }
   // An impasse never closes the debate on its own, but discarding the last
   // syntactically valid block because a later round was malformed is wasted

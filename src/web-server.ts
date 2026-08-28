@@ -27,6 +27,7 @@ import { executePlanProof } from './plan-proof.js'
 import { createTranslationCache, type TranslationCache } from './translation-cache.js'
 import {
   CodexAppServer,
+  DEFAULT_CODEX_CHAT_INSTRUCTIONS,
   extractConsensus,
   type CodexImplementationPolicy,
   type CodexModelInfo,
@@ -62,6 +63,7 @@ import {
 import {
   buildProviderModelCatalog,
   chosenImplementer,
+  chosenImplementerEffort,
   implementerChoices,
   localModelsPath,
   publishPrimaryModels,
@@ -111,6 +113,8 @@ import {
   permissionPresentation,
   permissionRules,
   promptWithAttachments,
+  readClaudeConsultSession,
+  readCodexConsultThread,
   readCodexThreadMapping,
   readPersistedSessionHistory,
   requestedCodexModel,
@@ -122,6 +126,8 @@ import {
   planProofOf,
   PLAN_PROOF_MARKER,
   webPermissionMode,
+  writeClaudeConsultSession,
+  writeCodexConsultThread,
   writeCodexThreadMapping,
   writePersistedSessionHistory,
   type FileAttachment,
@@ -147,6 +153,8 @@ import {
 } from './turn-usage.js'
 import { TaskTelemetryFinalizer, TaskUsageAccumulator } from './task-telemetry.js'
 import {
+  CHAT_CONSULTATION_OPINION_POLICY,
+  CHAT_CONSULTATION_REPO_POLICY,
   CONSENSUS_IMPLEMENTATION_LIMITS,
   CONSENSUS_REVIEWER_POLICY,
   isEffortLevel,
@@ -356,6 +364,29 @@ function compactFailedBeyondContextLimit(prompt: string, message: string): boole
 
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
 
+/**
+ * Texto visível durante o streaming: o marcador completo já é cortado por
+ * `extractConsensus`; uma última linha que pode ainda estar virando o
+ * marcador ("C", "CONSE", "CONSENSO: N"…) fica retida para não piscar no
+ * chat — a mensagem final, que chega sem o marcador, substitui tudo.
+ */
+export function streamVisibleText(text: string): string {
+  const complete = extractConsensus(text)
+  if (complete.agreed !== undefined) return complete.text
+  const lastNewline = text.lastIndexOf('\n')
+  const tail = text.slice(lastNewline + 1).replace(/^[ \t]+/, '')
+  const head = 'CONSENSO: '
+  const upperTail = tail.toUpperCase()
+  const holdBack =
+    tail.length > 0 && (head.startsWith(upperTail) || upperTail.startsWith(head))
+  return (holdBack ? text.slice(0, lastNewline + 1) : text).trimEnd()
+}
+
+/** Evento de delta de texto do Claude para o chat (streaming real). */
+function claudeDeltaEvent(delta: string): StreamEvent {
+  return { type: 'claude_delta', delta }
+}
+
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
   response.end(JSON.stringify(value))
@@ -380,7 +411,6 @@ function contextLedgerEvent(entries: ContextEntry[]): StreamEvent {
 
 function defaultTaskOutcome(mode: TurnMode): TaskTelemetryOutcome {
   if (mode === 'chat') return 'chat'
-  if (mode === 'planning') return 'planned'
   return 'impasse'
 }
 
@@ -1217,7 +1247,6 @@ export function createWebServer(config: WebConfig) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
         }
-        const planningMode = mode === 'planning'
         const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
         // Instruction cards are the prompt library's fixed English text: they
         // never enter translation, and a slash command ignores them entirely.
@@ -1353,7 +1382,7 @@ export function createWebServer(config: WebConfig) {
         // actually picked a model: an empty list means no review at all.
         const leader: 'claude' | 'codex' = codexOpens ? 'codex' : 'claude'
         const brainRuntime: 'claude' | 'codex' =
-          !isSlashCommand(rawPrompt) && mode !== 'chat' && codexOpens && codexState.available
+          !isSlashCommand(rawPrompt) && codexOpens && codexState.available
             ? 'codex'
             : 'claude'
         let fallback: DebateParticipant | undefined
@@ -1466,13 +1495,21 @@ export function createWebServer(config: WebConfig) {
         // reviewers above, who review the plan before it does. A Codex model:
         // it is the runtime that reaches the working tree read-only, so it can
         // run `git diff` and the plan's own proof. Absent means no review.
-        let implementationReviewer: { modelId: string; label: string } | undefined
+        let implementationReviewer: { modelId: string; label: string; effort?: string } | undefined
         try {
           const reviewerModel = requestedCodexModel(body.implementationReviewer, codexModels)
           if (reviewerModel) {
             implementationReviewer = {
               modelId: reviewerModel,
               label: codexModels.find(entry => entry.id === reviewerModel)?.displayName ?? reviewerModel,
+            }
+            // O nível do revisor só é aceito se o modelo escolhido o declarar:
+            // um seletor que ofereceu outro modelo não pode ditar o nível aqui.
+            const reviewerEfforts =
+              codexModels.find(entry => entry.id === reviewerModel)?.supportedEfforts ?? []
+            const requestedReviewerEffort = body.implementationReviewerEffort
+            if (typeof requestedReviewerEffort === 'string' && reviewerEfforts.includes(requestedReviewerEffort)) {
+              implementationReviewer.effort = requestedReviewerEffort
             }
           }
         } catch (error) {
@@ -1525,16 +1562,23 @@ export function createWebServer(config: WebConfig) {
           if (event.type === 'consensus') {
             if (event.phase === 'reached') taskOutcome = 'reached'
             else if (event.phase === 'impasse') taskOutcome = 'impasse'
-            else if (event.phase === 'planning_ready') taskOutcome = 'planned'
+            // `planned` sobrevive à remoção do modo Planejamento como o desfecho
+            // "plano guardado, nada implementado" — o portão humano do Consenso
+            // e a recusa da implementação terminam exatamente aqui.
+            else if (event.phase === 'implementation_declined') taskOutcome = 'planned'
           }
           response.write(`${JSON.stringify(event)}\n`)
         }
         const translator = new Translator(config.translateFetch ?? fetch, config.translate)
         translator.setFailureHandler(failure => {
-          emit({
+          const warningEvent = {
             type: 'translation_warning',
             message: failure.message,
-          })
+          }
+          emit(warningEvent)
+          // O aviso faz parte do que o leitor viu; sem ele o recarregamento
+          // mostra uma conversa limpa onde houve um problema de tradução.
+          void appendHistory(warningEvent).catch(() => undefined)
         })
         let requestedModel = selection.modelId
         let requestedModelLabel = selection.label
@@ -1567,7 +1611,7 @@ export function createWebServer(config: WebConfig) {
             }
           : selection
         let switchingProvider =
-          !planningMode && previousProviderId !== undefined && previousProviderId !== selection.providerId
+          previousProviderId !== undefined && previousProviderId !== selection.providerId
         let targetLeg = legFor(selection.providerId)
         // The conversation exists before any technical session, so the user
         // message is persisted once, up front, on every turn.
@@ -1604,10 +1648,14 @@ export function createWebServer(config: WebConfig) {
         // shown, and it means nothing without a session to resume — a leg that
         // only ever ran ephemeral rounds has seen nothing at all.
         const legCursor = targetLeg?.sessionId ? targetLeg.syncedThroughSeq : 0
-        // Consensus and planning open on an ephemeral round: nothing they are
-        // told outlives the round, so the whole span has to travel again.
+        // Consensus opens on an ephemeral round: nothing they are told outlives
+        // the round, so the whole span has to travel again. It runs with the
+        // Codex available or with hand-picked participants — the debate only
+        // needs more than one voice, whichever runtime carries the second one.
         const ephemeralFirstRound =
-          !isSlashCommand(rawPrompt) && (mode === 'planning' || (mode === 'consensus' && codexState.available))
+          !isSlashCommand(rawPrompt) &&
+          mode === 'consensus' &&
+          (codexState.available || respondents.length > 0)
         const handoffSinceSeq = ephemeralFirstRound ? 0 : legCursor
         const needsHandoff = transferSyncedThroughSeq > handoffSinceSeq
         const transferTo = { providerLabel: selection.providerLabel, modelLabel: selection.label }
@@ -1694,6 +1742,7 @@ export function createWebServer(config: WebConfig) {
               modelId?: string
               limits?: RoundLimits
               effort?: EffortLevel
+              speakerLabel?: string
             },
             onToolUse?: ConsensusToolObserver,
           ): Promise<string> => {
@@ -1707,14 +1756,34 @@ export function createWebServer(config: WebConfig) {
             // one gets the ceiling, not an unbounded loop.
             const limits = roundLimits(roundOverrides?.limits ?? roundPolicy)
             const ephemeral = roundPolicy?.ephemeral === true
+            const sessionKey = roundPolicy?.sessionKey
+            const consultSessionId = sessionKey
+              ? await readClaudeConsultSession(translationCache, active.record.conversationId, sessionKey)
+              : undefined
             const isolated = roundPolicy?.harness === 'isolated'
             const roundLabel = roundPolicy
               ? roundPolicy.label === 'réplica'
                 ? `réplica ${(rebuttalIndex += 1)}`
                 : roundPolicy.label
               : plainRoundLabel
+            const roundOrigin: 'brain' | 'participant' | 'debate' = roundPolicy?.sessionKey
+              ? 'participant'
+              : roundPolicy?.label === 'réplica' || roundPolicy?.label === 'preparação'
+                ? 'debate'
+                : 'brain'
+            const roundSpeakerLabel =
+              roundOverrides?.speakerLabel ??
+              (roundOrigin === 'participant'
+                ? (roundOverrides?.modelId ?? 'Claude')
+                : (requestedModelLabel ?? activeModel ?? 'Claude'))
+            const roundSpeakerRuntime: 'claude' | 'codex' = 'claude'
             let roundText = ''
             let roundPrinted = false
+            // Streaming real: a posição corrente é reconstruída dos deltas e o
+            // que já virou linha visível no chat fica registrado, para cada
+            // evento levar só o trecho novo.
+            let streamRaw = ''
+            let streamVisibleEmitted = ''
             const claudeQuery = (config.createQuery ?? query)({
               prompt: roundPrompt,
               options: {
@@ -1723,7 +1792,11 @@ export function createWebServer(config: WebConfig) {
                 cwd: config.cwd,
                 model: roundModelId,
                 permissionMode: requestedPermissionMode,
-                ...(ephemeral ? { persistSession: false } : { resume: legSessionId }),
+                ...(sessionKey
+                  ? (consultSessionId ? { resume: consultSessionId } : {})
+                  : ephemeral
+                    ? { persistSession: false }
+                    : { resume: legSessionId }),
                 maxTurns: limits.maxTurns,
                 // A dollar ceiling can only bind where the dollars are real.
                 // The SDK enforces it against `total_cost_usd`, which on a
@@ -1748,6 +1821,7 @@ export function createWebServer(config: WebConfig) {
                 // and token live in that profile's own settings.json and
                 // nowhere else, so dropping it does not isolate the round — it
                 // unauthenticates it, and the round fails with "Not logged in".
+                ...(ephemeral ? {} : { includePartialMessages: true }),
                 // `project` and `local` stay out either way; they are the ones
                 // that would carry the repository's context into the debate.
                 ...(isolated
@@ -1865,25 +1939,58 @@ export function createWebServer(config: WebConfig) {
             let cappedByOwnLimit = false
             try {
             for await (const message of claudeQuery) {
-              if ('session_id' in message && typeof message.session_id === 'string') {
-                // Stage 1: record the leg identity only. A retry must not leave
-                // an orphan session behind, but nothing else moves yet.
-                if (!ephemeral && message.session_id !== legSessionId) {
-                  legSessionId = message.session_id
-                  const existing = legFor(selection.providerId)
-                  await saveLeg({
-                    providerId: selection.providerId,
-                    ...(selection.modelId ? { modelId: selection.modelId } : {}),
-                    sessionId: legSessionId,
-                    createdAt: existing?.createdAt ?? Date.now(),
-                    lastUsedAt: Date.now(),
-                    syncedThroughSeq: existing?.syncedThroughSeq ?? 0,
-                  })
+              if (message.type === 'stream_event') {
+                // Streaming real do chat: só rodadas visíveis e do fio
+                // principal (trabalho de subagente não é texto do chat).
+                // Revisores efêmeros não pedem partial messages, mas a guarda
+                // fica aqui também para valer por si só.
+                if (!ephemeral && message.parent_tool_use_id === null) {
+                  const event = message.event
+                  if (event.type === 'content_block_start' && event.content_block.type === 'text') {
+                    streamRaw = ''
+                    streamVisibleEmitted = ''
+                  } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+                    streamRaw += event.delta.text
+                    const visible = streamVisibleText(streamRaw)
+                    if (visible.length > streamVisibleEmitted.length && visible.startsWith(streamVisibleEmitted)) {
+                      emit(claudeDeltaEvent(visible.slice(streamVisibleEmitted.length)))
+                      streamVisibleEmitted = visible
+                    }
+                  } else if (event.type === 'content_block_stop') {
+                    streamRaw = ''
+                    streamVisibleEmitted = ''
+                  }
                 }
-                if (!ephemeral && selection.providerId === 'primary') sessionId = message.session_id
+                continue
               }
-              if (!ephemeral && acceptedHandoff(message)) legAbsorbedTurn = true
-              if (!ephemeral && !transferSettled && acceptedHandoff(message)) {
+              if ('session_id' in message && typeof message.session_id === 'string') {
+                if (sessionKey) {
+                  await writeClaudeConsultSession(
+                    translationCache,
+                    active.record.conversationId,
+                    sessionKey,
+                    message.session_id,
+                  )
+                } else if (!ephemeral) {
+                  // Stage 1: record the leg identity only. A retry must not leave
+                  // an orphan session behind, but nothing else moves yet.
+                  if (message.session_id !== legSessionId) {
+                    legSessionId = message.session_id
+                    const existing = legFor(selection.providerId)
+                    await saveLeg({
+                      providerId: selection.providerId,
+                      ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                      sessionId: legSessionId,
+                      createdAt: existing?.createdAt ?? Date.now(),
+                      lastUsedAt: Date.now(),
+                      syncedThroughSeq: existing?.syncedThroughSeq ?? 0,
+                    })
+                  }
+                  if (selection.providerId === 'primary') sessionId = message.session_id
+                }
+              }
+              if (!ephemeral && !sessionKey && acceptedHandoff(message)) legAbsorbedTurn = true
+              if (!ephemeral && !sessionKey && !transferSettled && acceptedHandoff(message)) {
                 // Stage 2: the model generated tokens on this leg, so the
                 // handoff was consumed. Only now does the cursor move.
                 transferSettled = true
@@ -1933,15 +2040,26 @@ export function createWebServer(config: WebConfig) {
                   activePermissionMode = message.permissionMode
                   emit({ type: 'permission_mode', permissionMode: activePermissionMode })
                 }
-                if (message.status === 'compacting') emit({ type: 'compaction', phase: 'started' })
+                if (message.status === 'compacting') {
+                  emit({ type: 'compaction', phase: 'started' })
+                  await appendHistory({ type: 'compaction', phase: 'started' }).catch(() => undefined)
+                }
                 if (message.compact_result) {
-                  emit({ type: 'compaction', phase: message.compact_result === 'success' ? 'completed' : 'failed', error: message.compact_error })
+                  const compactionEvent = {
+                    type: 'compaction',
+                    phase: message.compact_result === 'success' ? 'completed' : 'failed',
+                    error: message.compact_error,
+                  }
+                  emit(compactionEvent)
+                  await appendHistory(compactionEvent).catch(() => undefined)
                 }
               }
               if (message.type === 'system' && message.subtype === 'compact_boundary') {
-                emit({ type: 'compaction', phase: 'completed', trigger: message.compact_metadata.trigger,
+                const boundaryEvent = { type: 'compaction', phase: 'completed', trigger: message.compact_metadata.trigger,
                   preTokens: message.compact_metadata.pre_tokens, postTokens: message.compact_metadata.post_tokens,
-                  durationMs: message.compact_metadata.duration_ms })
+                  durationMs: message.compact_metadata.duration_ms }
+                emit(boundaryEvent)
+                await appendHistory(boundaryEvent).catch(() => undefined)
               }
               if (message.type === 'system' && message.subtype === 'local_command_output') {
                 roundText += `${roundText ? '\n' : ''}${message.content}`
@@ -1964,10 +2082,29 @@ export function createWebServer(config: WebConfig) {
                     // which is every round of a debate the Codex opens.
                     roundText += `${roundText ? '\n' : ''}${block.text}`
                     const timestamp = Date.now()
-                    emit({ type: 'message', role: 'assistant', text: visible, html: markdown.render(visible),
-                      model: message.message.model, requestedModel: requestedModelLabel, timestamp })
+                    emit({
+                      type: 'message',
+                      role: 'assistant',
+                      text: visible,
+                      html: markdown.render(visible),
+                      model: message.message.model,
+                      requestedModel: requestedModelLabel,
+                      origin: roundOrigin,
+                      speakerLabel: roundSpeakerLabel,
+                      speakerRuntime: roundSpeakerRuntime,
+                      timestamp,
+                    })
                     await appendHistory(
-                      { type: 'assistant', text: visible, html: markdown.render(visible), model: message.message.model, timestamp },
+                      {
+                        type: 'assistant',
+                        text: visible,
+                        html: markdown.render(visible),
+                        model: message.message.model,
+                        origin: roundOrigin,
+                        speakerLabel: roundSpeakerLabel,
+                        speakerRuntime: roundSpeakerRuntime,
+                        timestamp,
+                      },
                       visible,
                     )
                     roundPrinted = true
@@ -2029,10 +2166,29 @@ export function createWebServer(config: WebConfig) {
                   const visible = extractConsensus(fallback).text
                   roundText = fallback
                   const timestamp = Date.now()
-                  emit({ type: 'message', role: 'assistant', text: visible, html: markdown.render(visible),
-                    model: activeModel, requestedModel: requestedModelLabel, timestamp })
+                  emit({
+                    type: 'message',
+                    role: 'assistant',
+                    text: visible,
+                    html: markdown.render(visible),
+                    model: activeModel,
+                    requestedModel: requestedModelLabel,
+                    origin: roundOrigin,
+                    speakerLabel: roundSpeakerLabel,
+                    speakerRuntime: roundSpeakerRuntime,
+                    timestamp,
+                  })
                   await appendHistory(
-                    { type: 'assistant', text: visible, html: markdown.render(visible), model: activeModel, timestamp },
+                    {
+                      type: 'assistant',
+                      text: visible,
+                      html: markdown.render(visible),
+                      model: activeModel,
+                      origin: roundOrigin,
+                      speakerLabel: roundSpeakerLabel,
+                      speakerRuntime: roundSpeakerRuntime,
+                      timestamp,
+                    },
                     visible,
                   )
                 }
@@ -2049,7 +2205,9 @@ export function createWebServer(config: WebConfig) {
                 taskUsage.recordClaude(round)
                 if (round) {
                   turnRounds.push(round)
-                  emit({ type: 'usage', scope: 'round', ...round, text: formatRoundUsage(round) })
+                  const usageEvent = { type: 'usage', scope: 'round', ...round, text: formatRoundUsage(round) }
+                  emit(usageEvent)
+                  await appendHistory(usageEvent).catch(() => undefined)
                 }
               }
               if (message.type === 'result' && message.subtype !== 'success') {
@@ -2158,19 +2316,17 @@ export function createWebServer(config: WebConfig) {
                 skills: selectedSkills,
                 claudePosition,
                 ...(initialEvidence?.length ? { initialEvidence } : {}),
-                ...(planningMode ? { planning: true } : {}),
                 ...(planningFeedback ? { planningFeedback } : {}),
                 ...(onContextEntries ? { onContextEntries } : {}),
                 onRoundUsage: usage => taskUsage.record(usage),
                 brain,
+                attachments: attachments.length ? attachments.map(att => ({ name: att.name, mediaType: att.mediaType, data: att.data })) : undefined,
                 respondents: respondents.length
                   ? respondents
-                  : planningMode
-                    ? []
-                  // Nothing picked: the counterpart is the other runtime, kept so
+                  : // Nothing picked: the counterpart is the other runtime, kept so
                   // an untouched composer still debates. Defaulting to the Codex
                   // regardless would have had a Codex brain debating itself.
-                  : codexLeads
+                  codexLeads
                     ? [{
                         runtime: 'claude' as const,
                         seat: 1,
@@ -2328,7 +2484,7 @@ export function createWebServer(config: WebConfig) {
                 // The loop bound guarantees the index, so the access is safe.
                 const reviewer = reviewers[index]!
                 const policy = { ...CONSENSUS_REVIEWER_POLICY, label: `revisor ${index + 1}` }
-                emit({
+                const reviewStartEvent = {
                   type: 'review',
                   phase: 'started',
                   index,
@@ -2336,7 +2492,9 @@ export function createWebServer(config: WebConfig) {
                   modelId: reviewer.modelId,
                   providerLabel: reviewer.providerLabel,
                   label: reviewer.label,
-                })
+                }
+                emit(reviewStartEvent)
+                await appendHistory(reviewStartEvent).catch(() => undefined)
                 const artifact = settledArtifact
                 const parecer = await runClaudeRound(
                   [
@@ -2378,6 +2536,7 @@ export function createWebServer(config: WebConfig) {
               modelId: string,
               label: string,
               artifact: ImplementationArtifact,
+              effort?: string,
             ): Promise<void> {
               let policy: CodexImplementationPolicy
               try {
@@ -2512,7 +2671,7 @@ export function createWebServer(config: WebConfig) {
                 policy,
                 modelId,
                 onRequest,
-                requestedCodexEffort,
+                effort ?? requestedCodexEffort,
               )
               taskUsage.recordUnknown()
               // The turn is only over once everything it produced is written.
@@ -2562,7 +2721,9 @@ export function createWebServer(config: WebConfig) {
                 modelId: implementationReviewer.modelId,
                 modelLabel: implementationReviewer.label,
               }
-              emit({ type: 'implementation_review', phase: 'started', ...identity })
+              const reviewStartEvent = { type: 'implementation_review', phase: 'started', ...identity }
+              emit(reviewStartEvent)
+              await appendHistory(reviewStartEvent).catch(() => undefined)
               let parecer: string
               try {
                 const threadId = await codex.startReviewThread(turnAbort.signal)
@@ -2585,7 +2746,7 @@ export function createWebServer(config: WebConfig) {
                   turnAbort.signal,
                   implementationReviewer.modelId,
                   undefined,
-                  requestedCodexEffort,
+                  implementationReviewer.effort ?? requestedCodexEffort,
                 )
                 taskUsage.recordUnknown()
                 parecer = turn.text
@@ -2611,22 +2772,28 @@ export function createWebServer(config: WebConfig) {
 
             async function executeWithClaude(artifact: ImplementationArtifact): Promise<void> {
               const choices = implementerChoices({ catalog, codexModels })
-              const chosen = choices.length
-                ? chosenImplementer(
-                    choices,
-                    await waitForInteraction(
-                      {
-                        type: 'interaction',
-                        kind: 'implementer_choice',
-                        options: choices.map(choice => ({
-                          label: choice.label,
-                          providerLabel: choice.providerLabel,
-                        })),
-                      },
-                      emit,
-                    ),
+              const response = choices.length
+                ? await waitForInteraction(
+                    {
+                      type: 'interaction',
+                      kind: 'implementer_choice',
+                      options: choices.map(choice => ({
+                        label: choice.label,
+                        providerLabel: choice.providerLabel,
+                        // Os níveis que o modelo declara, para a interface
+                        // oferecer o esforço/thinking ao lado da escolha.
+                        ...(choice.supportedEfforts?.length
+                          ? { efforts: choice.supportedEfforts }
+                          : {}),
+                      })),
+                    },
+                    emit,
                   )
                 : undefined
+              const chosen = choices.length ? chosenImplementer(choices, response ?? {}) : undefined
+              // O nível vale para o modelo escolhido e só para ele: um nível
+              // que o modelo não declarou é descartado, nunca adivinhado.
+              const chosenEffort = chosen ? chosenImplementerEffort(chosen, response?.effort) : undefined
               if (!choices.length) {
                 const unavailable = {
                   type: 'consensus',
@@ -2650,7 +2817,7 @@ export function createWebServer(config: WebConfig) {
                 return
               }
               if (chosen.runtime === 'codex') {
-                await executeWithCodex(chosen.modelId, chosen.label, artifact)
+                await executeWithCodex(chosen.modelId, chosen.label, artifact, chosenEffort)
                 return
               }
               const planningSelection = selection
@@ -2715,7 +2882,12 @@ export function createWebServer(config: WebConfig) {
               await runClaudeRound(
                 `${handoffPrefix}${implementationPrompt(artifact)}`,
                 undefined,
-                { limits: CONSENSUS_IMPLEMENTATION_LIMITS },
+                {
+                  limits: CONSENSUS_IMPLEMENTATION_LIMITS,
+                  // O esforço escolhido junto do implementador, quando o modelo
+                  // escolhido declara níveis e o nível veio válido.
+                  ...(isEffortLevel(chosenEffort) ? { effort: chosenEffort } : {}),
+                },
               )
               await announceEmptyImplementation(before)
               await reviewImplementation(before, artifact)
@@ -2780,6 +2952,124 @@ export function createWebServer(config: WebConfig) {
                 ),
               },
               codex,
+              consult: {
+                // Chat com agentes: uma consulta por participante, sem rodadas
+                // de debate nem marcadores de consenso. O participante Claude
+                // usa a mesma runClaudeRound (emite e persiste com o modelo
+                // dele); o Codex ganha um fio próprio e persistente por conversa.
+                run: async ({ participant, text }) => {
+                  if (participant.runtime === 'claude') {
+                    await runClaudeRound(
+                      text,
+                      (participant.access ?? 'repo') === 'repo'
+                        ? CHAT_CONSULTATION_REPO_POLICY
+                        : CHAT_CONSULTATION_OPINION_POLICY,
+                      {
+                        ...(participant.providerId
+                          ? { profile: providerProfiles[participant.providerId as ProviderId] }
+                          : {}),
+                        ...(participant.modelId ? { modelId: participant.modelId } : {}),
+                        ...(isEffortLevel(participant.effort) ? { effort: participant.effort } : {}),
+                        speakerLabel: participant.label,
+                      },
+                    )
+                    return
+                  }
+                  const spokenModel = participant.modelId ?? effectiveCodexModel ?? 'Codex'
+                  const consultStatus = (
+                    state: 'running' | 'done',
+                    extra: Record<string, unknown> = {},
+                  ): void => {
+                    emit({
+                      type: 'participant_status',
+                      label: participant.label,
+                      runtime: 'codex',
+                      access: participant.access ?? 'repo',
+                      ...(participant.seat !== undefined ? { seat: participant.seat } : {}),
+                      ...(participant.modelId ? { modelId: participant.modelId } : {}),
+                      ...(participant.effort ? { effort: participant.effort } : {}),
+                      round: 1,
+                      state,
+                      evidence: 0,
+                      tokens: null,
+                      ...extra,
+                    })
+                  }
+                  consultStatus('running')
+                  let reasoning = ''
+                  let rawReasoning = ''
+                  const participantKey = `${participant.seat ?? participant.label}|${participant.providerId ?? ''}|${participant.modelId ?? ''}`
+                  const savedThread = await readCodexConsultThread(
+                    translationCache,
+                    active.record.conversationId,
+                    participantKey,
+                  )
+                  const threadId = await codex.startOrResumeThread(
+                    savedThread,
+                    turnAbort.signal,
+                    DEFAULT_CODEX_CHAT_INSTRUCTIONS,
+                  )
+                  await writeCodexConsultThread(
+                    translationCache,
+                    active.record.conversationId,
+                    participantKey,
+                    threadId,
+                  )
+                  const turn = await codex.runTurn(
+                    threadId,
+                    text,
+                    (event: CodexStreamEvent) => {
+                      if (event.type === 'reasoning') {
+                        if (event.raw) rawReasoning += event.delta
+                        else reasoning += event.delta
+                        emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
+                      } else if (event.type === 'activity') {
+                        emit({
+                          type: 'codex_activity',
+                          name: event.name,
+                          details: toolSummary(event.details),
+                          itemId: event.itemId,
+                          lifecycle: event.lifecycle,
+                        })
+                      } else if (event.type === 'warning') {
+                        emit({ type: 'codex_warning', message: event.message })
+                      }
+                    },
+                    turnAbort.signal,
+                    participant.modelId,
+                    undefined,
+                    participant.effort,
+                    attachments.length
+                      ? attachments.map(att => ({ name: att.name, mediaType: att.mediaType, data: att.data }))
+                      : undefined,
+                  )
+                  taskUsage.recordUnknown()
+                  if (reasoning || rawReasoning) {
+                    emit({
+                      type: 'codex_reasoning_complete',
+                      text: reasoning,
+                      rawText: rawReasoning,
+                      model: spokenModel,
+                    })
+                  }
+                  const shown = extractConsensus(turn.text).text
+                  if (shown) {
+                    const message = {
+                      type: 'codex_message',
+                      text: shown,
+                      html: markdown.render(shown),
+                      timestamp: Date.now(),
+                      model: spokenModel,
+                      origin: 'participant' as const,
+                      speakerLabel: participant.label,
+                      speakerRuntime: 'codex' as const,
+                    }
+                    emit(message)
+                    await appendHistory(message, shown)
+                  }
+                  consultStatus('done')
+                },
+              },
               debate: {
                 run: async input => {
                   claudePosition = input.claudePosition
@@ -2836,7 +3126,7 @@ export function createWebServer(config: WebConfig) {
               throw new Error(turnResult.message ?? 'Turn cancelado.')
             }
           }
-          if (transferSettled && !planningMode) {
+          if (transferSettled) {
             const settled = legFor(selection.providerId)
             // Only a session that exists and absorbed the turn may claim to
             // know it. A turn made entirely of ephemeral rounds leaves the
@@ -2930,6 +3220,7 @@ export function createWebServer(config: WebConfig) {
             }
             emit({ type: 'error', message: text })
             emit(failure)
+            await appendHistory({ type: 'error', message: text }).catch(() => undefined)
             await appendHistory(failure, text).catch(() => undefined)
             if (switchingProvider && !transferSettled) {
               // Nothing reached the model: the leg, the cursor and the active

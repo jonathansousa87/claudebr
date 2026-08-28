@@ -35,6 +35,7 @@ function fakePorts(): TurnPorts {
       startReviewThread: async () => 'review-thread',
       runImplementationTurn: async () => ({ text: '', reasoning: '', rawReasoning: '', status: 'completed' }),
     },
+    consult: { run: async () => undefined },
     debate: { run: async () => ({ outcome: 'reached', round: 1 }) },
     proof: { run: async () => ({ state: 'inconclusive', reason: 'not configured' }) },
     implementation: { execute: async () => ({ changed: false }) },
@@ -112,12 +113,11 @@ test('TurnPorts names one owner for every external turn effect', () => {
   assert.equal(typeof ports.claude.runRound, 'function')
   assert.equal(typeof ports.codex.runTurn, 'function')
 })
-
 test('TurnRequest is normalized and does not carry the legacy consensus flag', () => {
   const request = {
     rawPrompt: 'Pergunta',
     prompt: 'Question',
-    mode: 'planning' as const,
+    mode: 'consensus' as const,
     permissionMode: 'default' as const,
     instructions: [],
     attachments: [],
@@ -148,14 +148,14 @@ test('TurnRequest is normalized and does not carry the legacy consensus flag', (
   } satisfies TurnRequest
 
   assert.equal('consensus' in request, false)
-  assert.equal(request.mode, 'planning')
+  assert.equal(request.mode, 'consensus')
 })
 
 test('TurnResult distinguishes success, failure and cancellation terminal states', () => {
   const results: TurnResult[] = [
     { outcome: 'success', conversationId: 'c', mode: 'chat' },
     { outcome: 'failure', conversationId: 'c', mode: 'consensus', message: 'falhou' },
-    { outcome: 'cancelled', conversationId: 'c', mode: 'planning', message: 'cancelado' },
+    { outcome: 'cancelled', conversationId: 'c', mode: 'consensus', message: 'cancelado' },
   ]
 
   assert.deepEqual(results.map(result => result.outcome), ['success', 'failure', 'cancelled'])
@@ -200,6 +200,12 @@ test('runTurn sends a consensus artifact to the implementation port only after d
     input.onArtifact(agreedArtifact())
     return { outcome: 'reached', round: 1 }
   }
+  // O portão humano do plano aprova: sem isso o turno termina com o plano
+  // guardado e nada implementado.
+  ports.elicitation.request = async () => {
+    calls.push('elicitation')
+    return { choice: 'approve' }
+  }
   ports.implementation.execute = async input => {
     calls.push('implementation')
     received = input.artifact
@@ -208,7 +214,7 @@ test('runTurn sends a consensus artifact to the implementation port only after d
 
   const result = await runTurn(turnRequest({ mode: 'consensus' }), ports)
 
-  assert.deepEqual(calls, ['claude', 'debate', 'implementation'])
+  assert.deepEqual(calls, ['claude', 'debate', 'elicitation', 'implementation'])
   assert.deepEqual(received, agreedArtifact())
   assert.equal(result.outcome, 'success')
   if (result.outcome === 'success') assert.equal(result.sessionId, 'implementation-session')
@@ -233,39 +239,46 @@ test('runTurn carries preparation reads into the debate as round-zero evidence',
   assert.equal(result.outcome, 'success')
 })
 
-test('runTurn makes planning terminal before review or implementation', async () => {
+test('runTurn gates consensus behind a human plan decision before review or implementation', async () => {
   const ports = fakePorts()
   const events = emittedEvents(ports)
   const calls: string[] = []
   ports.claude.runRound = async () => {
     calls.push('claude')
-    return 'Posição para planejar.'
+    return 'Posição para o debate.'
   }
   ports.debate.run = async input => {
     calls.push('debate')
-    input.onArtifact(agreedArtifact('Plano de planejamento.'))
+    input.onArtifact(agreedArtifact('Plano acordado.'))
     return { outcome: 'reached', round: 2 }
   }
   ports.review.run = async () => {
     calls.push('review')
-    throw new Error('review não deveria rodar')
+    throw new Error('review não deveria rodar sem aprovação')
   }
   ports.implementation.execute = async () => {
     calls.push('implementation')
-    throw new Error('implementation não deveria rodar')
+    throw new Error('implementation não deveria rodar sem aprovação')
   }
 
   const result = await runTurn(
-    turnRequest({ mode: 'planning', reviewers: [{ providerId: 'primary', modelId: 'review', label: 'Review', providerLabel: 'Review' }] }),
+    turnRequest({
+      mode: 'consensus',
+      reviewers: [{ providerId: 'primary', modelId: 'review', label: 'Review', providerLabel: 'Review' }],
+    }),
     ports,
   )
 
   assert.equal(result.outcome, 'success')
   assert.deepEqual(calls, ['claude', 'debate'])
-  assert.deepEqual(events.map(event => event.type === 'consensus' ? event.phase : event.type), ['preparing', 'planning_ready'])
+  // A recusa do portão humano guarda o plano e não gasta mais nada no turno.
+  assert.deepEqual(
+    events.map(event => event.type === 'consensus' ? event.phase : event.type),
+    ['preparing', 'implementation_declined'],
+  )
 })
 
-test('runTurn exposes a planning decision and approval never implements', async () => {
+test('runTurn exposes a plan decision and approval opens implementation', async () => {
   const ports = fakePorts()
   const events = emittedEvents(ports)
   const calls: string[] = []
@@ -276,8 +289,7 @@ test('runTurn exposes a planning decision and approval never implements', async 
   }
   ports.debate.run = async input => {
     calls.push('debate')
-    assert.equal(input.planning, true)
-    input.onArtifact(agreedArtifact('Proposta planejada.'))
+    input.onArtifact(agreedArtifact('Proposta acordada.'))
     return { outcome: 'reached', round: 1 }
   }
   ports.elicitation.request = async event => {
@@ -290,23 +302,20 @@ test('runTurn exposes a planning decision and approval never implements', async 
     return { changed: true }
   }
 
-  const result = await runTurn(
-    turnRequest({ mode: 'planning', codexAvailable: false, codexStatus: 'unavailable' }),
-    ports,
-  )
+  const result = await runTurn(turnRequest({ mode: 'consensus' }), ports)
 
-  assert.deepEqual(calls, ['claude', 'debate', 'elicitation'])
+  assert.deepEqual(calls, ['claude', 'debate', 'elicitation', 'implementation'])
   assert.equal(decision?.kind, 'plan_decision')
-  assert.equal(decision?.plan, 'Proposta planejada.')
+  assert.equal(decision?.plan, 'Proposta acordada.')
   assert.deepEqual(result, {
     outcome: 'success',
     conversationId: 'conversation',
-    mode: 'planning',
-    artifact: agreedArtifact('Proposta planejada.'),
+    mode: 'consensus',
+    artifact: agreedArtifact('Proposta acordada.'),
   })
 })
 
-test('runTurn reopens planning with bounded human direction', async () => {
+test('runTurn reopens the plan with bounded human direction', async () => {
   const ports = fakePorts()
   const prompts: string[] = []
   const feedbacks: Array<string | undefined> = []
@@ -329,7 +338,7 @@ test('runTurn reopens planning with bounded human direction', async () => {
       : { choice: 'approve' }
   }
 
-  const result = await runTurn(turnRequest({ mode: 'planning' }), ports)
+  const result = await runTurn(turnRequest({ mode: 'consensus' }), ports)
 
   assert.equal(result.outcome, 'success')
   if (result.outcome === 'success') assert.deepEqual(result.artifact, agreedArtifact('Proposta corrigida.'))
@@ -339,6 +348,68 @@ test('runTurn reopens planning with bounded human direction', async () => {
   assert.equal(feedbacks.length, 2)
   assert.match(feedbacks[1] ?? '', /direção humana/)
   assert.ok((feedbacks[1]?.length ?? Infinity) < 2_100)
+})
+
+test('runTurn consults chat participants after the main answer', async () => {
+  const ports = fakePorts()
+  const calls: string[] = []
+  const consulted: Array<{ label: string; text: string }> = []
+  ports.claude.runRound = async () => {
+    calls.push('main')
+    return 'Resposta principal.'
+  }
+  ports.consult.run = async ({ participant, text }) => {
+    calls.push(`consult:${participant.label}`)
+    consulted.push({ label: participant.label, text })
+  }
+  ports.debate.run = async () => {
+    calls.push('debate')
+    throw new Error('chat não abre debate')
+  }
+
+  const result = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      participants: [
+        {
+          runtime: 'claude',
+          seat: 1,
+          providerId: 'primary',
+          modelId: 'opus',
+          access: 'repo',
+          label: 'Opinador',
+        },
+      ],
+    }),
+    ports,
+  )
+
+  assert.equal(result.outcome, 'success')
+  assert.deepEqual(calls, ['main', 'consult:Opinador'])
+  assert.equal(consulted.length, 1)
+  assert.match(consulted[0]?.text ?? '', /Tarefa traduzida/)
+})
+
+test('chat without participants never opens the debate or a consultation', async () => {
+  const ports = fakePorts()
+  const calls: string[] = []
+  ports.claude.runRound = async () => {
+    calls.push('main')
+    return 'Resposta principal.'
+  }
+  ports.consult.run = async () => {
+    calls.push('consult')
+    throw new Error('sem participantes não há consulta')
+  }
+  ports.debate.run = async () => {
+    calls.push('debate')
+    throw new Error('chat não abre debate')
+  }
+
+  const result = await runTurn(turnRequest({ mode: 'chat' }), ports)
+
+  assert.equal(result.outcome, 'success')
+  assert.deepEqual(calls, ['main'])
 })
 
 test('runTurn gives the proof callback to the debate through the proof port', async () => {
@@ -382,7 +453,8 @@ test('runTurn gates implementation behind elicitation and reviewer results', asy
   ports.elicitation.request = async event => {
     calls.push('elicitation')
     interaction = event
-    return { option: 0 }
+    // O portão humano do plano aprova; a revisão do plano escolhe implementar.
+    return event.kind === 'plan_decision' ? { choice: 'approve' } : { option: 0 }
   }
   ports.implementation.execute = async () => {
     calls.push('implementation')
@@ -398,7 +470,7 @@ test('runTurn gates implementation behind elicitation and reviewer results', asy
   )
 
   assert.equal(result.outcome, 'success')
-  assert.deepEqual(calls, ['claude', 'debate', 'review', 'elicitation', 'implementation'])
+  assert.deepEqual(calls, ['claude', 'debate', 'elicitation', 'review', 'elicitation', 'implementation'])
   assert.equal(interaction?.kind, 'review_decision')
 })
 
@@ -468,4 +540,94 @@ test('runTurn returns cancellation before a provider starts and during an active
   const late = await runTurn(turnRequest(), during)
 
   assert.equal(late.outcome, 'cancelled')
+})
+
+test('runTurn resumes Codex thread in chat mode and saves threadId to cache', async () => {
+  const ports = fakePorts()
+  const cachedThreads = new Map<string, string>()
+  ports.cache.readCodexThread = async id => cachedThreads.get(id)
+  ports.cache.writeCodexThread = async (id, thread) => {
+    cachedThreads.set(id, thread)
+  }
+  const resumedThreads: Array<string | undefined> = []
+  ports.codex.startOrResumeThread = async (threadId?: string) => {
+    resumedThreads.push(threadId)
+    return threadId ?? 'thread-inaugural'
+  }
+
+  // Turno 1: sem thread salva, abre thread nova
+  const turn1 = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      leader: 'codex',
+      codexAvailable: true,
+    }),
+    ports,
+  )
+  assert.equal(turn1.outcome, 'success')
+  assert.equal(cachedThreads.get('conversation'), 'thread-inaugural')
+  assert.deepEqual(resumedThreads, [undefined])
+
+  // Turno 2: retoma thread gravada
+  const turn2 = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      leader: 'codex',
+      codexAvailable: true,
+    }),
+    ports,
+  )
+  assert.equal(turn2.outcome, 'success')
+  assert.deepEqual(resumedThreads, [undefined, 'thread-inaugural'])
+})
+
+test('runTurn updates cache when Codex thread fallback returns a new threadId', async () => {
+  const ports = fakePorts()
+  const cachedThreads = new Map<string, string>([['conversation', 'thread-antiga']])
+  ports.cache.readCodexThread = async id => cachedThreads.get(id)
+  ports.cache.writeCodexThread = async (id, thread) => {
+    cachedThreads.set(id, thread)
+  }
+  ports.codex.startOrResumeThread = async (threadId?: string) => {
+    // Simula fallback para thread nova quando a antiga expirou
+    return threadId === 'thread-antiga' ? 'thread-substituta' : 'thread-nova'
+  }
+
+  const turn = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      leader: 'codex',
+      codexAvailable: true,
+    }),
+    ports,
+  )
+  assert.equal(turn.outcome, 'success')
+  assert.equal(cachedThreads.get('conversation'), 'thread-substituta')
+})
+
+test('runTurn strips consensus markers from Codex brain message in chat mode', async () => {
+  const ports = fakePorts()
+  const emitted: TurnEvent[] = []
+  ports.stream.emit = event => emitted.push(event)
+  ports.codex.runTurn = async (_threadId, _prompt, onEvent) => {
+    onEvent({
+      type: 'message',
+      itemId: 'msg-1',
+      text: 'Esta é a resposta direta.\n\nCONSENSO: NÃO',
+    })
+    return { text: 'Esta é a resposta direta.\n\nCONSENSO: NÃO', reasoning: '', rawReasoning: '', status: 'completed' }
+  }
+
+  const turn = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      leader: 'codex',
+      codexAvailable: true,
+    }),
+    ports,
+  )
+  assert.equal(turn.outcome, 'success')
+  const messageEvent = emitted.find(e => e.type === 'message') as { type: 'message'; text: string } | undefined
+  assert.ok(messageEvent)
+  assert.equal(messageEvent.text, 'Esta é a resposta direta.')
 })

@@ -12,6 +12,8 @@ export type RichMarkdownProps = {
   live?: boolean
   enabled?: boolean
   instant?: boolean
+  /** Chegando em tempo real (deltas): cursor de streaming aceso. */
+  streaming?: boolean
 }
 
 /**
@@ -19,7 +21,7 @@ export type RichMarkdownProps = {
  * antigo. O único HTML aceito aqui é produzido pelo markdown-it/highlight.js
  * ou veio do servidor legado, que mantém `html: false`.
  */
-export function RichMarkdown({ text, html = '', live = false, enabled = true, instant = false }: RichMarkdownProps) {
+export function RichMarkdown({ text, html = '', live = false, enabled = true, instant = false, streaming = false }: RichMarkdownProps) {
   const proseRef = useRef<HTMLDivElement | null>(null)
   const [visible, setVisible] = useState(true)
   const revealed = useRevealedText({
@@ -58,6 +60,7 @@ export function RichMarkdown({ text, html = '', live = false, enabled = true, in
       className="message-prose"
       data-markdown-source="client"
       data-revealing={live && !revealed.done ? 'true' : undefined}
+      data-streaming={streaming ? 'true' : undefined}
     >
       {segments.map((segment, index) =>
         segment.kind === 'code' ? (

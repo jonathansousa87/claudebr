@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState
 
 import {
   applyConversationEvent,
+  finalizeStreamingItems,
   initialConversation,
   type LiveMetrics,
   markDelivery,
@@ -78,6 +79,7 @@ type Action =
   | { type: '_reset' }
   | { type: '_expire-interactions'; message?: string }
   | { type: '_resolve-interaction'; interactionId: string; result: string; status: Exclude<InteractionStatus, 'active'> }
+  | { type: '_finalize-streaming' }
 
 export function App() {
   const [conversation, dispatch] = useReducer((state: ConversationState, action: Action) => {
@@ -90,6 +92,8 @@ export function App() {
         return expireInteractions(state, action.message)
       case '_resolve-interaction':
         return resolveInteraction(state, action.interactionId, action.result, action.status)
+      case '_finalize-streaming':
+        return finalizeStreamingItems(state)
       default:
         return applyConversationEvent(state, action as StreamEvent)
     }
@@ -214,7 +218,10 @@ export function App() {
       // só é aplicada quando a descoberta assenta.
       if (state !== 'checking') {
         const savedMode = localStorage.getItem('claudebr:mode') ?? 'consensus'
-        setMode(available && savedMode !== 'chat' ? (savedMode as Mode) : 'chat')
+        // `planning` foi removido: quem o salvou antes da fusão volta ao
+        // Consenso, que hoje carrega o portão humano do plano.
+        const normalized: Mode = savedMode === 'planning' ? 'consensus' : savedMode === 'consensus' ? 'consensus' : 'chat'
+        setMode(available ? normalized : 'chat')
       }
       return state
     },
@@ -578,6 +585,7 @@ export function App() {
       } finally {
         const wasStopped = stopRequestedRef.current
         compactionInProgress.current = false
+        dispatch({ type: '_finalize-streaming' })
         dispatch({ type: '_expire-interactions' })
         setBusy(false)
         setStatus(wasStopped ? 'Execução interrompida · resposta parcial preservada' : finalStatus)
@@ -934,15 +942,18 @@ export function App() {
       />
       <main className="app-center row-start-2 flex min-w-0 min-h-0 flex-col overflow-hidden">
         <div className={`workspace relative grid min-w-0 min-h-0 grid-cols-[minmax(0,1fr)_0] grid-rows-[minmax(0,1fr)_auto] transition-[grid-template-columns] duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)]${graphOpen ? ' graph-open grid-cols-[minmax(0,1fr)_minmax(340px,420px)]' : ''}`} id="workspace">
-          <section
-            className="conversation col-start-1 row-start-1 min-w-0 min-h-0 overflow-y-auto scroll-smooth px-[max(24px,calc((100%-var(--measure))/2))] pb-5 pt-6 text-sm max-[820px]:px-3 max-[820px]:pb-2.5 max-[820px]:pt-4"
-            id="conversation"
-            role="log"
-            aria-label="Conversa"
-            aria-live="polite"
-            aria-relevant="additions"
-            ref={conversationRef}
-          >
+          {/* O botão de retorno âncora aqui, dentro da área da conversa: no
+              workspace ele caía abaixo do composer, sobre os controles. */}
+          <div className="relative col-start-1 row-start-1 min-w-0 min-h-0">
+            <section
+              className="conversation h-full min-w-0 min-h-0 overflow-y-auto scroll-smooth px-[max(24px,calc((100%-var(--measure))/2))] pb-5 pt-6 text-sm max-[820px]:px-3 max-[820px]:pb-2.5 max-[820px]:pt-4"
+              id="conversation"
+              role="log"
+              aria-label="Conversa"
+              aria-live="polite"
+              aria-relevant="additions"
+              ref={conversationRef}
+            >
             {showWelcome && (
               <FirstRunWelcome />
             )}
@@ -983,18 +994,19 @@ export function App() {
                 return Boolean(last && (last.kind === 'assistant' || last.kind === 'codex-message') && last.live)
               })()}
             />
-          </section>
+            </section>
 
-          {!following && (
-            <button
-              className="new-content-button absolute bottom-3 left-1/2 z-[4] inline-flex -translate-x-1/2 items-center rounded-full border border-action bg-action px-3.5 py-1.5 text-[11.5px] font-semibold text-white shadow-panel transition hover:bg-action-hover"
-              id="new-content-button"
-              type="button"
-              onClick={() => scrollToBottom(true)}
-            >
-              Novas mensagens <span aria-hidden="true">↓</span>
-            </button>
-          )}
+            {!following && (
+              <button
+                className="new-content-button absolute bottom-3 left-1/2 z-[4] inline-flex -translate-x-1/2 items-center rounded-full border border-action bg-action px-3.5 py-1.5 text-[11.5px] font-semibold text-white shadow-panel transition hover:bg-action-hover"
+                id="new-content-button"
+                type="button"
+                onClick={() => scrollToBottom(true)}
+              >
+                Novas mensagens <span aria-hidden="true">↓</span>
+              </button>
+            )}
+          </div>
 
           <PromptLibraryPanel
             open={libraryOpen}

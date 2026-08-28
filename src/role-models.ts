@@ -355,12 +355,16 @@ export type ImplementerChoice =
       modelId: string
       label: string
       providerLabel: string
+      /** Levels the model declares; empty when it declares none. */
+      supportedEfforts?: string[]
     }
   | {
       runtime: 'codex'
       modelId: string
       label: string
       providerLabel: string
+      /** Levels the model declares; empty when it declares none. */
+      supportedEfforts?: string[]
     }
 
 /**
@@ -370,7 +374,7 @@ export type ImplementerChoice =
  */
 export function implementerChoices(input: {
   catalog: ProviderModelCatalog
-  codexModels?: Array<{ id: string; displayName: string }>
+  codexModels?: Array<{ id: string; displayName: string; supportedEfforts?: string[] }>
 }): ImplementerChoice[] {
   const claude: ImplementerChoice[] = input.catalog.groups
     .filter(group => group.ready && IMPLEMENTER_PROVIDERS.includes(group.providerId))
@@ -381,6 +385,7 @@ export function implementerChoices(input: {
         modelId: option.modelId,
         label: option.label,
         providerLabel: group.providerLabel,
+        ...(option.supportedEfforts?.length ? { supportedEfforts: option.supportedEfforts } : {}),
       })),
     )
   const codex: ImplementerChoice[] = (input.codexModels ?? []).map(model => ({
@@ -388,8 +393,22 @@ export function implementerChoices(input: {
     modelId: model.id,
     label: model.displayName,
     providerLabel: 'Codex',
+    ...(model.supportedEfforts?.length ? { supportedEfforts: model.supportedEfforts } : {}),
   }))
   return [...claude, ...codex]
+}
+
+/**
+ * The effort picked alongside the implementer, validated against the levels
+ * that model actually declared. Anything else — including a level meant for a
+ * different model — is discarded, not guessed.
+ */
+export function chosenImplementerEffort(
+  choice: ImplementerChoice,
+  value: unknown,
+): string | undefined {
+  if (typeof value !== 'string' || !value) return undefined
+  return choice.supportedEfforts?.includes(value) ? value : undefined
 }
 
 /** Anything other than a real pick means the plan stays unimplemented. */

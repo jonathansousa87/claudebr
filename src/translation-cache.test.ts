@@ -50,7 +50,6 @@ describe('remote translation cache', () => {
     ])
   })
 })
-
 describe('legacy SQLite cache', () => {
   test('recovers keys that Node SQLite truncated at the first NUL byte', () => {
     const directory = mkdtempSync(join(tmpdir(), 'claudebr-legacy-cache-'))
@@ -68,5 +67,69 @@ describe('legacy SQLite cache', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
+  })
+})
+
+describe('consult session and thread cache', () => {
+  test('codex consult thread cache isolates by conversation and participant', async () => {
+    const memory = new Map<string, string>()
+    const cache = {
+      get: async (k: string) => memory.get(k),
+      set: async (k: string, v: string) => {
+        memory.set(k, v)
+      },
+    }
+
+    const {
+      codexConsultThreadCacheKey,
+      readCodexConsultThread,
+      writeCodexConsultThread,
+    } = await import('./web-protocol.js')
+
+    const key1 = codexConsultThreadCacheKey('conv-1', 'seat-1|codex|gpt-5.6-luna')
+    const key2 = codexConsultThreadCacheKey('conv-2', 'seat-1|codex|gpt-5.6-luna')
+    const key3 = codexConsultThreadCacheKey('conv-1', 'seat-1|codex|gpt-5.6-sol')
+    assert.notEqual(key1, key2)
+    assert.notEqual(key1, key3)
+
+    assert.equal(await readCodexConsultThread(cache, 'conv-1', 'seat-1|codex|gpt-5.6-luna'), undefined)
+    await writeCodexConsultThread(cache, 'conv-1', 'seat-1|codex|gpt-5.6-luna', 'thread-123')
+    assert.equal(await readCodexConsultThread(cache, 'conv-1', 'seat-1|codex|gpt-5.6-luna'), 'thread-123')
+    assert.equal(await readCodexConsultThread(cache, 'conv-2', 'seat-1|codex|gpt-5.6-luna'), undefined)
+
+    // Empty string is treated as undefined
+    await cache.set(key1, '   ')
+    assert.equal(await readCodexConsultThread(cache, 'conv-1', 'seat-1|codex|gpt-5.6-luna'), undefined)
+  })
+
+  test('claude consult session cache isolates by conversation and sessionKey', async () => {
+    const memory = new Map<string, string>()
+    const cache = {
+      get: async (k: string) => memory.get(k),
+      set: async (k: string, v: string) => {
+        memory.set(k, v)
+      },
+    }
+
+    const {
+      claudeConsultSessionCacheKey,
+      readClaudeConsultSession,
+      writeClaudeConsultSession,
+    } = await import('./web-protocol.js')
+
+    const key1 = claudeConsultSessionCacheKey('conv-1', 'consulta')
+    const key2 = claudeConsultSessionCacheKey('conv-2', 'consulta')
+    const key3 = claudeConsultSessionCacheKey('conv-1', 'outra-chave')
+    assert.notEqual(key1, key2)
+    assert.notEqual(key1, key3)
+
+    assert.equal(await readClaudeConsultSession(cache, 'conv-1', 'consulta'), undefined)
+    await writeClaudeConsultSession(cache, 'conv-1', 'consulta', 'session-abc')
+    assert.equal(await readClaudeConsultSession(cache, 'conv-1', 'consulta'), 'session-abc')
+    assert.equal(await readClaudeConsultSession(cache, 'conv-2', 'consulta'), undefined)
+
+    // Empty string is treated as undefined
+    await cache.set(key1, '')
+    assert.equal(await readClaudeConsultSession(cache, 'conv-1', 'consulta'), undefined)
   })
 })

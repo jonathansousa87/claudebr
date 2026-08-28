@@ -1,6 +1,8 @@
 import type { PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import type {
+  CodexAttachment,
   CodexImplementationPolicy,
+  CodexServerRequest,
   CodexServerRequestHandler,
   CodexStreamEvent,
   CodexTurnResult,
@@ -21,6 +23,12 @@ import type {
   InteractionResponse,
   TurnMode,
 } from './web-protocol.js'
+import {
+  codexElicitationResult,
+  composeTurnPrompt,
+  consensusPreparationPrompt,
+  toolSummary,
+} from './web-protocol.js'
 import type {
   ConversationState,
   ContextEntryDraft,
@@ -33,9 +41,9 @@ import type {
 import type { RoundUsage, TurnUsage } from './turn-usage.js'
 import type { ProviderId } from './role-models.js'
 import { platformSkillBlock, type PlatformSkill } from './platform-skills.js'
-import { composeTurnPrompt, consensusPreparationPrompt } from './web-protocol.js'
 import { CONSENSUS_PREPARATION_POLICY, PLANNING_FEEDBACK_CHARS } from './consensus-debate.js'
 import { clampText } from './workflow-sessions.js'
+import { extractConsensus, DEFAULT_CODEX_CHAT_INSTRUCTIONS } from './codex-app-server.js'
 
 /** The domains that own effects during one accepted turn. */
 export const TURN_PORT_DOMAINS = [
@@ -44,6 +52,7 @@ export const TURN_PORT_DOMAINS = [
   'elicitation',
   'claude',
   'codex',
+  'consult',
   'debate',
   'proof',
   'implementation',
@@ -76,6 +85,8 @@ export type TurnReviewer = {
 export type TurnImplementationReviewer = {
   modelId: string
   label: string
+  /** Effort/thinking picked for the reviewer, when its model declares levels. */
+  effort?: string
 }
 
 /** State already created by the HTTP boundary before orchestration starts. */
@@ -123,6 +134,7 @@ export type TurnClaudeOverrides = {
   modelId?: string
   effort?: EffortLevel
   limits?: RoundLimits
+  speakerLabel?: string
 }
 
 export type TurnClaudePort = {
@@ -135,7 +147,7 @@ export type TurnClaudePort = {
 }
 
 export type TurnCodexPort = {
-  startOrResumeThread(threadId?: string, signal?: AbortSignal): Promise<string>
+  startOrResumeThread(threadId?: string, signal?: AbortSignal, instructions?: string): Promise<string>
   runTurn(
     threadId: string,
     prompt: string,
@@ -144,6 +156,7 @@ export type TurnCodexPort = {
     model?: string,
     onRequest?: CodexServerRequestHandler,
     effort?: string,
+    attachments?: CodexAttachment[],
   ): Promise<CodexTurnResult>
   startImplementationThread(signal?: AbortSignal): Promise<string>
   startReviewThread(signal?: AbortSignal): Promise<string>
@@ -182,7 +195,6 @@ export type TurnDebatePort = {
     claudePosition: string
     initialEvidence?: ConsensusToolUse[]
     skills?: PlatformSkill[]
-    planning?: boolean
     planningFeedback?: string
     reviewContext?: string
     fallback?: DebateParticipant
@@ -190,6 +202,15 @@ export type TurnDebatePort = {
     onContextEntries?: (entries: ContextEntryDraft[]) => Promise<void>
     onArtifact(artifact: ImplementationArtifact): void
   }): Promise<ConsensusDebateResult>
+}
+
+/**
+ * Chat mode with agents: one participant, one consultation. The port owns the
+ * runtime call, the events and the history entry; the orchestrator only owns
+ * the order — every configured agent speaks, after the main answer.
+ */
+export type TurnConsultPort = {
+  run(input: { participant: DebateParticipant; text: string }): Promise<void>
 }
 
 export type TurnProofPort = {
@@ -257,6 +278,7 @@ export type TurnPorts = {
   elicitation: TurnElicitationPort
   claude: TurnClaudePort
   codex: TurnCodexPort
+  consult: TurnConsultPort
   debate: TurnDebatePort
   proof: TurnProofPort
   implementation: TurnImplementationPort
@@ -350,17 +372,6 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
     await persist(declined, String(declined.message))
   }
 
-  const finishPlanning = async (round?: number): Promise<void> => {
-    const planned: TurnEvent = {
-      type: 'consensus',
-      phase: 'planning_ready',
-      ...(round === undefined ? {} : { round }),
-      message: 'Plano preparado. Nenhuma revisão ou implementação foi iniciada neste modo.',
-    }
-    ports.stream.emit(planned)
-    await persist(planned, String(planned.message))
-  }
-
   const executeImplementation = async (nextArtifact: ImplementationArtifact): Promise<void> => {
     const result = await ports.implementation.execute({
       artifact: nextArtifact,
@@ -379,14 +390,99 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
       }
     }
 
-    const planningRequested = request.mode === 'planning' && !request.slashCommand
-    const consensusRequested = request.mode !== 'chat' && !request.slashCommand
-    const consensusActive = planningRequested || (consensusRequested && request.codexAvailable)
+    const consensusRequested = request.mode === 'consensus' && !request.slashCommand
+    // O debate precisa de mais de uma voz, não de um runtime específico: roda
+    // com o Codex disponível ou com participantes escolhidos à mão.
+    const consensusActive =
+      consensusRequested && (request.codexAvailable || request.participants.length > 0)
     const codexLeads = consensusActive && request.leader === 'codex' && request.codexAvailable
+    // ── Codex em modo chat: conversa direta sem consenso/debate ──────────────
+    const codexChat = request.mode === 'chat' && request.leader === 'codex' && request.codexAvailable
+
+    /**
+     * Chat com agentes: cada participante configurado é consultado uma vez,
+     * depois da resposta principal. Sem rodadas de debate, sem bloco de plano
+     * e sem marcador de consenso — o agente apenas entra na conversa com a
+     * perspectiva dele. O modo continua sendo Chat; os agentes são opcionais.
+     */
+    const consultChatParticipants = async (): Promise<void> => {
+      if (request.slashCommand || !request.participants.length) return
+      const text = `${request.handoffPrefix}${composeTurnPrompt({
+        instructions: request.instructions,
+        task: request.prompt,
+      })}`
+      for (const participant of request.participants) {
+        if (participant.runtime === 'codex' && !request.codexAvailable) continue
+        await ports.consult.run({ participant, text })
+      }
+    }
+
+    if (codexChat) {
+      ports.stream.emit({ type: 'status', text: 'Codex está processando…' })
+      let codexReasoning = ''
+      let codexRawReasoning = ''
+      const onRequest = async (event: CodexServerRequest): Promise<Record<string, unknown>> => {
+        if (event.method === 'mcpServer/elicitation/request') {
+          const interaction = await ports.elicitation.request({
+            type: 'interaction',
+            kind: 'codex_elicitation',
+            serverName: typeof event.params.serverName === 'string' ? event.params.serverName : 'MCP',
+            mode: typeof event.params.mode === 'string' ? event.params.mode : 'form',
+            message: typeof event.params.message === 'string' ? event.params.message : 'O Codex precisa de uma resposta.',
+            requestedSchema: event.params.requestedSchema as Record<string, unknown> | undefined,
+          })
+          return codexElicitationResult(interaction)
+        }
+        return { decision: 'deny' }
+      }
+      const codexModel = request.selectedCodexModel ?? request.effectiveCodexModel ?? undefined
+      const savedThread = await ports.cache.readCodexThread(conversationId)
+      const threadId = await ports.codex.startOrResumeThread(
+        savedThread,
+        ports.abort.signal,
+        DEFAULT_CODEX_CHAT_INSTRUCTIONS,
+      )
+      await ports.cache.writeCodexThread(conversationId, threadId)
+      const text = `${request.handoffPrefix}${platformSkillBlock(request.skills ?? [], 'research')}${composeTurnPrompt({ instructions: request.instructions, task: request.prompt })}`
+      await ports.codex.runTurn(
+        threadId,
+        text,
+        (event: CodexStreamEvent) => {
+          if (event.type === 'message') {
+            const shown = extractConsensus(event.text).text
+            ports.stream.emit({
+              type: 'message',
+              role: 'assistant',
+              text: shown,
+              html: `<p>${shown}</p>`,
+              model: codexModel ?? 'Codex',
+              origin: 'brain',
+              speakerLabel: codexModel ?? 'Codex',
+              speakerRuntime: 'codex',
+              timestamp: Date.now(),
+            })
+          } else if (event.type === 'reasoning') {
+            if (event.raw) codexRawReasoning += event.delta; else codexReasoning += event.delta
+            ports.stream.emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
+          } else if (event.type === 'activity') {
+            ports.stream.emit({ type: 'codex_activity', name: event.name, details: toolSummary(event.details), lifecycle: event.lifecycle })
+          } else if (event.type === 'warning') {
+            ports.stream.emit({ type: 'codex_warning', message: event.message })
+          }
+        },
+        ports.abort.signal, codexModel, onRequest, request.requestedCodexEffort,
+        request.attachments.length ? request.attachments.map(att => ({ name: att.name, mediaType: att.mediaType, data: att.data })) : undefined,
+      )
+      if (codexReasoning || codexRawReasoning) {
+        ports.stream.emit({ type: 'codex_reasoning_complete', text: codexReasoning, rawText: codexRawReasoning, model: codexModel ?? 'Codex' })
+      }
+      await consultChatParticipants()
+      return { outcome: 'success' as const, conversationId, mode: request.mode }
+    }
     let claudePosition = ''
 
     if (consensusActive && !codexLeads) ports.stream.emit({ type: 'consensus', phase: 'preparing' })
-    if (!codexLeads) {
+    if (!codexLeads && !codexChat) {
       claudePosition = consensusActive
         ? await prepare()
         : await ports.claude.runRound(
@@ -407,7 +503,6 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
         ports.debate.run({
           claudePosition,
           ...(preparationEvidence.length ? { initialEvidence: preparationEvidence } : {}),
-          ...(planningRequested ? { planning: true } : {}),
           ...(planningFeedback ? { planningFeedback } : {}),
           ...(reviewContext ? { reviewContext } : {}),
           ...(request.skills?.length ? { skills: request.skills } : {}),
@@ -422,39 +517,44 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
         })
 
       let debateResult = await runCycle()
-      if (request.mode === 'planning') {
-        if (artifact) {
-          while (true) {
-            const decision = await ports.elicitation.request({
-              type: 'interaction',
-              kind: 'plan_decision',
-              plan: artifact.plan,
-              message: 'Plano preparado. Aprove, corrija ou redirecione antes de qualquer implementação.',
-            })
-            if (decision.choice === 'approve') {
-              await finishPlanning(debateResult.outcome === 'reached' ? debateResult.round : undefined)
-              break
-            }
-            const humanText = typeof decision.text === 'string' ? decision.text.trim() : ''
-            if ((decision.choice === 'revise' || decision.choice === 'redirect') && humanText) {
-              const planningFeedback = clampText(humanText, PLANNING_FEEDBACK_CHARS)
-              await ports.cache.clearCodexThread(conversationId)
-              ports.stream.emit({ type: 'consensus', phase: 're_plan' })
-              artifact = undefined
-              claudePosition = request.leader === 'claude'
-                ? await prepare(undefined, planningFeedback)
-                : ''
-              debateResult = await runCycle(undefined, planningFeedback)
-              if (artifact) continue
-            }
-            // `deny`, malformed choices and empty revise/redirect responses are
-            // the legacy close path: preserve the prepared plan without opening
-            // an implementation or a loop the old client cannot answer.
-            await finishPlanning(debateResult.outcome === 'reached' ? debateResult.round : undefined)
+      // O portão humano herdado do antigo modo Planejamento: o Consenso para
+      // aqui com o plano acordado e o humano decide — aprovar, corrigir ou
+      // redirecionar — antes de qualquer revisão ou implementação.
+      let humanApproved = false
+      if (debateResult.outcome === 'reached' && artifact) {
+        while (true) {
+          const decision = await ports.elicitation.request({
+            type: 'interaction',
+            kind: 'plan_decision',
+            plan: artifact.plan,
+            ...(artifact.kind === 'agreed-plan' && artifact.improvements?.length
+              ? { improvements: artifact.improvements }
+              : {}),
+            message: 'Plano acordado. Aprove, corrija ou redirecione antes de qualquer implementação.',
+          })
+          if (decision.choice === 'approve') {
+            humanApproved = true
             break
           }
+          const humanText = typeof decision.text === 'string' ? decision.text.trim() : ''
+          if ((decision.choice === 'revise' || decision.choice === 'redirect') && humanText) {
+            const planningFeedback = clampText(humanText, PLANNING_FEEDBACK_CHARS)
+            await ports.cache.clearCodexThread(conversationId)
+            ports.stream.emit({ type: 'consensus', phase: 're_plan' })
+            artifact = undefined
+            claudePosition = request.leader === 'claude'
+              ? await prepare(undefined, planningFeedback)
+              : ''
+            debateResult = await runCycle(undefined, planningFeedback)
+            if (debateResult.outcome === 'reached' && artifact) continue
+            break
+          }
+          // `deny`, escolhas malformadas e respostas vazias mantêm o plano
+          // acordado sem abrir implementação: nada além do plano é gasto.
+          break
         }
-      } else if (debateResult.outcome === 'reached' && artifact) {
+      }
+      if (humanApproved && artifact) {
         if (request.reviewers.length) {
           const reviews = await ports.review.run({
             artifact,
@@ -518,6 +618,10 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
             await executeImplementation(artifact)
           }
         }
+      } else if (debateResult.outcome === 'reached' && artifact) {
+        // O humano recusou o portão do plano: ele fica guardado no histórico
+        // e nada além dele é gasto neste turno.
+        await declineImplementation()
       }
     } else if (consensusActive && !codexLeads && !claudePosition) {
       const incomplete: TurnEvent = {
@@ -527,7 +631,7 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
       }
       ports.stream.emit(incomplete)
       await persist(incomplete, String(incomplete.message))
-    } else if (consensusRequested && !request.codexAvailable) {
+    } else if (consensusRequested && !request.codexAvailable && !request.participants.length) {
       ports.stream.emit({
         type: 'consensus',
         phase: 'unavailable',
@@ -536,6 +640,12 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
             ? 'A verificação do Codex ainda não terminou; esta rodada seguiu apenas com o Claude.'
             : request.codexError ?? 'Codex indisponível.',
       })
+    }
+
+    // Chat com Claude e agentes opcionais: a resposta principal já foi emitida
+    // acima; agora cada participante configurado entra com a perspectiva dele.
+    if (request.mode === 'chat') {
+      await consultChatParticipants()
     }
 
     return {

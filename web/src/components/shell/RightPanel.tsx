@@ -133,6 +133,27 @@ function OrchestrationPane({
         <dd className="text-right font-mono tabular-nums text-ink-primary">{costUsd === null ? '—' : formatUsd(costUsd)}</dd>
       </dl>
       {chat ? (
+        visibleSeats.length > 1 ? (
+          // Chat com agentes: os assentos configurados aparecem como
+          // consultados na conversa — sem rodada, sem veredito, sem debate.
+          <div ref={orchestrationRef} className="orchestration-list relative flex flex-col gap-2 [--participant-row-step:82px]">
+            {visibleSeats.slice(1).map(seat => {
+              const status = liveAvailable ? statuses[String(seat.seat)] : undefined
+              return (
+                <ParticipantCard
+                  key={seat.seat}
+                  label={seat.label}
+                  runtime={seat.runtime}
+                  access={seat.access}
+                  state={status?.state ?? 'queued'}
+                  verdict={status?.verdict}
+                  evidence={status?.evidence ?? 0}
+                />
+              )
+            })}
+            {!liveAvailable && <EmptyState kind="degraded" className="mt-1 min-h-0 border-0 bg-transparent px-1 py-3" />}
+          </div>
+        ) : (
         <Tooltip>
           <TooltipTrigger asChild>
             <button
@@ -145,9 +166,11 @@ function OrchestrationPane({
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom" align="start">
-            Conversa direta com o modelo — sem debate entre agentes.
+            Conversa direta com o modelo. Agentes são opcionais: configurados, entram na conversa com a
+            perspectiva deles.
           </TooltipContent>
         </Tooltip>
+        )
       ) : (
         <div ref={orchestrationRef} className="orchestration-list relative flex flex-col gap-2 [--participant-row-step:82px]">
           {visibleSeats.length === 0 ? (

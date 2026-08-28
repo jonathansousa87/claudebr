@@ -9,8 +9,8 @@ export function GenerationIndicator({ busy, status, responseRevealing = false }:
   if (!busy || responseRevealing) return null
 
   return (
-    <div className="message-row generation-indicator mx-auto mb-5 flex max-w-[var(--measure)] items-center gap-3 text-[12px] text-ink-muted" role="status" aria-live="polite" aria-busy="true">
-      <div className="avatar grid size-6 shrink-0 place-items-center rounded-xs bg-claude font-mono text-[11px] font-bold text-white">C</div>
+    <div className="message-row generation-indicator mx-auto mb-6 flex max-w-[var(--measure)] items-center gap-3 text-[12px] text-ink-muted" role="status" aria-live="polite" aria-busy="true">
+      <div className="avatar grid size-7 shrink-0 place-items-center rounded-full bg-claude font-mono text-[11px] font-bold text-white shadow-subtle">C</div>
       <div className="flex items-center gap-2">
         <span className="generation-dots inline-flex items-center gap-0.75" aria-hidden="true">
           {[0, 1, 2].map(index => (

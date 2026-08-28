@@ -65,18 +65,25 @@ export type CodexElicitationEvent = {
 export type OptionChoiceEvent = {
   id: string
   kind: 'implementer_choice' | 'review_decision' | 'draft_choice'
-  options: Array<{ label: string; description?: string; providerLabel?: string }>
+  options: Array<{
+    label: string
+    description?: string
+    providerLabel?: string
+    /** Níveis de esforço/thinking que o modelo declara; ausente = não configurável. */
+    efforts?: string[]
+  }>
   reviews?: Array<{ providerLabel: string; label: string; parecer: string }>
   roundOfOrigin?: number
   plan?: string
 }
 
-/** B4/U6 — fim do modo Planejamento. O humano decide; nada é implementado. */
+/** Portão humano do Consenso (ex-modo Planejamento): o humano decide o destino do plano acordado. */
 export type PlanDecisionEvent = {
   id: string
   kind: 'plan_decision'
   plan: string
   message: string
+  improvements?: string[]
 }
 
 export type InteractionEvent =
@@ -93,7 +100,7 @@ export type ConversationItem =
       kind: 'user'
       id: number
       text: string
-      attachments: Array<{ name: string; previewUrl?: string; mediaType?: string }>
+      attachments: Array<{ name: string; previewUrl?: string; mediaType?: string; marker?: number }>
       instructions: string[]
       steering?: boolean
       delivery?: string
@@ -105,9 +112,17 @@ export type ConversationItem =
       html: string
       text?: string
       live?: boolean
+      /**
+       * Item reconstruído de deltas (`claude_delta`): atualiza em tempo real e
+       * é substituído pela mensagem final quando ela chega.
+       */
+      streamed?: boolean
       timestamp?: number
       model?: string
       requestedModel?: string
+      origin?: 'brain' | 'participant' | 'debate'
+      speakerLabel?: string
+      speakerRuntime?: 'claude' | 'codex'
     }
   | {
       kind: 'codex-message'
@@ -115,9 +130,13 @@ export type ConversationItem =
       html: string
       text?: string
       live?: boolean
+      streamed?: boolean
       timestamp?: number
       round?: number
       model?: string
+      origin?: 'brain' | 'participant' | 'debate'
+      speakerLabel?: string
+      speakerRuntime?: 'claude' | 'codex'
     }
   | {
       kind: 'codex-reasoning'
@@ -150,7 +169,14 @@ export type ConversationItem =
       parecer: string
       open: boolean
     }
-  | { kind: 'plan'; id: number; agreed: boolean; round: number; text: string }
+  | {
+      kind: 'plan'
+      id: number
+      agreed: boolean
+      round: number
+      text: string
+      improvements?: string[]
+    }
   | {
       kind: 'usage'
       id: number
@@ -258,6 +284,20 @@ function updateById(
   }
 }
 
+export function stripChatConsensusLines(text: string): string {
+  return text
+    .split('\n')
+    .filter(line => {
+      const trimmed = line.trim()
+      if (/^CONSENSO:\s*(SIM|NÃO|NAO)$/i.test(trimmed)) return false
+      if (/^MELHORIA:/i.test(trimmed)) return false
+      if (/^BLOQUEIO:/i.test(trimmed)) return false
+      return true
+    })
+    .join('\n')
+    .trim()
+}
+
 export function applyConversationEvent(
   state: ConversationState,
   event: StreamEvent,
@@ -265,16 +305,70 @@ export function applyConversationEvent(
   switch (event.type) {
     case 'message':
     case 'assistant': {
+      // A mensagem final substitui a linha que estava sendo reconstruída de
+      // deltas no lugar — nunca em duplicata abaixo dela.
+      const origin = event.origin
+      const speakerLabel = event.speakerLabel
+      const speakerRuntime = event.speakerRuntime
+      const isChat = origin === 'brain' || origin === 'participant'
+      const rawText =
+        typeof event.text === 'string'
+          ? isChat
+            ? stripChatConsensusLines(event.text)
+            : event.text
+          : undefined
+      const last = state.items[state.items.length - 1]
+      if (last && last.kind === 'assistant' && last.streamed) {
+        return updateById(state, last.id, item =>
+          item.kind === 'assistant'
+            ? {
+                ...item,
+                html: event.html,
+                text: rawText !== undefined ? rawText : item.text,
+                live: false,
+                streamed: false,
+                timestamp: typeof event.timestamp === 'number' ? event.timestamp : item.timestamp,
+                model: event.model,
+                requestedModel: event.requestedModel,
+                origin,
+                speakerLabel,
+                speakerRuntime,
+              }
+            : item,
+        )
+      }
       // O estado de boas-vindas é derivado: lista vazia e sessão não carregada.
       return append(state, {
         kind: 'assistant',
         id: state.nextId,
         html: event.html,
-        ...(typeof event.text === 'string' ? { text: event.text } : {}),
+        ...(rawText !== undefined ? { text: rawText } : {}),
         ...(event.live === true ? { live: true } : {}),
         ...(typeof event.timestamp === 'number' ? { timestamp: event.timestamp } : {}),
         model: event.model,
         requestedModel: event.requestedModel,
+        origin,
+        speakerLabel,
+        speakerRuntime,
+      })
+    }
+    case 'claude_delta': {
+      // Streaming real: o delta estende a linha corrente ou abre uma nova.
+      const delta = typeof event.delta === 'string' ? event.delta : ''
+      if (!delta) return state
+      const last = state.items[state.items.length - 1]
+      if (last && last.kind === 'assistant' && last.streamed) {
+        return updateById(state, last.id, item =>
+          item.kind === 'assistant' ? { ...item, text: (item.text ?? '') + delta, live: true } : item,
+        )
+      }
+      return append(state, {
+        kind: 'assistant',
+        id: state.nextId,
+        html: '',
+        text: delta,
+        live: true,
+        streamed: true,
       })
     }
     case 'user': {
@@ -294,15 +388,28 @@ export function applyConversationEvent(
       }
     }
     case 'codex_message': {
+      const origin = event.origin
+      const speakerLabel = event.speakerLabel
+      const speakerRuntime = event.speakerRuntime
+      const isChat = origin === 'brain' || origin === 'participant'
+      const rawText =
+        typeof event.text === 'string'
+          ? isChat
+            ? stripChatConsensusLines(event.text)
+            : event.text
+          : undefined
       return append(state, {
         kind: 'codex-message',
         id: state.nextId,
         html: event.html,
-        ...(typeof event.text === 'string' ? { text: event.text } : {}),
+        ...(rawText !== undefined ? { text: rawText } : {}),
         ...(event.live === true ? { live: true } : {}),
         ...(typeof event.timestamp === 'number' ? { timestamp: event.timestamp } : {}),
         round: event.round,
         model: event.model,
+        origin,
+        speakerLabel,
+        speakerRuntime,
       })
     }
     case 'codex_reasoning':
@@ -431,6 +538,7 @@ export function applyConversationEvent(
         agreed: event.type === 'consensus_plan',
         round: event.type === 'consensus_plan' ? event.round : event.roundOfOrigin,
         text: event.plan,
+        ...(Array.isArray(event.improvements) ? { improvements: event.improvements } : {}),
       })
     }
     case 'usage': {
@@ -643,6 +751,22 @@ export function expireInteractions(
   return changed ? { ...state, items } : state
 }
 
+/**
+ * Fecha linhas que ficaram em streaming (fim de turno, erro, interrupção):
+ * o texto parcial já recebido permanece, sem estado "ao vivo" pendente.
+ */
+export function finalizeStreamingItems(state: ConversationState): ConversationState {
+  let changed = false
+  const items = state.items.map(item => {
+    if ((item.kind === 'assistant' || item.kind === 'codex-message') && item.streamed) {
+      changed = true
+      return { ...item, streamed: false, live: false }
+    }
+    return item
+  })
+  return changed ? { ...state, items } : state
+}
+
 /* ─── U4: agrupamento dos debatedores de uma rodada ──────────────────────
    Os participantes da mesma rodada aparecem lado a lado, não empilhados
    como mensagens. Função pura para ser testável sem renderizar a App. */
@@ -686,8 +810,13 @@ export function groupDebateItems(items: ConversationItem[]): DebateGroup[] {
 
   for (const item of items) {
     if (item.kind === 'assistant' || item.kind === 'codex-message') {
-      if (item.kind === 'codex-message' && typeof item.round === 'number') round = item.round
-      main.push(item)
+      if (item.origin === 'brain' || item.origin === 'participant') {
+        flush()
+        groups.push({ kind: 'single', item })
+      } else {
+        if (item.kind === 'codex-message' && typeof item.round === 'number') round = item.round
+        main.push(item)
+      }
     } else if (item.kind === 'codex-reasoning' && main.length > 0) {
       aside.push(item)
     } else {

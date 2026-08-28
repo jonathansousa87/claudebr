@@ -419,17 +419,33 @@ function ImplementerBody({
   send: (outcome: ReplyOutcome) => Promise<void>
 }) {
   const navRef = useArrowNavigation('.option input')
+  // Índice do modelo marcado: o seletor de esforço segue o rádio, não o
+  // contrário — trocar de modelo mostra os níveis daquele modelo.
+  const [picked, setPicked] = useState(() => {
+    const firstWithEfforts = event.options.findIndex(option => (option.efforts?.length ?? 0) > 0)
+    return firstWithEfforts >= 0 ? firstWithEfforts : 0
+  })
+  // Esforço por índice de opção; o padrão é o primeiro nível que o modelo
+  // declara, nunca um valor escondido do settings.
+  const [efforts, setEfforts] = useState<Record<number, string>>(() => {
+    const initial: Record<number, string> = {}
+    event.options.forEach((option, index) => {
+      if (option.efforts?.length) initial[index] = option.efforts[0]!
+    })
+    return initial
+  })
+  const currentEfforts = event.options[picked]?.efforts ?? []
   function cancel() {
     void send({ payload: { choice: 'deny' }, success: 'Plano guardado sem implementação.', status: 'denied' })
   }
   function submit(submitEvent: React.FormEvent) {
     submitEvent.preventDefault()
-    const picked = (submitEvent.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>(
-      '[name="implementer"]:checked',
-    )!
     void send({
-      payload: { option: Number(picked.value) },
-      success: `Implementação com ${event.options[Number(picked.value)]?.label}.`,
+      payload: {
+        option: picked,
+        ...(efforts[picked] ? { effort: efforts[picked] } : {}),
+      },
+      success: `Implementação com ${event.options[picked]?.label}${efforts[picked] ? ` · ${efforts[picked]}` : ''}.`,
       status: 'answered',
     })
   }
@@ -440,7 +456,8 @@ function ImplementerBody({
           <div>
             <h2 className={INTERACTION_TITLE}>Consenso alcançado · quem implementa?</h2>
             <p className={INTERACTION_SUBTITLE}>
-              O plano já está no histórico. Escolha o modelo que vai executá-lo.
+              O plano já está no histórico. Escolha o modelo que vai executá-lo e, quando o modelo
+              declara níveis, o esforço/thinking desta execução.
             </p>
           </div>
           {!resolved && (
@@ -452,10 +469,42 @@ function ImplementerBody({
         <section className="question-block border-t border-line py-2.5 first:border-t-0">
           {event.options.map((option, index) => (
             <label className="option my-1.25 flex cursor-pointer gap-2 rounded-xs border border-line bg-canvas p-2 transition-colors hover:border-action has-[:checked]:border-action has-[:checked]:bg-action-soft" key={index}>
-              <input className="mt-0.5 accent-action" type="radio" name="implementer" value={index} defaultChecked={index === 0} />
+              <input
+                className="mt-0.5 accent-action"
+                type="radio"
+                name="implementer"
+                value={index}
+                checked={picked === index}
+                onChange={() => setPicked(index)}
+                disabled={resolved}
+              />
               <span className="block flex-1">
                 <strong className="block text-xs">{option.label}</strong>
                 <span className="mt-px block text-[11px] text-ink-muted">{option.providerLabel}</span>
+                {index === picked && currentEfforts.length > 0 && !resolved && (
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1">
+                    <span className="text-[10.5px] font-semibold uppercase tracking-wide text-ink-muted">Esforço</span>
+                    {currentEfforts.map(level => (
+                      <button
+                        key={level}
+                        type="button"
+                        className={`rounded-xs border px-1.5 py-0.5 text-[10.5px] transition-colors ${
+                          efforts[index] === level
+                            ? 'border-action bg-action-soft text-ink-primary'
+                            : 'border-line text-ink-secondary hover:border-line-strong hover:text-ink-primary'
+                        }`}
+                        aria-pressed={efforts[index] === level}
+                        onClick={clickEvent => {
+                          clickEvent.preventDefault()
+                          clickEvent.stopPropagation()
+                          setEfforts(current => ({ ...current, [index]: level }))
+                        }}
+                      >
+                        {level}
+                      </button>
+                    ))}
+                  </span>
+                )}
               </span>
             </label>
           ))}
@@ -619,11 +668,11 @@ function DraftChoiceBody({
 }
 
 /**
- * U6/B4 — fim do modo Planejamento. O humano decide o destino do plano;
- * nada é implementado aqui. Aprovar encerra sem texto; Corrigir e
- * Redirecionar exigem o texto do humano — é ele quem instrui o próximo
- * turno. A faixa ao lado dos botões diz quanto o turno já custou: uma
- * decisão que pode gastar dinheiro precisa dizer quanto, ali mesmo.
+ * Portão humano do Consenso (herdado do antigo modo Planejamento). O humano
+ * decide o destino do plano acordado: Aprovar libera a implementação;
+ * Corrigir e Redirecionar exigem o texto do humano — é ele quem instrui o
+ * próximo ciclo do debate. A faixa ao lado dos botões diz quanto o turno já
+ * custou: uma decisão que pode gastar dinheiro precisa dizer quanto, ali mesmo.
  */
 function PlanDecisionBody({
   event,
@@ -651,7 +700,7 @@ function PlanDecisionBody({
     setError(null)
     const success =
       choice === 'approve'
-        ? 'Plano aprovado.'
+        ? 'Plano aprovado; seguindo para a implementação.'
         : choice === 'revise'
           ? 'Correção enviada; um novo plano será proposto.'
           : 'Redirecionamento enviado.'
@@ -665,7 +714,7 @@ function PlanDecisionBody({
 
   return (
     <div>
-      <h2 className={INTERACTION_TITLE}>Fim do Planejamento · decisão sua</h2>
+      <h2 className={INTERACTION_TITLE}>Plano acordado · decisão sua</h2>
       <p className={INTERACTION_SUBTITLE}>{event.message}</p>
 
       <div className="message-card permission-plan plan-decision-plan rounded-xs border border-line bg-canvas p-2.5">
@@ -673,9 +722,20 @@ function PlanDecisionBody({
         <pre className="m-0 whitespace-pre-wrap font-mono text-xs text-ink-primary">{event.plan}</pre>
       </div>
 
+      {event.improvements && event.improvements.length > 0 && (
+        <div className="message-card plan-decision-improvements mt-2.5 rounded-xs border border-line bg-canvas p-2.5">
+          <h3 className="m-0 mb-1.5 text-xs font-semibold text-ink-secondary">Melhorias dos participantes</h3>
+          <ul className="m-0 list-disc pl-4 text-xs text-ink-primary space-y-1">
+            {event.improvements.map((imp, idx) => (
+              <li key={idx} className="whitespace-pre-wrap">{imp}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {!resolved && (
         <>
-          <p className="mt-2 text-xs text-ink-secondary">Aprovar o plano encerra o planejamento; a implementação ainda não começa.</p>
+          <p className="mt-2 text-xs text-ink-secondary">Aprovar libera a implementação do plano; corrigir ou redirecionar reabre o debate com a sua direção.</p>
           <label className={FIELD_LABEL} htmlFor={`plan-decision-text-${event.id}`}>
             Se corrigir ou redirecionar, descreva aqui — o texto vai para o próximo turno
           </label>
@@ -700,7 +760,7 @@ function PlanDecisionBody({
                 <small className="text-[10px]"> disponível a partir da próxima versão do servidor.</small>
               )}
             </div>
-            {/* Aprovar encerra sem implementar: é o caminho barato e vem primeiro. */}
+            {/* Aprovar libera a implementação — com revisores, eles vêm antes dela. */}
             <button className={PRIMARY_BUTTON} type="button" data-choice="approve" onClick={() => decide('approve')}>
               Aprovar plano
             </button>

@@ -34,8 +34,10 @@ const MAX_INSTRUCTION_CARDS = 5
 const MAX_INSTRUCTION_CHARS = 2_000
 const SESSION_HISTORY_VERSION = 1
 const CODEX_THREAD_MAPPING_VERSION = 1
+export const CODEX_CONSULT_THREAD_VERSION = 1
+export const CLAUDE_CONSULT_SESSION_VERSION = 1
 const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
-const TURN_MODES = ['chat', 'planning', 'consensus'] as const
+const TURN_MODES = ['chat', 'consensus'] as const
 const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
 
 /**
@@ -140,7 +142,7 @@ export function validatePlanBlock(text: string): PlanBlockValidation {
  * after it, and the implementer prompt prefixes it with a non-consensus marker.
  */
 export type ImplementationArtifact =
-  | { kind: 'agreed-plan'; plan: string }
+  | { kind: 'agreed-plan'; plan: string; improvements?: string[] }
   | { kind: 'unagreed-draft'; plan: string; roundOfOrigin: number; subsequentPositions: string[] }
 
 /** No cards selected: byte-identical to the translated task, no label attached. */
@@ -369,6 +371,8 @@ export type InteractionResponse = {
   content?: Record<string, unknown> | null
   option?: number
   text?: string
+  /** Effort/thinking picked beside an option that declares levels. */
+  effort?: string
 }
 
 export type SessionHistoryBlock =
@@ -442,6 +446,66 @@ export async function clearCodexThreadMapping(
   sessionId: string,
 ): Promise<void> {
   await cache.set(codexThreadCacheKey(sessionId), '')
+}
+
+export function codexConsultThreadCacheKey(
+  conversationId: string,
+  participantKey: string,
+): string {
+  return JSON.stringify([
+    'claudebr-codex-consult-thread',
+    CODEX_CONSULT_THREAD_VERSION,
+    conversationId,
+    participantKey,
+  ])
+}
+
+export async function readCodexConsultThread(
+  cache: TranslationCache,
+  conversationId: string,
+  participantKey: string,
+): Promise<string | undefined> {
+  const value = await cache.get(codexConsultThreadCacheKey(conversationId, participantKey))
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+export async function writeCodexConsultThread(
+  cache: TranslationCache,
+  conversationId: string,
+  participantKey: string,
+  threadId: string,
+): Promise<void> {
+  await cache.set(codexConsultThreadCacheKey(conversationId, participantKey), threadId)
+}
+
+export function claudeConsultSessionCacheKey(
+  conversationId: string,
+  sessionKey: string,
+): string {
+  return JSON.stringify([
+    'claudebr-claude-consult-session',
+    CLAUDE_CONSULT_SESSION_VERSION,
+    conversationId,
+    sessionKey,
+  ])
+}
+
+export async function readClaudeConsultSession(
+  cache: TranslationCache,
+  conversationId: string,
+  sessionKey: string,
+): Promise<string | undefined> {
+  const value = await cache.get(claudeConsultSessionCacheKey(conversationId, sessionKey))
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+export async function writeClaudeConsultSession(
+  cache: TranslationCache,
+  conversationId: string,
+  sessionKey: string,
+  sessionId: string,
+): Promise<void> {
+  await cache.set(claudeConsultSessionCacheKey(conversationId, sessionKey), sessionId)
 }
 
 export async function readPersistedSessionHistory(
@@ -705,11 +769,18 @@ export function webPermissionMode(value: unknown): PermissionMode | undefined {
 
 export type TurnMode = (typeof TURN_MODES)[number]
 
-/** Resolves the new mode once, with the old boolean retained only as fallback. */
+/**
+ * Resolves the new mode once, with the old boolean retained only as fallback.
+ * `planning` is the removed third mode: Consenso absorbed its job, so a client
+ * that still sends it is routed there instead of being rejected.
+ */
 export function normalizeMode(value: unknown, consensus: unknown): TurnMode {
   if (value === undefined) return consensus === false ? 'chat' : 'consensus'
-  if (typeof value === 'string' && TURN_MODES.some(mode => mode === value)) {
-    return value as TurnMode
+  if (typeof value === 'string') {
+    if (value === 'planning') return 'consensus'
+    if (TURN_MODES.some(mode => mode === value)) {
+      return value as TurnMode
+    }
   }
   throw new Error('Modo de turno inválido.')
 }

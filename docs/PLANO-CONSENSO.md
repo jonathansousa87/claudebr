@@ -94,7 +94,10 @@ Campos novos:
 ```jsonc
 {
   // Substitui o par consensus on/off. Obrigatório a partir da interface nova.
-  "mode": "chat" | "planning" | "consensus",
+  // Dois modos: o Planejamento foi removido e absorvido pelo Consenso —
+  // `planning` continua aceito e normalizado para `consensus` (ver
+  // docs/PLANO-MODOS.md).
+  "mode": "chat" | "consensus",
 
   // Substitui "participants"/"reviewers" de hoje. Lista, não dois campos fixos.
   // Ordem é a ordem de fala. Vazia é válida: cérebro sozinho.
@@ -116,7 +119,11 @@ Campos novos:
     "providerId": "primary" | "implementer" | "codex",
     "modelId": "string",
     "effort": "string"
-  }
+  },
+
+  // Nível de esforço/thinking do revisor da implementação. Aceito somente
+  // quando o modelo escolhido em implementationReviewer o declara.
+  "implementationReviewerEffort": "string"
 }
 ```
 
@@ -129,9 +136,9 @@ IDs desconhecidos ou itens que não sejam strings são rejeitados. Cada instruç
 `implementation`, `review` ou `investigation`).
 
 Regra de compatibilidade: `mode: "chat"` equivale ao `consensus: false` de hoje;
-`mode: "consensus"` equivale ao `consensus: true`. Enquanto o servidor não
-entender `mode`, a interface **também** envia `consensus` com o valor equivalente.
-`docs/PLANO-BACKEND.md` tarefa B4 remove esse par.
+`mode: "consensus"` equivale ao `consensus: true`. O valor legado `planning`
+equivale a `consensus` — o modo foi removido e sua função vive no portão humano
+do Consenso (`docs/PLANO-MODOS.md`).
 
 ### Eventos do fluxo (SSE)
 
@@ -154,7 +161,7 @@ Novos, definidos aqui e implementados no plano do backend:
 
 // B6 — custo da tarefa inteira. Emitido uma vez, ao encerrar o turno.
 { "type": "task_cost",
-  "mode": "chat" | "planning" | "consensus",
+  "mode": "chat" | "consensus",
   "estimatedCostUsd": 0,
   "unpricedRounds": 0,
   "inputTokens": 0, "outputTokens": 0, "cacheReadTokens": 0,
@@ -181,7 +188,9 @@ Novos, definidos aqui e implementados no plano do backend:
   "round": 0,
   "from": "string", "to": "string" }
 
-// B4 — fim do modo Planejamento. O humano decide; nada é implementado.
+// Portão humano do Consenso (ex-modo Planejamento). O humano decide o destino
+// do plano acordado: approve libera revisores/implementação; revise e redirect
+// reabrem o debate com a direção do humano.
 { "type": "interaction",
   "kind": "plan_decision",
   "plan": "string",
@@ -191,6 +200,12 @@ Novos, definidos aqui e implementados no plano do backend:
 Resposta esperada de `plan_decision`, pelo mesmo caminho das interações de hoje:
 `{ "choice": "approve" | "revise" | "redirect", "text": "string" }`.
 `revise` e `redirect` carregam o texto do humano; `approve` não carrega nada.
+
+A interação `implementer_choice` carrega agora `efforts` por opção — os níveis
+de esforço/thinking que cada modelo declara — e aceita `effort` na resposta:
+`{ "option": 0, "effort": "high" }`. O nível é validado no servidor contra o
+vocabulário do modelo escolhido; um nível que o modelo não declara é
+descartado, nunca adivinhado.
 
 ### Regra de degradação
 
@@ -202,7 +217,7 @@ Para cada evento novo, a interface tem um estado vazio nomeado:
 | `task_cost` | "Custo por tarefa disponível a partir da próxima versão do servidor." |
 | `participant_status` | Cartão do participante fica em `queued` a conversa inteira, com o rótulo "Estado ao vivo indisponível". |
 | `escalation` | Nada. Ausência é o caso normal. |
-| `plan_decision` | O modo Planejamento fecha mostrando a proposta, sem botões de decisão. |
+| `plan_decision` | O turno fecha mostrando a proposta, sem botões de decisão. |
 
 Nenhum desses estados é um erro no console, um spinner infinito ou um painel que
 some. Um painel que some é um painel que ninguém testa.

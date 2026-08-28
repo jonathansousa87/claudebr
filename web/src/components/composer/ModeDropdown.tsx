@@ -11,22 +11,24 @@ import type { Mode } from '../Composer'
 
 const MODES: Array<{ value: Mode; label: string }> = [
   { value: 'chat', label: 'Chat' },
-  { value: 'planning', label: 'Planejamento' },
   { value: 'consensus', label: 'Consenso' },
 ]
 
 /**
- * Seletor de modo (M4.2) — era um `ButtonGroup` de três botões sempre
- * visíveis; a revisão visual pediu o mesmo padrão dos outros seletores do
- * composer: um gatilho só, igual ao de modelo/permissão/participantes.
+ * Seletor de modo (M4.2) — dois modos: Chat (conversa livre, agentes
+ * opcionais) e Consenso (análise, debate, validação e plano). O antigo
+ * Planejamento foi absorvido pelo Consenso: o portão humano do plano agora
+ * vive lá. Alternar entre os dois modos não perde contexto — o histórico e a
+ * sessão são os mesmos; só muda o motor do próximo turno.
  */
 export function ModeDropdown({
   mode,
-  codexAvailable,
+  consensusAvailable,
   onModeChange,
 }: {
   mode: Mode
-  codexAvailable: boolean
+  /** O Consenso roda com Codex disponível ou com agentes configurados. */
+  consensusAvailable: boolean
   onModeChange: (mode: Mode) => void
 }) {
   const current = MODES.find(candidate => candidate.value === mode)
@@ -44,8 +46,8 @@ export function ModeDropdown({
             <DropdownMenuRadioItem
               key={value}
               value={value}
-              disabled={!codexAvailable && value !== 'chat'}
-              title={!codexAvailable && value !== 'chat' ? 'Codex indisponível · use Chat' : undefined}
+              disabled={!consensusAvailable && value !== 'chat'}
+              title={!consensusAvailable && value !== 'chat' ? 'Sem Codex e sem agentes · use Chat' : undefined}
             >
               {label}
             </DropdownMenuRadioItem>

@@ -53,7 +53,7 @@ export type ParticipantCardProps = {
   runtime: 'claude' | 'codex'
   access: 'opinion' | 'repo'
   state: ParticipantState
-  verdict?: 'agreed' | 'objected'
+  verdict?: 'agreed' | 'agreed_with_improvements' | 'objected'
   evidence?: number
 }
 
@@ -89,8 +89,8 @@ export const ParticipantCard = forwardRef<HTMLDivElement, ParticipantCardProps>(
         {state === 'running' && <span className="participant-card-status">Executando</span>}
         {state === 'queued' && <span className="participant-card-status">Na fila</span>}
         {state === 'done' && verdict && (
-          <span className={cn('participant-card-verdict', verdict === 'agreed' ? 'verdict-agreed text-consensus' : 'verdict-objected text-warning')}>
-            {verdict === 'agreed' ? `✓ concorda` : `△ objeta`}
+          <span className={cn('participant-card-verdict', (verdict === 'agreed' || verdict === 'agreed_with_improvements') ? 'verdict-agreed text-consensus' : 'verdict-objected text-warning')}>
+            {verdict === 'agreed' ? '✓ concorda' : verdict === 'agreed_with_improvements' ? '✓ concorda · com melhorias' : '△ objeta'}
             {access === 'repo' && evidence > 0 ? ` · ${evidence} evid.` : ''}
           </span>
         )}
