@@ -4,7 +4,7 @@ import type { LocalAttachment } from './attachments'
 
 function InstructionChip({ title, onRemove }: { title: string; onRemove: () => void }) {
   return (
-    <div className="instruction-chip static flex items-center gap-1.5 rounded-xs border border-consensus/30 bg-consensus-soft px-2 py-0.5 pl-2.25 text-[11px] font-semibold text-[#6ee7b7]">
+    <div className="instruction-chip static flex items-center gap-1.5 rounded-xs border border-consensus/30 bg-consensus-soft px-2 py-0.5 pl-2.25 text-[11px] font-semibold text-consensus">
       <span>
         <strong>{title}</strong>
       </span>
@@ -27,11 +27,14 @@ export function InstructionsAndAttachments({
   attachments: LocalAttachment[]
   onRemoveAttachment: (id: string) => void
 }) {
+  const hasTemplates = (librarySelection?.templates?.length ?? 0) > 0
+  const hasSkills = (librarySelection?.skills?.length ?? 0) > 0
+
   return (
     <>
-      {(librarySelection.templates.length > 0 || librarySelection.skills.length > 0) && (
+      {(hasTemplates || hasSkills) && (
         <div className="instruction-list flex flex-wrap gap-1.5 px-3.5 pt-2.5" id="instruction-list">
-          {librarySelection.templates.map(template => (
+          {librarySelection?.templates?.map(template => (
             <InstructionChip
               key={template.title}
               title={template.title}
@@ -44,7 +47,7 @@ export function InstructionsAndAttachments({
             />
           ))}
           {librarySelection.skills.map(skill => (
-            <div className="instruction-chip skill-chip flex items-center gap-1.5 rounded-xs border border-codex/30 bg-codex-soft px-2 py-0.5 pl-2.25 text-[11px] font-semibold text-[#a5b4fc]" key={skill.id}>
+            <div className="instruction-chip skill-chip flex items-center gap-1.5 rounded-xs border border-codex/30 bg-codex-soft px-2 py-0.5 pl-2.25 text-[11px] font-semibold text-codex" key={skill.id}>
               <span>
                 <small className="mr-1 inline-block text-[9px] uppercase tracking-[0.04em] text-codex">{skill.stageLabel}</small> <strong>{skill.title}</strong>
               </span>

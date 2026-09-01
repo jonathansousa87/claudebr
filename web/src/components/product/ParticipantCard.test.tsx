@@ -41,4 +41,45 @@ describe('ParticipantCard — estados ao vivo (U4)', () => {
     render(<ParticipantCard {...base} state="done" verdict="objected" access="opinion" />)
     expect(screen.getByText(/△ objeta/)).toBeInTheDocument()
   })
+
+  it('nomeia runtime e estado e revela papel/evidência sob demanda', () => {
+    const { container } = render(<ParticipantCard {...base} state="running" evidence={2} />)
+    const card = container.querySelector('.participant-card')
+
+    expect(card).toHaveAttribute('data-participant-state', 'running')
+    expect(screen.getByText('Claude')).toBeInTheDocument()
+    expect(screen.getByText('Estado: Executando')).toBeInTheDocument()
+    expect(screen.getByText('Revelar evidência')).toBeInTheDocument()
+    expect(container.querySelector('details.participant-evidence')).not.toBeNull()
+  })
+
+  it('nomeia Kiro sem trocar o papel de opinião', () => {
+    render(
+      <ParticipantCard
+        label="Claude Haiku"
+        runtime="kiro"
+        access="opinion"
+        state="done"
+      />,
+    )
+
+    expect(screen.getByText('Kiro')).toBeInTheDocument()
+    expect(screen.getByText('Estado: Concluído')).toBeInTheDocument()
+  })
+
+  it('nomeia o acesso repo-read do Kiro no detalhe do cartão', () => {
+    render(
+      <ParticipantCard
+        label="Kiro"
+        runtime="kiro"
+        access="repo-read"
+        state="done"
+        verdict="agreed"
+        evidence={1}
+      />,
+    )
+
+    expect(screen.getByText('Papel: Lê o repositório')).toBeInTheDocument()
+    expect(screen.getByText(/1 evid\./)).toBeInTheDocument()
+  })
 })

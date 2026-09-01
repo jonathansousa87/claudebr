@@ -32,6 +32,19 @@ export type ConversationItemRendererProps = {
   turnCostUsd?: number | null
 }
 
+function shouldAnimateItem(item: ConversationItem): boolean {
+  switch (item.kind) {
+    case 'user':
+    case 'interaction':
+      return true
+    case 'assistant':
+    case 'codex-message':
+      return item.live === true || item.streamed === true
+    default:
+      return false
+  }
+}
+
 /** Renderizador memoizado de uma linha solta da conversa. */
 export const ConversationItemRenderer = memo(function ConversationItemRenderer({
   item,
@@ -40,32 +53,34 @@ export const ConversationItemRenderer = memo(function ConversationItemRenderer({
   onInteractionReply,
   turnCostUsd,
 }: ConversationItemRendererProps) {
+  const active = shouldAnimateItem(item)
+
   switch (item.kind) {
     case 'user':
-      return <ConversationItemMotion><UserCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active}><UserCard item={item} /></ConversationItemMotion>
     case 'assistant':
-      return <ConversationItemMotion><AssistantCard item={item} richMarkdown={richMarkdown} streamReveal={streamReveal} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active}><AssistantCard item={item} richMarkdown={richMarkdown} streamReveal={streamReveal} /></ConversationItemMotion>
     case 'codex-message':
-      return <ConversationItemMotion><CodexMessageCard item={item} richMarkdown={richMarkdown} streamReveal={streamReveal} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active}><CodexMessageCard item={item} richMarkdown={richMarkdown} streamReveal={streamReveal} /></ConversationItemMotion>
     case 'activity':
-      return <ConversationItemMotion><ActivityCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active}><ActivityCard item={item} /></ConversationItemMotion>
     case 'consensus-status':
-      return <ConversationItemMotion><ConsensusStatusCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="resolution"><ConsensusStatusCard item={item} /></ConversationItemMotion>
     case 'review-status':
-      return <ConversationItemMotion><ReviewStatusCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="resolution"><ReviewStatusCard item={item} /></ConversationItemMotion>
     case 'implementation-review-status':
-      return <ConversationItemMotion><ImplementationReviewStatusCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="resolution"><ImplementationReviewStatusCard item={item} /></ConversationItemMotion>
     case 'review-card':
-      return <ConversationItemMotion><ReviewCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="panel"><ReviewCard item={item} /></ConversationItemMotion>
     case 'plan':
-      return <ConversationItemMotion><PlanCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="resolution"><PlanCard item={item} /></ConversationItemMotion>
     case 'usage':
-      return <ConversationItemMotion><UsageCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="panel"><UsageCard item={item} /></ConversationItemMotion>
     case 'compaction':
-      return <ConversationItemMotion><CompactionCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="panel"><CompactionCard item={item} /></ConversationItemMotion>
     case 'interaction':
       return (
-        <ConversationItemMotion>
+        <ConversationItemMotion active={active} variant="panel">
           <InteractionCard
             item={item}
             turnCostUsd={turnCostUsd}
@@ -74,14 +89,14 @@ export const ConversationItemRenderer = memo(function ConversationItemRenderer({
         </ConversationItemMotion>
       )
     case 'notice':
-      return <ConversationItemMotion><NoticeCard item={item} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="resolution"><NoticeCard item={item} /></ConversationItemMotion>
     case 'error':
-      return <ConversationItemMotion><ErrorCard message={item.message} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="resolution"><ErrorCard message={item.message} /></ConversationItemMotion>
     case 'translation-warning':
-      return <ConversationItemMotion><TranslationWarning message={item.message} /></ConversationItemMotion>
+      return <ConversationItemMotion active={active} variant="resolution"><TranslationWarning message={item.message} /></ConversationItemMotion>
     case 'session-empty':
       return (
-        <ConversationItemMotion>
+        <ConversationItemMotion active={active} variant="panel">
           <div className="session-empty px-2 py-6 text-center text-sm text-ink-muted">
             Esta sessão ainda não possui mensagens visíveis.
           </div>

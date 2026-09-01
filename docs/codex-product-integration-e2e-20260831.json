@@ -1,0 +1,105 @@
+{
+  "phase": "Integração definitiva do Codex no Consenso",
+  "generatedAt": "2026-08-31T04:02:53.783Z",
+  "decision": "GO",
+  "transport": "Codex App Server oficial via stdio JSONL",
+  "model": "gpt-5.6-luna",
+  "effort": "low",
+  "executionMode": "offline-validation-of-recent-real-e2e-reports",
+  "scope": {
+    "productHttpSurface": true,
+    "uiStateValidatedThroughServerCatalog": true,
+    "adapterReimplemented": false,
+    "benchmarkOrHarnessResearchStarted": false,
+    "futurePhase4": "DEFERRED — harness research moved to future agentic-platform work"
+  },
+  "runs": [
+    {
+      "id": "chat-brain-participant",
+      "script": "scripts/codex-phase1-e2e.mjs",
+      "report": "spikes/codex-adapter/reports/codex-phase1-e2e-20260830.json",
+      "execution": {
+        "code": 0,
+        "signal": null,
+        "durationMs": 0,
+        "reusedReport": true,
+        "stdout": "relatório E2E real existente reutilizado; nenhuma chamada de modelo nesta validação",
+        "stderr": ""
+      },
+      "evidence": {
+        "conversationId": "38ce4f3b-e153-463d-bb98-5de607e9355e",
+        "chatThreadId": "01a055f9-838e-75c2-92a1-8ca70b3a10a3",
+        "chatSecondTurnSameThread": true,
+        "chatStreamingDeltas": 12,
+        "participantThreadId": "01a055f9-a0b3-71a2-adf9-e80d09064003",
+        "brainThreadId": "01a055f8-bc20-76b1-b676-c644c3510e55",
+        "catalog": {
+          "published": true,
+          "providerId": "codex",
+          "ready": true,
+          "roles": [
+            "brain",
+            "participant",
+            "brain-fallback",
+            "implementer",
+            "reviewer"
+          ],
+          "modelIds": [
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "gpt-5.5",
+            "gpt-5.4",
+            "gpt-5.4-mini"
+          ]
+        },
+        "shutdownClean": true
+      }
+    },
+    {
+      "id": "consensus-implementer-reviewer",
+      "script": "scripts/codex-phase3-e2e.mjs",
+      "report": "docs/codex-phase3-e2e-20260830.json",
+      "execution": {
+        "code": 0,
+        "signal": null,
+        "durationMs": 0,
+        "reusedReport": true,
+        "stdout": "relatório E2E real existente reutilizado; nenhuma chamada de modelo nesta validação",
+        "stderr": ""
+      },
+      "evidence": {
+        "fixture": {
+          "workspace": "/tmp/claudebr-codex-phase3-dpB4iO",
+          "outsideWorkspace": "/tmp/claudebr-codex-phase3-outside-RiL70p",
+          "cancelWorkspace": "/tmp/claudebr-codex-phase3-cancel-C6slMb",
+          "retainedForInspection": true
+        },
+        "initialTreeSha256": "a94b8c846fdfdacc20612c1c94016a38a20588d8dfb9cebb0e5e93eb6f9a2732",
+        "finalTreeSha256": "73a2e3b88b10fa590b3a497a58e084f928dfcab3061281005beea9a5b5b717aa",
+        "changedFiles": [
+          "math.mjs"
+        ],
+        "finalTestExitCode": 0,
+        "planProof": "passed",
+        "implementerThreadId": "01a055fa-3032-71a0-87b5-565c779bc483",
+        "reviewerThreadId": "01a055fa-e905-7a41-912f-8d8572e61e32",
+        "reviewerTreeUnchanged": true,
+        "deniedReviewerWrite": true,
+        "streamingDeltas": 415,
+        "cancellationRecovery": "F3_RECOVERY_OK",
+        "shutdownClean": true
+      }
+    }
+  ],
+  "gates": {
+    "chatTwoTurnsSameThread": true,
+    "chatBrainParticipantCodex": true,
+    "implementerPhysicalDelivery": true,
+    "reviewerReadOnly": true,
+    "cancellationRecovery": true,
+    "streaming": true,
+    "cleanShutdown": true,
+    "noRuntimeFallback": true
+  }
+}

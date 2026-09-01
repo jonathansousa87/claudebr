@@ -44,6 +44,8 @@ export function executePlanProof(
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const maxOutputChars = options.maxOutputChars ?? DEFAULT_MAX_OUTPUT_CHARS
+  const childEnv = { ...process.env }
+  delete childEnv.NODE_TEST_CONTEXT
 
   return new Promise(resolve => {
     // `shell: true` is what makes a written-down check runnable at all — pipes,
@@ -51,6 +53,7 @@ export function executePlanProof(
     // never runs without the user having been shown the exact line first.
     const child = spawn(trimmed, {
       cwd: options.cwd,
+      env: childEnv,
       shell: true,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],

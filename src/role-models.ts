@@ -8,6 +8,9 @@ import type {
   ProviderProfileIssue,
   ProviderProfileStatuses,
 } from './provider-profiles.js'
+import type { KiroDiscoveryIssue, KiroModelInfo } from './kiro-discovery.js'
+import type { AntigravityDiscoveryIssue, AntigravityModelInfo } from './antigravity-discovery.js'
+import type { ClaudeCodeDiscoveryIssue, ClaudeCodeModelInfo } from './claude-code-discovery.js'
 
 export const MODELS_FILE_NAME = 'models.json'
 export const MAX_LOCAL_MODELS = 32
@@ -30,21 +33,127 @@ const MAX_MODEL_ID_LENGTH = 96
 const ALLOWED_ENTRY_KEYS = new Set(['id', 'label'])
 const SECRET_KEY_PATTERN = /token|secret|key|password|auth|credential/i
 
-export type ProviderId = ClaudeProviderProfile['id']
+export type ProviderId = ClaudeProviderProfile['id'] | 'claude-code'
+
+export const ROLE_IDS = [
+  'brain',
+  'participant',
+  'brain-fallback',
+  'implementer',
+  'reviewer',
+] as const
+
+export type RoleId = (typeof ROLE_IDS)[number]
+export type RoleRuntime = 'claude' | 'codex' | 'kiro' | 'antigravity'
+
+/**
+ * The only role policy used by model selection. Execution branches deliberately
+ * stay outside this module: changing a role here changes what can be selected,
+ * never how a selected runtime executes.
+ */
+export const ROLE_MATRIX: Record<RoleRuntime, Record<RoleId, boolean>> = {
+  claude: {
+    brain: true,
+    participant: true,
+    'brain-fallback': true,
+    implementer: true,
+    reviewer: true,
+  },
+  codex: {
+    brain: true,
+    participant: true,
+    'brain-fallback': true,
+    implementer: true,
+    reviewer: true,
+  },
+  kiro: {
+    brain: true,
+    participant: true,
+    'brain-fallback': false,
+    implementer: true,
+    reviewer: true,
+  },
+  antigravity: {
+    brain: true,
+    participant: true,
+    'brain-fallback': false,
+    implementer: true,
+    reviewer: true,
+  },
+}
+
+const ROLE_LABELS: Record<RoleId, string> = {
+  brain: 'cérebro',
+  participant: 'participante de consulta',
+  'brain-fallback': 'fallback do cérebro',
+  implementer: 'implementador',
+  reviewer: 'revisor',
+}
+
+const RUNTIME_LABELS: Record<RoleRuntime, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+  kiro: 'Kiro',
+  antigravity: 'Antigravity',
+}
+
+export type RoleSelectionErrorCode =
+  | 'role-disabled'
+  | 'provider-unknown'
+  | 'runtime-mismatch'
+  | 'model-unknown'
+  | 'model-ambiguous'
+
+/** Named, safe-to-present selection failure produced by the role matrix. */
+export class RoleSelectionError extends Error {
+  readonly code: RoleSelectionErrorCode
+  readonly roleId: RoleId
+  readonly runtime: RoleRuntime
+
+  constructor(code: RoleSelectionErrorCode, roleId: RoleId, runtime: RoleRuntime, message: string) {
+    super(message)
+    this.name = 'RoleSelectionError'
+    this.code = code
+    this.roleId = roleId
+    this.runtime = runtime
+  }
+}
+
+export type RoleCodexModel = {
+  id: string
+  displayName?: string
+  isDefault?: boolean
+  supportedEfforts?: string[]
+}
+
+export type RoleSelectionInput = {
+  runtime: RoleRuntime
+  modelId: string
+  /** Required when two providers in one runtime may expose the same id. */
+  providerId?: string
+}
+
+export type RoleModelOption = ProviderModelOption & {
+  runtime: RoleRuntime
+  providerLabel: string
+}
 
 export type LocalModelEntry = {
   id: string
   label: string
 }
 
-export type ModelOriginSource = 'sdk' | 'gateway' | 'local'
+export type ModelOriginSource = 'sdk' | 'gateway' | 'local' | 'kiro' | 'codex' | 'antigravity' | 'claude-code'
 
 export type ProviderModelOption = {
-  providerId: ProviderId
+  /** Kiro is a runtime, not one of the isolated Claude profiles. */
+  providerId: string
   modelId: string
   label: string
   resolvedModel?: string
   source: ModelOriginSource
+  /** Preserved for the runtime that announces a preferred/default model. */
+  isDefault?: boolean
   /**
    * The levels this model declares. Empty when it declares none — a locally
    * registered OmniRoute model has no catalog to declare anything, so its
@@ -53,12 +162,22 @@ export type ProviderModelOption = {
   supportedEfforts?: string[]
 }
 
-export type ProviderModelGroupIssue = ProviderProfileIssue | 'invalid-models-file'
+export type ProviderModelGroupIssue =
+  | ProviderProfileIssue
+  | 'invalid-models-file'
+  | 'codex-checking'
+  | 'codex-unavailable'
+  | 'codex-models-empty'
+  | KiroDiscoveryIssue
+  | AntigravityDiscoveryIssue
+  | ClaudeCodeDiscoveryIssue
 
 export type ProviderModelGroup = {
-  providerId: ProviderId
+  providerId: string
   providerLabel: string
-  role: ClaudeProviderProfile['role']
+  role: ClaudeProviderProfile['role'] | 'codex' | 'kiro' | 'antigravity' | 'claude-code'
+  /** Roles enabled for this runtime, published for role-aware UI projections. */
+  roles?: RoleId[]
   ready: boolean
   issue?: ProviderModelGroupIssue
   options: ProviderModelOption[]
@@ -76,6 +195,44 @@ export type ProviderModelSelection = {
 export type LocalModelsFile = {
   entries: LocalModelEntry[]
   issue?: 'invalid-models-file'
+}
+
+export type KiroModelCatalogInput = {
+  ready: boolean
+  models: KiroModelInfo[]
+  issue?: KiroDiscoveryIssue
+}
+
+export type AntigravityModelCatalogInput = {
+  ready: boolean
+  models: AntigravityModelInfo[]
+  issue?: AntigravityDiscoveryIssue
+}
+
+export type ClaudeCodeModelCatalogInput = {
+  ready: boolean
+  models: ClaudeCodeModelInfo[]
+  issue?: ClaudeCodeDiscoveryIssue
+}
+
+export type CodexModelCatalogInput = {
+  ready: boolean
+  models: RoleCodexModel[]
+  issue?: 'codex-checking' | 'codex-unavailable' | 'codex-models-empty'
+}
+
+export function rolesForRuntime(runtime: RoleRuntime): RoleId[] {
+  return ROLE_IDS.filter(role => ROLE_MATRIX[runtime][role])
+}
+
+/** Returns the runtime owning a provider id, or undefined for untrusted input. */
+export function runtimeForProviderId(providerId: string): RoleRuntime | undefined {
+  if (providerId === 'codex') return 'codex'
+  if (providerId === 'kiro') return 'kiro'
+  if (providerId === 'antigravity') return 'antigravity'
+  if (providerId === 'primary' || providerId === 'implementer') return 'claude'
+  if (providerId === 'claude-code') return 'claude'
+  return undefined
 }
 
 /** The registry lives inside the profile directory; the browser never sends a path. */
@@ -264,12 +421,34 @@ function sdkOptions(
   })
 }
 
+function codexOptions(models: readonly RoleCodexModel[]): ProviderModelOption[] {
+  return models.flatMap(model => {
+    const modelId = model.id.trim()
+    if (!modelId) return []
+    const supportedEfforts = model.supportedEfforts
+      ?.map(level => level.trim())
+      .filter(Boolean)
+    return [{
+      providerId: 'codex',
+      modelId,
+      label: model.displayName?.trim() || modelId,
+      source: 'codex' as const,
+      ...(model.isDefault ? { isDefault: true } : {}),
+      ...(supportedEfforts?.length ? { supportedEfforts: [...new Set(supportedEfforts)] } : {}),
+    }]
+  })
+}
+
 export function buildProviderModelCatalog(input: {
   profiles: ClaudeProviderProfiles
   statuses: ProviderProfileStatuses
   primaryModels: ModelInfo[] | undefined
   localModels: LocalModelEntry[]
   localModelsIssue?: 'invalid-models-file'
+  kiro?: KiroModelCatalogInput
+  antigravity?: AntigravityModelCatalogInput
+  claudeCode?: ClaudeCodeModelCatalogInput
+  codex?: CodexModelCatalogInput
 }): ProviderModelCatalog {
   const primaryStatus = input.statuses.primary
   const implementerStatus = input.statuses.implementer
@@ -282,12 +461,12 @@ export function buildProviderModelCatalog(input: {
     // would offer levels it may silently drop.
     supportedEfforts: [],
   }))
-  return {
-    groups: [
+  const groups: ProviderModelGroup[] = [
       {
         providerId: 'primary',
         providerLabel: input.profiles.primary.label,
         role: input.profiles.primary.role,
+        roles: rolesForRuntime('claude'),
         ready: primaryStatus.ready,
         ...(primaryStatus.issue ? { issue: primaryStatus.issue } : {}),
         options: sdkOptions('primary', input.primaryModels),
@@ -296,6 +475,7 @@ export function buildProviderModelCatalog(input: {
         providerId: 'implementer',
         providerLabel: input.profiles.implementer.label,
         role: input.profiles.implementer.role,
+        roles: rolesForRuntime('claude'),
         ready: implementerStatus.ready,
         ...(implementerStatus.issue
           ? { issue: implementerStatus.issue }
@@ -304,7 +484,93 @@ export function buildProviderModelCatalog(input: {
             : {}),
         options: localOptions,
       },
-    ],
+  ]
+  if (input.kiro) {
+    const kiroOptions: ProviderModelOption[] = input.kiro.models.map(model => ({
+      providerId: 'kiro',
+      modelId: model.id,
+      label: model.displayName || model.id,
+      source: 'kiro',
+      ...(model.supportedEfforts?.length ? { supportedEfforts: [...model.supportedEfforts] } : {}),
+    }))
+    groups.push({
+      providerId: 'kiro',
+      providerLabel: 'Kiro',
+      role: 'kiro',
+      roles: rolesForRuntime('kiro'),
+      ready: input.kiro.ready && kiroOptions.length > 0,
+      ...(input.kiro.issue
+        ? { issue: input.kiro.issue }
+        : !kiroOptions.length
+          ? { issue: 'kiro-models-empty' as const }
+          : {}),
+      options: kiroOptions,
+    })
+  }
+  if (input.antigravity) {
+    const antigravityOptions: ProviderModelOption[] = input.antigravity.models.map(model => ({
+      providerId: 'antigravity',
+      modelId: model.id,
+      label: model.displayName || model.id,
+      source: 'antigravity',
+      supportedEfforts: [],
+    }))
+    groups.push({
+      providerId: 'antigravity',
+      providerLabel: 'Antigravity',
+      role: 'antigravity',
+      roles: rolesForRuntime('antigravity'),
+      ready: input.antigravity.ready && antigravityOptions.length > 0,
+      ...(input.antigravity.issue
+        ? { issue: input.antigravity.issue }
+        : !antigravityOptions.length
+          ? { issue: 'antigravity-models-empty' as const }
+          : {}),
+      options: antigravityOptions,
+    })
+  }
+  if (input.claudeCode) {
+    const claudeCodeOptions: ProviderModelOption[] = input.claudeCode.models.map(model => ({
+      providerId: 'claude-code',
+      modelId: model.id,
+      label: model.displayName || model.id,
+      source: 'claude-code',
+      ...(model.supportedEfforts?.length ? { supportedEfforts: [...model.supportedEfforts] } : {}),
+    }))
+    groups.push({
+      providerId: 'claude-code',
+      providerLabel: 'Claude Code',
+      role: 'claude-code',
+      // The CLI transport owns the implementer/reviewer loop. The ACP adapter
+      // remains available only through its explicit compatibility seam.
+      roles: ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer'],
+      ready: input.claudeCode.ready && claudeCodeOptions.length > 0,
+      ...(input.claudeCode.issue
+        ? { issue: input.claudeCode.issue }
+        : !claudeCodeOptions.length
+          ? { issue: 'claude-code-models-empty' as const }
+          : {}),
+      options: claudeCodeOptions,
+    })
+  }
+  if (input.codex) {
+    const codexOptionsForCatalog = codexOptions(input.codex.models)
+    groups.push({
+      providerId: 'codex',
+      providerLabel: 'Codex',
+      role: 'codex',
+      roles: rolesForRuntime('codex'),
+      ready: input.codex.ready && codexOptionsForCatalog.length > 0,
+      ...(input.codex.issue
+        ? { issue: input.codex.issue }
+        : !codexOptionsForCatalog.length
+          ? { issue: 'codex-models-empty' as const }
+          : {}),
+      options: codexOptionsForCatalog,
+    })
+  }
+  return {
+    groups,
   }
 }
 
@@ -328,25 +594,197 @@ export function resolveProviderModelSelection(
 ): ProviderModelOption {
   const group = catalog.groups.find(entry => entry.providerId === selection.providerId)
   if (!group) throw new Error(`Provedor desconhecido: ${selection.providerId}.`)
-  const option = group.options.find(entry => entry.modelId === selection.modelId)
-  if (!option) {
+  if (!group.options.length) {
     throw new Error(
-      `Modelo desconhecido para ${group.providerLabel}: ${selection.modelId || '(vazio)'}.`,
+      `Modelo desconhecido para ${group.providerLabel}: ${selection.modelId || '(vazio)'} (catálogo ainda não carregado).`,
+    )
+  }
+  const query = selection.modelId.trim()
+  let option = group.options.find(entry => entry.modelId === query)
+  if (!option && query) {
+    const lowerQuery = query.toLowerCase()
+    option = group.options.find(entry => entry.modelId.toLowerCase() === lowerQuery)
+    if (!option) {
+      const aliasMatches = group.options.filter(entry => {
+        const matchesResolved = entry.resolvedModel?.toLowerCase() === lowerQuery
+        const matchesLabel = entry.label.toLowerCase() === lowerQuery
+        return matchesResolved || matchesLabel
+      })
+      if (aliasMatches.length === 1) {
+        option = aliasMatches[0]
+      }
+    }
+  }
+  if (!option) {
+    const available = group.options.map(entry => entry.modelId).join(', ')
+    throw new Error(
+      `Modelo desconhecido para ${group.providerLabel}: ${selection.modelId || '(vazio)'}. Disponíveis: ${available || '(nenhum)'}.`,
     )
   }
   return option
 }
 
+export type RoleModelCatalogInput = {
+  catalog: ProviderModelCatalog
+  codexModels?: readonly RoleCodexModel[]
+}
+
+function disabledRoleError(roleId: RoleId, runtime: RoleRuntime): RoleSelectionError {
+  const enabled = rolesForRuntime(runtime).map(role => ROLE_LABELS[role]).join(', ') || 'nenhum'
+  return new RoleSelectionError(
+    'role-disabled',
+    roleId,
+    runtime,
+    `O runtime ${RUNTIME_LABELS[runtime]} não está habilitado para o papel ${ROLE_LABELS[roleId]}. ` +
+      `Papéis habilitados para este runtime: ${enabled}.`,
+  )
+}
+
+function roleModelError(
+  code: Extract<RoleSelectionErrorCode, 'provider-unknown' | 'runtime-mismatch' | 'model-unknown' | 'model-ambiguous'>,
+  roleId: RoleId,
+  runtime: RoleRuntime,
+  message: string,
+): RoleSelectionError {
+  return new RoleSelectionError(code, roleId, runtime, message)
+}
+
+function roleOptionMatches(option: RoleModelOption, query: string): boolean {
+  if (option.modelId === query) return true
+  const lowerQuery = query.toLowerCase()
+  return option.modelId.toLowerCase() === lowerQuery ||
+    option.resolvedModel?.toLowerCase() === lowerQuery ||
+    option.label.toLowerCase() === lowerQuery
+}
+
 /**
- * Who may receive an agreed plan.
- *
- * The subscription now also implements, but never by default: spending its
- * quota on execution is what exhausted a single consensus session once, so
- * picking it is an explicit choice the user makes in the gate. The Codex
- * app-server is a second *runtime*, not a provider id — it never enters this
- * list, because it does not run through the Claude Agent SDK.
+ * Returns the models the requested role may select. The result is deliberately
+ * flat so implementer choices and HTTP validation consume the exact same
+ * projection; callers can regroup it by `providerLabel` for presentation.
  */
-const IMPLEMENTER_PROVIDERS: ProviderId[] = ['primary', 'implementer']
+export function listModelsForRole(
+  roleId: RoleId,
+  input: RoleModelCatalogInput,
+): RoleModelOption[] {
+  const options: RoleModelOption[] = []
+  for (const group of input.catalog.groups) {
+    const runtime = runtimeForProviderId(group.providerId)
+    if (!runtime || !ROLE_MATRIX[runtime][roleId] || !group.ready) continue
+    if (group.roles && !group.roles.includes(roleId)) continue
+    for (const option of group.options) {
+      options.push({
+        ...option,
+        runtime,
+        providerLabel: group.providerLabel,
+      })
+    }
+  }
+  const catalogHasCodex = input.catalog.groups.some(group => group.providerId === 'codex')
+  // The separate snapshot is retained only for older in-memory callers. A
+  // server-published Codex group is authoritative and must never be duplicated
+  // by a stale discovery snapshot.
+  if (ROLE_MATRIX.codex[roleId] && !catalogHasCodex) {
+    for (const model of input.codexModels ?? []) {
+      const modelId = model.id.trim()
+      if (!modelId) continue
+      const supportedEfforts = model.supportedEfforts?.filter(level => Boolean(level.trim()))
+      options.push({
+        providerId: 'codex',
+        modelId,
+        label: model.displayName?.trim() || modelId,
+        providerLabel: 'Codex',
+        source: 'codex',
+        ...(supportedEfforts?.length ? { supportedEfforts: [...new Set(supportedEfforts)] } : {}),
+        runtime: 'codex',
+      })
+    }
+  }
+  return options
+}
+
+/**
+ * Resolves and authorizes one selection before an executor is started.
+ * `providerId` remains optional for callers that have a globally unique model;
+ * the HTTP boundary supplies it because Claude profiles may share an id.
+ */
+export function resolveRoleSelection(
+  roleId: RoleId,
+  selection: RoleSelectionInput,
+  input: RoleModelCatalogInput,
+): RoleModelOption {
+  if (!ROLE_MATRIX[selection.runtime][roleId]) {
+    throw disabledRoleError(roleId, selection.runtime)
+  }
+
+  const providerId = selection.providerId?.trim() || undefined
+  const providerRuntime = providerId ? runtimeForProviderId(providerId) : undefined
+  if (providerId && !providerRuntime) {
+    throw roleModelError('provider-unknown', roleId, selection.runtime, `Provedor desconhecido: ${providerId}.`)
+  }
+  if (providerRuntime && providerRuntime !== selection.runtime) {
+    if (!ROLE_MATRIX[providerRuntime][roleId]) throw disabledRoleError(roleId, providerRuntime)
+    throw roleModelError(
+      'runtime-mismatch',
+      roleId,
+      selection.runtime,
+      `A seleção do papel ${ROLE_LABELS[roleId]} mistura o runtime ${RUNTIME_LABELS[selection.runtime]} ` +
+        `com o provedor ${providerId} (${RUNTIME_LABELS[providerRuntime]}).`,
+    )
+  }
+
+  const group = providerId
+    ? input.catalog.groups.find(entry => entry.providerId === providerId)
+    : undefined
+  if (providerId && providerId !== 'codex' && !group) {
+    throw roleModelError('provider-unknown', roleId, selection.runtime, `Provedor desconhecido: ${providerId}.`)
+  }
+  const candidates = listModelsForRole(roleId, input).filter(option =>
+    option.runtime === selection.runtime && (!providerId || option.providerId === providerId),
+  )
+  const query = selection.modelId.trim()
+  const matches = query ? candidates.filter(option => roleOptionMatches(option, query)) : []
+  if (matches.length > 1) {
+    throw roleModelError(
+      'model-ambiguous',
+      roleId,
+      selection.runtime,
+      `O modelo ${selection.modelId || '(vazio)'} é ambíguo para o papel ${ROLE_LABELS[roleId]}; informe o provedor.`,
+    )
+  }
+  const [selected] = matches
+  if (selected) return selected
+
+  const providerLabel = group?.providerLabel ?? RUNTIME_LABELS[selection.runtime]
+  const available = candidates.map(option => option.modelId).join(', ')
+  if (selection.runtime === 'codex') {
+    throw roleModelError(
+      'model-unknown',
+      roleId,
+      selection.runtime,
+      'Modelo do Codex inválido.',
+    )
+  }
+  const detail = available
+    ? ` Disponíveis: ${available}.`
+    : ' (catálogo ainda não carregado).'
+  throw roleModelError(
+    'model-unknown',
+    roleId,
+    selection.runtime,
+    `Modelo desconhecido para ${providerLabel}: ${selection.modelId || '(vazio)'}.${detail}`,
+  )
+}
+
+/**
+ * Who may receive an agreed plan. ACP runtimes are explicit in the implementer
+ * choice and execute through their own adapters; neither is an implicit
+ * fallback.
+ */
+const IMPLEMENTER_PROVIDERS = new Set<ProviderId>(['primary', 'implementer', 'claude-code'])
+
+function isImplementerProvider(providerId: string): providerId is ProviderId {
+  return IMPLEMENTER_PROVIDERS.has(providerId as ProviderId)
+}
 
 export type ImplementerChoice =
   | {
@@ -366,36 +804,76 @@ export type ImplementerChoice =
       /** Levels the model declares; empty when it declares none. */
       supportedEfforts?: string[]
     }
+  | {
+      runtime: 'kiro'
+      providerId: 'kiro'
+      modelId: string
+      label: string
+      providerLabel: string
+      /** Levels the model declares; empty when it declares none. */
+      supportedEfforts?: string[]
+    }
+  | {
+      runtime: 'antigravity'
+      providerId: 'antigravity'
+      modelId: string
+      label: string
+      providerLabel: string
+      /** Levels the model declares; empty when it declares none. */
+      supportedEfforts?: string[]
+    }
 
 /**
- * The aggregate implementer catalog for presentation only: the Claude SDK
- * groups (subscription and OmniRoute) plus the Codex app-server models, each
- * qualified by runtime so a same-named model id can never be conflated.
+ * The aggregate implementer catalog for presentation only: Claude SDK groups,
+ * Codex app-server models and discovered ACP models, each qualified by runtime
+ * so a same-named model id can never be conflated.
  */
-export function implementerChoices(input: {
-  catalog: ProviderModelCatalog
-  codexModels?: Array<{ id: string; displayName: string; supportedEfforts?: string[] }>
-}): ImplementerChoice[] {
-  const claude: ImplementerChoice[] = input.catalog.groups
-    .filter(group => group.ready && IMPLEMENTER_PROVIDERS.includes(group.providerId))
-    .flatMap(group =>
-      group.options.map(option => ({
-        runtime: 'claude' as const,
-        providerId: group.providerId,
+export function buildImplementerChoices(input: RoleModelCatalogInput): ImplementerChoice[] {
+  return listModelsForRole('implementer', input).flatMap((option): ImplementerChoice[] => {
+    if (option.runtime === 'codex') {
+      return [{
+        runtime: 'codex' as const,
         modelId: option.modelId,
         label: option.label,
-        providerLabel: group.providerLabel,
+        providerLabel: option.providerLabel,
         ...(option.supportedEfforts?.length ? { supportedEfforts: option.supportedEfforts } : {}),
-      })),
-    )
-  const codex: ImplementerChoice[] = (input.codexModels ?? []).map(model => ({
-    runtime: 'codex' as const,
-    modelId: model.id,
-    label: model.displayName,
-    providerLabel: 'Codex',
-    ...(model.supportedEfforts?.length ? { supportedEfforts: model.supportedEfforts } : {}),
-  }))
-  return [...claude, ...codex]
+      }]
+    }
+    if (option.runtime === 'kiro') {
+      return [{
+        runtime: 'kiro' as const,
+        providerId: 'kiro' as const,
+        modelId: option.modelId,
+        label: option.label,
+        providerLabel: option.providerLabel,
+        ...(option.supportedEfforts?.length ? { supportedEfforts: option.supportedEfforts } : {}),
+      }]
+    }
+    if (option.runtime === 'antigravity') {
+      return [{
+        runtime: 'antigravity' as const,
+        providerId: 'antigravity' as const,
+        modelId: option.modelId,
+        label: option.label,
+        providerLabel: option.providerLabel,
+        ...(option.supportedEfforts?.length ? { supportedEfforts: option.supportedEfforts } : {}),
+      }]
+    }
+    if (!isImplementerProvider(option.providerId)) return []
+    return [{
+      runtime: 'claude' as const,
+      providerId: option.providerId,
+      modelId: option.modelId,
+      label: option.label,
+      providerLabel: option.providerLabel,
+      ...(option.supportedEfforts?.length ? { supportedEfforts: option.supportedEfforts } : {}),
+    }]
+  })
+}
+
+/** Compatibility name kept for existing callers while the role projection is adopted. */
+export function implementerChoices(input: RoleModelCatalogInput): ImplementerChoice[] {
+  return buildImplementerChoices(input)
 }
 
 /**

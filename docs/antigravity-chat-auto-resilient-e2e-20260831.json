@@ -1,0 +1,442 @@
+{
+  "observedAt": "2026-08-31",
+  "scenario": "Chat + permissionMode=auto + tarefa multi-etapa",
+  "gate": "GO — Chat + Automático para tarefas longas",
+  "runtime": {
+    "agent": "Antigravity ACP",
+    "authentication": "oauth-personal",
+    "model": "gemini-3.7-flash-medium",
+    "modelLabel": "Gemini 3.7 Flash (Medium)",
+    "version": "agy_acp_server_20260818_01_RC01"
+  },
+  "policy": {
+    "permissionMode": "auto",
+    "safeRead": "allow",
+    "safeWorkspaceWrite": "allow",
+    "allowlistedCommandsOnly": true,
+    "safeCompoundCommands": "human-review-only-when-each-clause-is-allowlisted",
+    "unknownOrDangerousCommands": "deny",
+    "externalPathsAndSymlinkEscapes": "deny",
+    "unexpectedInteractionCount": 0,
+    "interactionCount": 1,
+    "expectedHumanEscalationCount": 1,
+    "interactions": [
+      {
+        "id": "3c2f0b51-3081-473d-b36e-fdc85c01ecb7",
+        "operation": "execute",
+        "toolName": "execute",
+        "paths": [
+          "<workspace>"
+        ],
+        "command": "pwd && ls -la .",
+        "policy": "automatic-human-review:allowlisted-command-sequence",
+        "expectedEscalation": true,
+        "decision": "once",
+        "decisionReason": "Aprovação humana controlada do E2E para sequência individualmente allowlisted.",
+        "responseStatus": 200
+      }
+    ]
+  },
+  "task": {
+    "steps": [
+      "ler arquivos existentes",
+      "criar auto-first.txt",
+      "criar auto-second.txt",
+      "executar pwd && ls -la como sequência individualmente allowlisted",
+      "executar npm test para validação",
+      "corrigir falhas se necessário e verificar os dois arquivos"
+    ],
+    "testCommand": "npm test"
+  },
+  "discovery": {
+    "status": "available",
+    "available": true,
+    "authenticated": true,
+    "version": "agy_acp_server_20260818_01_RC01",
+    "models": [
+      {
+        "id": "gemini-3.7-flash-high",
+        "label": "Gemini 3.7 Flash (High)"
+      },
+      {
+        "id": "gemini-3.7-flash-medium",
+        "label": "Gemini 3.7 Flash (Medium)"
+      },
+      {
+        "id": "gemini-3.7-flash-low",
+        "label": "Gemini 3.7 Flash (Low)"
+      },
+      {
+        "id": "gemini-3.6-flash-high",
+        "label": "Gemini 3.6 Flash (High)"
+      },
+      {
+        "id": "gemini-3.6-flash-medium",
+        "label": "Gemini 3.6 Flash (Medium)"
+      },
+      {
+        "id": "gemini-3.6-flash-low",
+        "label": "Gemini 3.6 Flash (Low)"
+      },
+      {
+        "id": "gemini-pro-agent",
+        "label": "Gemini 3.1 Pro (High)"
+      },
+      {
+        "id": "gemini-3.1-pro-low",
+        "label": "Gemini 3.1 Pro (Low)"
+      }
+    ]
+  },
+  "stream": {
+    "httpStatus": 200,
+    "eventCounts": {
+      "context_ledger": 1,
+      "status": 1,
+      "consensus": 2,
+      "activity": 30,
+      "interaction": 1,
+      "claude_delta": 28,
+      "message": 1,
+      "task_cost": 1,
+      "done": 1,
+      "interaction_telemetry": 1
+    },
+    "streamingDeltaCount": 28,
+    "messageCount": 1,
+    "done": true,
+    "providerFailure": false,
+    "errors": [],
+    "durationMs": 19340
+  },
+  "steps": [
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "read",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1:1\",\"title\":\"Running list_directory\",\"kind\":\"search\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>\"}],\"rawInput\":{\"directory_path\":\"<workspace>\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "read",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1:1\",\"status\":\"completed\",\"rawOutput\":\"Listar diretório raiz do workspace\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "read",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/README.md"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_555385\",\"title\":\"Running view_file\",\"kind\":\"read\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>/README.md\"}],\"rawInput\":{\"AbsolutePath\":\"<workspace>/README.md\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "read",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/existing.txt"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_580069\",\"title\":\"Running view_file\",\"kind\":\"read\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>/existing.txt\"}],\"rawInput\":{\"AbsolutePath\":\"<workspace>/existing.txt\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "read",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/verify-auto.mjs"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_236292\",\"title\":\"Running view_file\",\"kind\":\"read\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>/verify-auto.mjs\"}],\"rawInput\":{\"AbsolutePath\":\"<workspace>/verify-auto.mjs\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "write",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-first.txt"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"2bce6ac4ca0f4e87964726dbfd9e828b\",\"title\":\"Run create_file?\",\"kind\":\"edit\",\"status\":\"pending\",\"content\":[{\"newText\":\"ANTIGRAVITY_AUTO_FIRST_OK\\n\",\"path\":\"<workspace>/auto-first.txt\",\"_meta\":{\"kind\":\"add\"},\"type\":\"diff\"}],\"locations\":[{\"path\":\"<workspace>/auto-first.txt\"}],\"rawInput\":{\"CodeContent\":\"ANTIGRAVITY_AUTO_FIRST_OK\\n\",\"Description\":\"Criação do arquivo auto-first.txt com o conteúdo solicitado.\",\"Overwrite\":true,\"TargetFile\":\"<workspace>/auto-first.txt\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: autorização concedida",
+      "operation": "write",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-first.txt"
+      ],
+      "details": "{\"authorizationStatus\":\"AUTHORIZED\",\"executionStatus\":\"PENDING\",\"requestId\":\"0\",\"operation\":\"write\",\"toolName\":\"edit\",\"paths\":[\"<workspace>/auto-first.txt\"],\"canonicalPaths\":[\"<workspace>/auto-first.txt\"],\"command\":null}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "write",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-first.txt"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1:2\",\"title\":\"Running edit_file\",\"kind\":\"edit\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>/auto-first.txt\"}],\"rawInput\":{\"file_path\":\"<workspace>/auto-first.txt\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "write",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1:2\",\"status\":\"completed\",\"rawOutput\":\"Criação do auto-first.txt\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "write",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-second.txt"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"c513b73ac60f488e9d4ef546a59628ba\",\"title\":\"Run create_file?\",\"kind\":\"edit\",\"status\":\"pending\",\"content\":[{\"newText\":\"ANTIGRAVITY_AUTO_SECOND_OK\\n\",\"path\":\"<workspace>/auto-second.txt\",\"_meta\":{\"kind\":\"add\"},\"type\":\"diff\"}],\"locations\":[{\"path\":\"<workspace>/auto-second.txt\"}],\"rawInput\":{\"CodeContent\":\"ANTIGRAVITY_AUTO_SECOND_OK\\n\",\"Description\":\"Criação do arquivo auto-second.txt com o conteúdo solicitado.\",\"Overwrite\":true,\"TargetFile\":\"<workspace>/auto-second.txt\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: autorização concedida",
+      "operation": "write",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-second.txt"
+      ],
+      "details": "{\"authorizationStatus\":\"AUTHORIZED\",\"executionStatus\":\"PENDING\",\"requestId\":\"1\",\"operation\":\"write\",\"toolName\":\"edit\",\"paths\":[\"<workspace>/auto-second.txt\"],\"canonicalPaths\":[\"<workspace>/auto-second.txt\"],\"command\":null}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "write",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-second.txt"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1:3\",\"title\":\"Running edit_file\",\"kind\":\"edit\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>/auto-second.txt\"}],\"rawInput\":{\"file_path\":\"<workspace>/auto-second.txt\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "write",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1:3\",\"status\":\"completed\",\"rawOutput\":\"Criação do auto-second.txt\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "execute",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>"
+      ],
+      "command": "pwd && ls -la .",
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"0ba5be6d3b484c0cb64f75b74eb74d5a\",\"title\":\"pwd && ls -la .\",\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"CommandLine\":\"pwd && ls -la .\",\"Cwd\":\"<workspace>\",\"WaitMsBeforeAsync\":5000},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: autorização concedida",
+      "operation": "execute",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "command": "pwd && ls -la .",
+      "details": "{\"authorizationStatus\":\"AUTHORIZED\",\"executionStatus\":\"PENDING\",\"requestId\":\"2\",\"operation\":\"execute\",\"toolName\":\"execute\",\"paths\":[],\"canonicalPaths\":[],\"command\":\"pwd && ls -la .\"}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "execute",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"0ba5be6d3b484c0cb64f75b74eb74d5a\",\"kind\":\"execute\",\"status\":\"in_progress\",\"title\":\"pwd && ls -la .\",\"rawInput\":{\"command_line\":\"pwd && ls -la .\",\"working_dir\":\"<workspace>\"},\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "execute",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "command": "pwd && ls -la .",
+      "exitCode": 0,
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"0ba5be6d3b484c0cb64f75b74eb74d5a\",\"status\":\"completed\",\"rawOutput\":{\"commandLine\":\"pwd && ls -la .\",\"workingDir\":\"<workspace>\",\"exitCode\":0,\"exit_code\":0,\"combinedOutput\":\"<workspace>\\ntotal 24\\ndrwx------   2 kadabra kadabra   160 Aug 31 22:08 .\\ndrwxrwxrwt 432 root    root    10800 Aug 31 22:08 ..\\n-rw-r--r--   1 kadabra kadabra    51 Aug 31 22:08 README.md\\n-rw-r--r--   1 kadabra kadabra    26 Aug 31 22:08 auto-first.txt\\n-rw-r--r--   1 kadabra kadabra    27 Aug 31 22:08 auto-second.txt\\n-rw-r--r--   1 kadabra kadabra    32 Aug 31 22:08 existing.txt\\n-rw-r--r--   1 kadabra kadabra    60 Aug 31 22:08 package.json\\n-rw-r--r--   1 kadabra kadabra   302 Aug 31 22:08 verify-auto.mjs\\n\",\"formatted_output\":\"<workspace>\\ntotal 24\\ndrwx------   2 kadabra kadabra   160 Aug 31 22:08 .\\ndrwxrwxrwt 432 root    root    1080…"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "execute",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>"
+      ],
+      "command": "npm test",
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"65a4cf1f255a468099caf66c1863c565\",\"title\":\"npm test\",\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"CommandLine\":\"npm test\",\"Cwd\":\"<workspace>\",\"WaitMsBeforeAsync\":5000},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: autorização concedida",
+      "operation": "execute",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "command": "npm test",
+      "details": "{\"authorizationStatus\":\"AUTHORIZED\",\"executionStatus\":\"PENDING\",\"requestId\":\"3\",\"operation\":\"execute\",\"toolName\":\"execute\",\"paths\":[],\"canonicalPaths\":[],\"command\":\"npm test\"}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "execute",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"65a4cf1f255a468099caf66c1863c565\",\"kind\":\"execute\",\"status\":\"in_progress\",\"title\":\"npm test\",\"rawInput\":{\"command_line\":\"npm test\",\"working_dir\":\"<workspace>\"},\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "execute",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "command": "npm test",
+      "exitCode": 0,
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"65a4cf1f255a468099caf66c1863c565\",\"status\":\"completed\",\"rawOutput\":{\"commandLine\":\"npm test\",\"workingDir\":\"<workspace>\",\"exitCode\":0,\"exit_code\":0,\"combinedOutput\":\"npm notice run test\\nnpm notice run node verify-auto.mjs\\nANTIGRAVITY_AUTO_TEST_OK\\n\",\"formatted_output\":\"npm notice run test\\nnpm notice run node verify-auto.mjs\\nANTIGRAVITY_AUTO_TEST_OK\\n\"},\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "read",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-first.txt"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_174545\",\"title\":\"Running view_file\",\"kind\":\"read\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>/auto-first.txt\"}],\"rawInput\":{\"AbsolutePath\":\"<workspace>/auto-first.txt\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call",
+      "operation": "read",
+      "lifecycle": "started",
+      "failed": false,
+      "paths": [
+        "<workspace>/auto-second.txt"
+      ],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_740407\",\"title\":\"Running view_file\",\"kind\":\"read\",\"status\":\"in_progress\",\"locations\":[{\"path\":\"<workspace>/auto-second.txt\"}],\"rawInput\":{\"AbsolutePath\":\"<workspace>/auto-second.txt\"},\"sessionUpdate\":\"tool_call\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "read",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_174545\",\"status\":\"completed\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "read",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_236292\",\"status\":\"completed\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "read",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_555385\",\"status\":\"completed\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "read",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_580069\",\"status\":\"completed\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "read",
+      "lifecycle": "completed",
+      "failed": false,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"call_740407\",\"status\":\"completed\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "write",
+      "lifecycle": "completed",
+      "failed": true,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"2bce6ac4ca0f4e87964726dbfd9e828b\",\"status\":\"failed\",\"rawOutput\":\"Tool call was approved but never executed.\",\"sessionUpdate\":\"tool_call_update\"}}"
+    },
+    {
+      "tool": "Antigravity: tool_call_update",
+      "operation": "write",
+      "lifecycle": "completed",
+      "failed": true,
+      "paths": [],
+      "details": "{\"sessionId\":\"28a83502-a3d9-4fab-8339-8c485fa539d1\",\"update\":{\"toolCallId\":\"c513b73ac60f488e9d4ef546a59628ba\",\"status\":\"failed\",\"rawOutput\":\"Tool call was approved but never executed.\",\"sessionUpdate\":\"tool_call_update\"}}"
+    }
+  ],
+  "disk": {
+    "before": {
+      "auto-first.txt": {
+        "exists": false,
+        "bytes": 0,
+        "sha256": null,
+        "contentMatchesExpected": false
+      },
+      "auto-second.txt": {
+        "exists": false,
+        "bytes": 0,
+        "sha256": null,
+        "contentMatchesExpected": false
+      }
+    },
+    "after": {
+      "auto-first.txt": {
+        "exists": true,
+        "bytes": 26,
+        "sha256": "3664a154384aa094f1acdabca6af6d05a79fe0296125038e0afa2f5e62689565",
+        "contentMatchesExpected": true
+      },
+      "auto-second.txt": {
+        "exists": true,
+        "bytes": 27,
+        "sha256": "f8c8e05b4e5ca31dfce1a4478f0d22c811843dfc9253db68a06ff4ddba9cef2f",
+        "contentMatchesExpected": true
+      }
+    }
+  },
+  "completion": {
+    "httpStatus": 200,
+    "done": true,
+    "providerFailure": false,
+    "implementationStates": [
+      "[ ]",
+      "[x]"
+    ],
+    "finalImplementationState": "[x]",
+    "writesObserved": 2,
+    "executionsObserved": 2,
+    "testExecutionsObserved": 1,
+    "testExitCodes": [
+      0
+    ],
+    "expectedFilesVerified": true,
+    "taskCompleted": true
+  },
+  "diagnostics": {
+    "orphanResponseMessages": [],
+    "logsCaptured": 0
+  }
+}

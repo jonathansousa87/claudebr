@@ -1,0 +1,48 @@
+{
+  "phase": "1",
+  "capturedAt": "2026-08-30T21:16:18+00:00",
+  "check": {
+    "command": "npm run check",
+    "status": "passed",
+    "nodeTestSuites": 31,
+    "vitestFiles": 38,
+    "vitestTests": 235
+  },
+  "worktree": {
+    "baseline": {
+      "statusLines": 129,
+      "statusSha256": "19850bf37ba10c8a4517bafa7a94feb09e658bc09091b58e10e77d87f7bf643e"
+    },
+    "finalBeforeReport": {
+      "statusLines": 135,
+      "statusSha256": "f664f6760fe03d589604f8ce36ab966edbf75b8cc1de70e42999f90f0496fb70"
+    },
+    "note": "O worktree já estava sujo antes da Fase 1. O fingerprint de status é contextual; a comparação funcional deve usar os hashes dos arquivos-alvo e o diff desta fase."
+  },
+  "fileSha256": {
+    "package.json": "9f6104c3553de35ac0401621fe07b57ffe617c48b01cb789b28b506c7add8a65",
+    "package-lock.json": "ea2ddfaa8fa2f178f2f783dfe43b5148fa31d530ecededbf68b1a98ace0ffb88",
+    "tsconfig.json": "ae1c8e6b7e6abbb97e61c2aedb8d40b5812d65f8ca041193420d52997cc0b4fe",
+    "tsconfig.test.json": "08b65f00eac4ca1efdce537999cc72bcd09eac5d9873e764398e282767fa93f9",
+    "src/acp/acp-client.ts": "81b068aafd702534f6e5759ab8cfbba99c5c128b3c0bed435ef8c715bdcd3f67",
+    "src/acp/acp-client.test.ts": "1c6fa3a0c20552e055bae83715d3513a88b11082d3957d952cf7d8e72e2d5ac1",
+    "src/role-models.ts": "ebfd57a93d7b715c299ace0db08aed8a9587632869deb25c96d4532639106793",
+    "src/role-models.test.ts": "f4648d96187a7c580bf335d11f2d1fbbec22b8de43cdf0d2e7ac4663169e4e69",
+    "src/turn-orchestrator.ts": "59add8432e8d99ed7afa21f24af93638a8c72b4b53a2aa25f76f31ae063db414",
+    "src/turn-orchestrator.test.ts": "17abf51696862c5f541272c2ad2fa8bc38b9b7a8431042ac2b2220d5270262cb",
+    "src/web-server.ts": "84d04fa2b7a4025f45a828968ad91d7262fd4064b041dc16df0176872c96bb77",
+    "src/web-server.test.ts": "a396fc81c6f219ac22ec6259104b9c322a1a0be963a67c4ac7479d92d9668db7",
+    "src/web-protocol.ts": "2a88e3c99cd1060332183e3ad76a2864ed91b76d9e57e97815106ee38c3b8913",
+    "web/src/lib/models.ts": "ce77d5d2e433c308c9f959c5cc76e759ac67187b15c258a3831e0d6ad04cc9a3",
+    "web/src/components/composer/ModelPicker.tsx": "f5e484a0dcc744a597c9a6200d33b2af13d615ca4142daa1471ba9ae9a608728",
+    "README.md": "7a67519e92faf901d47db21705ee30c2a1c37f4417e57828102d369ed43751f5",
+    "docs/PLANO-claude-code-adapter-chat.md": "12614effa63263bfe2e686953f46b1c2000a60dc343011c63818cb51a8129bea",
+    "src/claude-code-adapter.ts": "d87e0fc2007681836a7c07df1cde3618d46230857c5fda358516ad935034980e",
+    "src/claude-code-adapter.test.ts": "c0afdf98cc35f1308e6658d0d64352ef32e8365ac4825345020ba9e0f328cdd5",
+    "src/claude-code-discovery.ts": "9fab73c773c17984d13717baa5d2750a9d252e313b4f955aa0c1d3755b842a8e",
+    "src/claude-code-discovery.test.ts": "d00c1bd4fce31621413969bd6253d0937baa0c651d7492f2acae57bd058f31d0",
+    "scripts/run-node-tests.mjs": "7aba9ed4a1faac5d7394460e82ab6a308be42c3c6bd5a2f79d19f2db47c76f57",
+    "spikes/claude-code-acp/phase1-e2e.mjs": "d44cb34a5a87bc3172e95fd3736f07dc02495bf8ab0acb77ce04f2329f1d2a04",
+    "spikes/claude-code-acp/README.md": "b4d587a46ebc7ee48c4f3bc986ed18bc608797e044d17a64cce00c108775b314"
+  }
+}

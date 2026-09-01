@@ -1,7 +1,8 @@
 "use client"
 
-import { motion, type MotionStyle, type Transition } from "motion/react"
+import { motion, useReducedMotion, type MotionStyle, type Transition } from "motion/react"
 
+import { usePageVisibility } from "@/hooks/use-page-visibility"
 import { cn } from "@/lib/utils"
 
 interface BorderBeamProps {
@@ -64,9 +65,14 @@ export const BorderBeam = ({
   initialOffset = 0,
   borderWidth = 1,
 }: BorderBeamProps) => {
+  const reducedMotion = useReducedMotion() === true
+  const pageVisible = usePageVisibility()
+  const effectsEnabled = !reducedMotion && pageVisible
+
   return (
     <div
       className="pointer-events-none absolute inset-0 rounded-[inherit] border-(length:--border-beam-width) border-transparent mask-[linear-gradient(transparent,transparent),linear-gradient(#000,#000)] mask-intersect [mask-clip:padding-box,border-box]"
+      data-motion-paused={pageVisible ? "false" : "true"}
       style={
         {
           "--border-beam-width": `${borderWidth}px`,
@@ -95,10 +101,10 @@ export const BorderBeam = ({
             : [`${initialOffset}%`, `${100 + initialOffset}%`],
         }}
         transition={{
-          repeat: Infinity,
+          repeat: effectsEnabled ? Infinity : 0,
           ease: "linear",
-          duration,
-          delay: -delay,
+          duration: effectsEnabled ? duration : 0,
+          delay: effectsEnabled ? -delay : 0,
           ...transition,
         }}
       />

@@ -11,7 +11,7 @@ import {
 } from './translator.js'
 
 describe('one-way translation flow', () => {
-  test('translates regular prompts and only the arguments of slash commands', async () => {
+  test('keeps prompt intact without translation when translate flag is omitted or false', async () => {
     const calls: string[] = []
     const translator = {
       translate: async (input: string) => {
@@ -20,9 +20,25 @@ describe('one-way translation flow', () => {
       },
     }
 
-    assert.equal(await translateUserInput(translator, 'corrija os testes'), 'EN:corrija os testes')
-    assert.equal(await translateUserInput(translator, '/review este arquivo'), '/review EN:este arquivo')
-    assert.equal(await translateUserInput(translator, '/compact'), '/compact')
+    assert.equal(await translateUserInput(translator, 'corrija os testes'), 'corrija os testes')
+    assert.equal(await translateUserInput(translator, 'corrija os testes', false), 'corrija os testes')
+    assert.equal(await translateUserInput(translator, '/review este arquivo', false), '/review este arquivo')
+    assert.equal(await translateUserInput(translator, '/compact', false), '/compact')
+    assert.deepEqual(calls, [])
+  })
+
+  test('translates regular prompts and only the arguments of slash commands when translate is true', async () => {
+    const calls: string[] = []
+    const translator = {
+      translate: async (input: string) => {
+        calls.push(input)
+        return `EN:${input}`
+      },
+    }
+
+    assert.equal(await translateUserInput(translator, 'corrija os testes', true), 'EN:corrija os testes')
+    assert.equal(await translateUserInput(translator, '/review este arquivo', true), '/review EN:este arquivo')
+    assert.equal(await translateUserInput(translator, '/compact', true), '/compact')
     assert.deepEqual(calls, ['corrija os testes', 'este arquivo'])
   })
 

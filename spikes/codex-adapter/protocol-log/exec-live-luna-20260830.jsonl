@@ -1,0 +1,5 @@
+{"direction":"incoming","message":{"type":"thread.started","thread_id":"01a0543f-c80b-7dc0-a8b3-7779ef800129"}}
+{"direction":"incoming","message":{"type":"turn.started"}}
+{"direction":"incoming","message":{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"OK"}}}
+{"direction":"incoming","message":{"type":"turn.completed","usage":{"input_tokens":"<REDACTED>","cached_input_tokens":"<REDACTED>","cache_write_input_tokens":"<REDACTED>","output_tokens":"<REDACTED>","reasoning_output_tokens":"<REDACTED>"}}}
+{"direction":"incoming","message":{"channel":"stderr","text":"Reading additional input from stdin...\n"}}

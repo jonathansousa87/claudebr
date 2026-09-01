@@ -150,7 +150,7 @@ function PermissionBody({
   return (
     <div ref={ref}>
       <h2 className={INTERACTION_TITLE}>Permissão necessária</h2>
-      <p className={INTERACTION_SUBTITLE}>Revise a ação antes de permitir que o Claude continue.</p>
+      <p className={INTERACTION_SUBTITLE}>Revise a ação antes de permitir que o agente continue.</p>
       <span className="permission-tool mb-2 inline-block rounded-xs bg-action-soft px-1.5 py-0.75 font-mono text-[11px] text-action-hover">{event.toolName}</span>
       <div className="space-y-3">
         {event.diff ? (

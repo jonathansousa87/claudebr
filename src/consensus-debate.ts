@@ -20,6 +20,7 @@ import {
   writeCodexThreadMapping,
   type ImplementationArtifact,
   type InteractionResponse,
+  type ParticipantAccess,
 } from './web-protocol.js'
 import { clampText, isSensitivePath, redactSecrets, type ContextEntryDraft } from './workflow-sessions.js'
 import type { TaskRoundUsage } from './task-telemetry.js'
@@ -54,6 +55,8 @@ const PROOF_OUTPUT_CHARS = 1_500
 const INSTRUCTION_CHARS = 1_500
 const CLAUDE_POSITION_CHARS = 2_500
 const CODEX_POSITION_CHARS = 4_000
+export const PEER_POSITION_CHARS = 2_000
+export const PEER_POSITIONS_TOTAL_CHARS = 6_000
 const REVIEW_CONTEXT_CHARS = 3_000
 export const EVIDENCE_CHARS = 3_000
 const EVIDENCE_DETAIL_CHARS = 600
@@ -79,6 +82,67 @@ const REPOSITORY_READ_TOOLS = new Set([
   'list_files',
 ])
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
+
+export type PeerPosition = {
+  label: string
+  text: string
+}
+
+const PEER_PROTOCOL_LINE = /^\s*(?:>\s*|[-*+]\s+|\d+\.\s+)?[*_`~]*\s*(?:CONSENSO|PROVA|MELHORIA|BLOQUEIO|EVIDÊNCIA_INSUFICIENTE)\s*[*_`~]*\s*:/iu
+
+function peerPositionText(text: string): string {
+  return text
+    .split('\n')
+    .filter(line => !PEER_PROTOCOL_LINE.test(line))
+    .join('\n')
+    .trim()
+}
+
+function clampPeerText(text: string, max: number): string {
+  const clamped = clampText(text, max)
+  return clamped.length <= max ? clamped : clamped.slice(0, max)
+}
+
+/**
+ * Builds a bounded context block for a participant that speaks after peers.
+ * The newest positions get room first; older ones are shortened or omitted
+ * when the total block would exceed its budget.
+ */
+export function peerPositionsBlock(
+  positions: readonly PeerPosition[],
+  heading: string,
+  instruction: string,
+): string {
+  const cleanPositions = positions
+    .map(position => ({ label: position.label.trim(), text: peerPositionText(position.text) }))
+    .filter(position => position.label && position.text)
+  if (!cleanPositions.length) return ''
+
+  const prefix = `${heading}\n`
+  const suffix = `\n\n${instruction}\n\n`
+  const render = (entries: string[]): string => `${prefix}${entries.join('\n')}${suffix}`
+  const fullEntries = cleanPositions.map(position =>
+    `— ${position.label}: ${clampPeerText(position.text, PEER_POSITION_CHARS)}`)
+  const full = render(fullEntries)
+  if (full.length <= PEER_POSITIONS_TOTAL_CHARS) return full
+
+  const retained: string[] = []
+  let remaining = PEER_POSITIONS_TOTAL_CHARS - prefix.length - suffix.length
+  for (let index = cleanPositions.length - 1; index >= 0; index -= 1) {
+    const position = cleanPositions[index]
+    if (!position) continue
+    const separator = retained.length ? 1 : 0
+    const linePrefix = `— ${position.label}: `
+    const textBudget = remaining - separator - linePrefix.length
+    if (textBudget <= 0) break
+    const text = clampPeerText(position.text, Math.min(PEER_POSITION_CHARS, textBudget))
+    const line = `${linePrefix}${text}`
+    if (line.length + separator > remaining) break
+    retained.unshift(line)
+    remaining -= separator + line.length
+  }
+  return render(retained)
+}
 
 function isRepositoryReadTool(name: string): boolean {
   return REPOSITORY_READ_TOOLS.has(name.trim().toLowerCase())
@@ -300,7 +364,7 @@ const CONSENSUS_REBUTTAL_SYSTEM_PROMPT =
   'You are a senior software engineer debating a technical plan with another engineer. ' +
   'You have Read, Grep and Glob over the repository, read-only: check in the code what the plan ' +
   'claims before accepting or refusing it, and say what you read. Do not edit anything and do not ' +
-  'run commands — you have no way to. Answer in English, concisely, without repeating analysis ' +
+  'run commands — you have no way to. Responda em português do Brasil, concisely, without repeating analysis ' +
   'already made and without agreeing merely to end the debate.'
 
 /**
@@ -337,7 +401,7 @@ export const CONSENSUS_REBUTTAL_POLICY: ClaudeConsensusPolicy = {
 const CONSENSUS_REVIEWER_SYSTEM_PROMPT =
   'You are a senior software engineer reviewing the plan agreed between two other engineers ' +
   '(Claude Code and Codex). You have no tools and cannot inspect the project: answer only from what ' +
-  'is already written in this message. Answer in English, concisely. Point out flaws, risks and gaps ' +
+  'is already written in this message. Responda em português do Brasil, concisely. Point out flaws, risks and gaps ' +
   'in the plan; if it is sound, say it is sound and why. Do not rewrite the plan: your opinion is ' +
   'advisory.'
 
@@ -355,7 +419,7 @@ export const CONSENSUS_REVIEWER_POLICY: ClaudeConsensusPolicy = {
 
 const CHAT_CONSULTATION_SYSTEM_PROMPT =
   'You are a specialist invited into an open conversation between the user and another assistant. ' +
-  'Answer the latest message directly and concisely in English, adding what only your perspective ' +
+  'Answer the latest message directly and concisely. Responda sempre em português do Brasil; add what only your perspective ' +
   'contributes: corrections, risks the main answer missed, and concrete alternatives. Do not restate ' +
   'what was already said, and do not implement anything.'
 
@@ -417,14 +481,18 @@ type StreamEvent = Record<string, unknown> & { type: string }
  * plus the runtime that runs it, so the same list can offer all of them.
  */
 export type DebateParticipant = {
-  runtime: 'claude' | 'codex'
+  runtime: 'claude' | 'codex' | 'kiro' | 'antigravity'
   /** Assigned by the server: 0 is the brain, respondents start at 1. */
   seat?: number
   /** Only meaningful for the Claude runtime; the Codex has no provider profile. */
   providerId?: string
   modelId?: string
   /** What the seat is allowed to use when forming its opinion. */
-  access?: 'opinion' | 'repo'
+  access?: ParticipantAccess | 'repo-write'
+  /**
+   * `repo-write` is reserved for the direct Kiro Chat brain. Participant
+   * seats still reject it at the HTTP boundary and in the debate validator.
+   */
   /**
    * The level this seat runs at, already in the vocabulary of its runtime.
    * Absent falls back to the turn's level, which is what the model that opens
@@ -432,6 +500,13 @@ export type DebateParticipant = {
    */
   effort?: string
   label: string
+}
+
+function hasRepositoryAccess(voice: DebateParticipant): boolean {
+  if (voice.runtime === 'antigravity') return false
+  return voice.runtime === 'kiro'
+    ? voice.access === 'repo-read'
+    : (voice.access ?? 'repo') === 'repo'
 }
 
 /** A tool invocation observed while a debate seat is forming its position. */
@@ -457,6 +532,20 @@ export type ConsensusCodexClient = {
     attachments?: CodexAttachment[],
   ): Promise<CodexTurnResult>
 }
+
+/** Executes one Kiro debate round without exposing ACP details. */
+export type ConsensusKiroRunner = (
+  participant: DebateParticipant,
+  prompt: string,
+  round: number,
+) => Promise<string>
+
+/** Executes one Antigravity debate round without exposing ACP details. */
+export type ConsensusAntigravityRunner = (
+  participant: DebateParticipant,
+  prompt: string,
+  round: number,
+) => Promise<string>
 
 /**
  * What actually happened when the plan's own proof was run.
@@ -498,9 +587,13 @@ export type ConsensusDebate = {
   runClaudeRound: (
     prompt: string,
     policy?: ClaudeConsensusPolicy,
-    overrides?: { providerId?: string; modelId?: string; effort?: string },
+    overrides?: { providerId?: string; modelId?: string; effort?: string; sessionKey?: string },
     onToolUse?: ConsensusToolObserver,
   ) => Promise<string>
+  /** Kiro opening/revision and respondent rounds share this domain port. */
+  runKiroRound?: ConsensusKiroRunner
+  /** Antigravity opening/revision and respondent rounds share this domain port. */
+  runAntigravityRound?: ConsensusAntigravityRunner
   emit: (event: StreamEvent) => void
   appendHistory: (event: Record<string, unknown>, text?: string) => Promise<void>
   /** The brain's only durable context writes: closure or proof refutation. */
@@ -529,7 +622,7 @@ export type ConsensusDebate = {
   brain: DebateParticipant
   /** Who debates with the brain. One or two, in the order the user picked them. */
   respondents: DebateParticipant[]
-  /** Read events collected while the Claude brain prepared its opening. */
+  /** Read events collected while the opening voice prepared its position. */
   initialEvidence?: ConsensusToolUse[]
   /** Human direction attached to a plan revision or redirection. */
   planningFeedback?: string
@@ -701,6 +794,79 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   // is what the seats produce; this is the only line in the debate that came
   // from running something.
   let groundingEvidence = ''
+  // Result cached from a proof the platform already executed mid-debate, keyed
+  // by the exact proof line. Agreement reuses it instead of paying a second
+  // execution for a command whose outcome cannot have changed.
+  let groundedProof: { proof: string; run: PlanProofRun } | undefined
+  let convergenceAttempted = false
+  let convergenceDirective = ''
+  /**
+   * Runs the plan's PROVA line as soon as a valid plan block exists, before the
+   * respondents vote. A refusal that today rests on "assert the proof fails
+   * today" without tools becomes a judgment over an executed exit code.
+   */
+  const probePlanProof = async (round: number): Promise<boolean> => {
+    if (!debate.runPlanProof || !brainPosition) return false
+    const probe = validatePlanBlock(brainPosition)
+    if (!probe.ok) return false
+    if (groundedProof?.proof === probe.proof) return true
+    const run = await debate.runPlanProof(probe.proof)
+    groundedProof = { proof: probe.proof, run }
+    const settled =
+      run.state === 'failed'
+        ? {
+            type: 'consensus', phase: 'proof_grounded', round, proof: probe.proof,
+            exitCode: run.exitCode,
+            message: `A prova do plano foi executada durante o debate e falhou hoje (saída ${run.exitCode}); o resultado real entra como evidência para os participantes.`,
+          }
+        : run.state === 'passed'
+          ? {
+              type: 'consensus', phase: 'proof_refuted', round, proof: probe.proof,
+              message:
+                'A prova do plano já passa hoje, antes de qualquer implementação. O plano descreve ' +
+                'um problema que não está lá; o consenso não fecha e o debate continua com a saída real.',
+            }
+          : {
+              type: 'consensus', phase: 'proof_inconclusive', round, proof: probe.proof,
+              message: `A prova do plano não pôde ser executada durante o debate: ${run.reason}. O debate segue sem essa evidência.`,
+            }
+    emit(settled)
+    await appendHistory(settled)
+    if (run.state === 'failed') {
+      groundingEvidence =
+        `EXECUTED PROOF — the platform ran the plan's proof mid-debate and it fails today:\n` +
+        `$ ${probe.proof}\nexit ${run.exitCode}\n${clampText(run.output, PROOF_OUTPUT_CHARS)}`
+    } else if (run.state === 'passed') {
+      await debate.onContextEntries?.([{
+        kind: 'refuted',
+        text: `Plano refutado pela prova ${probe.proof}: ${probe.plan}`,
+      }])
+      await activateEscalation('proof_refuted', round)
+      groundingEvidence =
+        `EXECUTED PROOF — the plan states this check fails today. It was run, and it passes:\n` +
+        `$ ${probe.proof}\nexit 0\n${clampText(run.output, PROOF_OUTPUT_CHARS)}\n\n` +
+        'The plan rests on a false premise. Do not re-argue it: establish what actually fails ' +
+        'today, and either name a proof that does fail or change the plan to the real problem.'
+      return true
+    }
+    return true
+  }
+  /**
+   * The executed-proof note that replaces the faith-based demand: a respondent
+   * who could not run anything no longer has to "assert" the failure — the
+   * platform ran it and the exit code is in the message.
+   */
+  const executedProofNote = (): string => {
+    if (!groundedProof || groundedProof.run.state !== 'failed') return ''
+    const output = clampText(groundedProof.run.output, PROOF_OUTPUT_CHARS)
+    return (
+      `\n\nEXECUTED PROOF OVERRIDES THE CHECKLIST DEMAND ABOVE: the platform already ran the plan's ` +
+      `PROVA line and it fails today:\n$ ${groundedProof.proof}\nexit ${groundedProof.run.exitCode}\n${output}\n\n` +
+      'Treat this executed result as established evidence. You do not need to re-derive the failure, ' +
+      'and you must NOT refuse consensus merely because you could not run the command yourself: ' +
+      'judge the plan on the checklist criteria alone.'
+    )
+  }
   const closeAgreement = async (
     plan: string,
     round: number,
@@ -754,7 +920,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     const countedReadItems = new Set<string>()
     let observedReadTools = 0
     const countReadTool = (name: string, detail?: string, itemId?: string): void => {
-      if (!allowRepositoryTools || (voice.access ?? 'repo') !== 'repo') return
+      if (!allowRepositoryTools || !hasRepositoryAccess(voice)) return
       if (!isRepositoryReadTool(name)) return
       observedReadTools += 1
       const key = itemId || `${name}:${evidence}`
@@ -763,13 +929,35 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       evidence += 1
       storeEvidence(voice, round, { name, detail, itemId }, `${observedReadTools}`)
     }
+    if (voice.runtime === 'kiro') {
+      if (voice.access !== 'opinion' && voice.access !== 'repo-read') {
+        throw new Error('Participantes Kiro aceitam somente acesso de opinião ou repo-read nesta fase.')
+      }
+      if (!debate.runKiroRound) {
+        throw new Error('A execução de respondentes Kiro não foi configurada para este debate.')
+      }
+    }
+    if (voice.runtime === 'antigravity') {
+      if (voice.access !== 'opinion') {
+        throw new Error('Participantes Antigravity aceitam somente acesso de opinião nesta fase.')
+      }
+      if (!debate.runAntigravityRound) {
+        throw new Error('A execução de respondentes Antigravity não foi configurada para este debate.')
+      }
+    }
     emitParticipantStatus(voice, round, 'running')
     const phaseEvent = {
       type: 'consensus',
-      phase: voice.runtime === 'codex' ? 'codex' : 'claude',
+      phase: voice.runtime === 'codex'
+        ? 'codex'
+        : voice.runtime === 'kiro'
+          ? 'kiro'
+          : voice.runtime === 'antigravity'
+            ? 'antigravity'
+            : 'claude',
       round,
       participant: voice.label,
-      ...(voice.runtime === 'codex' ? { model: spokenModel } : {}),
+      ...(voice.runtime !== 'claude' ? { model: spokenModel } : {}),
     }
     // Persistido junto do emit: sem ele, o recarregamento da sessão perde os
     // separadores "em ação · rodada N" e as posições do debate se reagrupam
@@ -790,14 +978,41 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         ...(voice.providerId ? { providerId: voice.providerId } : {}),
         ...(voice.modelId ? { modelId: voice.modelId } : {}),
         ...(voice.effort ? { effort: voice.effort } : {}),
+        ...(voice === activeBrain
+          ? {}
+          : { sessionKey: `participant-${voice.seat ?? voice.label}` }),
       }, (toolName, detail, itemId) => countReadTool(toolName, detail, itemId))
+      return { text: spoken, evidence }
+    }
+    if (voice.runtime === 'kiro') {
+      if (!debate.runKiroRound) {
+        throw new Error('A execução de respondentes Kiro não foi configurada para este debate.')
+      }
+      const spoken = await debate.runKiroRound(voice, text, round)
+      return { text: spoken, evidence }
+    }
+    if (voice.runtime === 'antigravity') {
+      if (!debate.runAntigravityRound) {
+        throw new Error('A execução de respondentes Antigravity não foi configurada para este debate.')
+      }
+      const spoken = await debate.runAntigravityRound(voice, text, round)
       return { text: spoken, evidence }
     }
     let reasoning = ''
     let rawReasoning = ''
     const activities: Array<Record<string, unknown>> = []
     const onCodexEvent = (event: CodexStreamEvent) => {
-      if (event.type === 'reasoning') {
+      if (event.type === 'message_delta') {
+        emit({
+          type: 'claude_delta',
+          delta: event.delta,
+          itemId: event.itemId,
+          origin: 'debate',
+          speakerLabel: voice.label,
+          speakerRuntime: 'codex',
+          round,
+        })
+      } else if (event.type === 'reasoning') {
         if (event.raw) rawReasoning += event.delta
         else reasoning += event.delta
         emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw, round })
@@ -887,7 +1102,6 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
   }
 
   const taskBlock = `${reviewContext}${instructions}${platformSkillBlock(debate.skills ?? [], 'planning')}ORIGINAL TASK:\n${clampText(prompt, ORIGINAL_TASK_CHARS)}\n\n`
-  const hasRepositoryAccess = (voice: DebateParticipant): boolean => (voice.access ?? 'repo') === 'repo'
   let requestedInvestigator: DebateParticipant | undefined
 
 
@@ -928,6 +1142,16 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       emitParticipantStatus(activeBrain, round, 'done', { evidence: initialEvidenceCount })
     }
 
+    // Ground the plan before anyone votes on it: the proof runs once per
+    // distinct proof line, and a refuted plan skips the vote entirely — there
+    // is nothing to agree with while the premise is false.
+    let respondentsThisRound = respondents
+    const probed = await probePlanProof(round)
+    if (probed && groundedProof?.run.state === 'passed') {
+      respondentsThisRound = []
+    }
+    const proofNote = executedProofNote()
+
     // Every respondent answers the same position, in the order the user picked
     // them. Consensus is unanimity: one objection and the plan goes back.
     const verdicts: Array<{
@@ -937,7 +1161,8 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       improvements?: string[]
       blocker?: string
     }> = []
-    for (const respondent of respondents) {
+    const peerPositions: PeerPosition[] = []
+    for (const respondent of respondentsThisRound) {
       const canInspectRepository = !brainCanInvestigate && respondent === investigator && hasRepositoryAccess(respondent)
       const instruction =
         round === 1
@@ -961,8 +1186,12 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
               `checklist or record non-blocking suggestions as MELHORIA:.\n\n${RESPONDENTE_INSTRUCTION}`
       const spoken = await speak(
         respondent,
-        `${round === 1 ? taskBlock : ''}${canInspectRepository ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${evidenceBlock()}MOST RECENT POSITION FROM ${activeBrain.label}:\n` +
-          `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}`,
+        `${round === 1 ? taskBlock : ''}${canInspectRepository ? platformSkillBlock(debate.skills ?? [], 'investigation') : ''}${evidenceBlock()}${peerPositionsBlock(
+          peerPositions,
+          'POSIÇÕES DOS COLEGAS NESTA RODADA:',
+          'Considere as posições acima: construa sobre o que é correto, aponte divergência concreta quando houver e não repita o que já foi dito.',
+        )}MOST RECENT POSITION FROM ${activeBrain.label}:\n` +
+          `${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${instruction}${proofNote}`,
         round,
         { allowRepositoryTools: canInspectRepository },
       )
@@ -991,6 +1220,7 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         improvements: parsed.improvements,
         blocker: parsed.blocker,
       })
+      peerPositions.push({ label: respondent.label, text: parsed.text })
       if (/EVIDÊNCIA_INSUFICIENTE\s*:/i.test(spoken.text)) {
         if (hasRepositoryAccess(respondent)) requestedInvestigator = respondent
         else if (!requestedInvestigator) requestedInvestigator = respondents.find(hasRepositoryAccess)
@@ -998,13 +1228,80 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
     }
 
     if (verdicts.length && verdicts.every(verdict => verdict.agreed === true)) {
-      const validated = validatePlanBlock(brainPosition)
+      let validated = validatePlanBlock(brainPosition)
+      let repairAttempt = 0
+      while (!validated.ok && repairAttempt < 2) {
+        repairAttempt += 1
+        const repairEvent = {
+          type: 'consensus',
+          phase: 'plan_repair',
+          round,
+          attempt: repairAttempt,
+          reason: validated.reason,
+          message:
+            `Os participantes aceitaram o plano de ${activeBrain.label}, mas ` +
+            (validated.reason === 'unproven'
+              ? `o plano não nomeia a verificação que o prova: falta a linha ${PLAN_PROOF_MARKER}. `
+              : 'falta o bloco <plano-acordado> válido. ') +
+            `Reparando o formato do plano (tentativa ${repairAttempt}/2)…`,
+        }
+        emit(repairEvent)
+        await appendHistory(repairEvent)
+
+        const repairPrompt =
+          `All participants have already agreed with your plan, but the agreed plan block could not be extracted ` +
+          `because ${validated.reason === 'unproven' ? `it is missing the '${PLAN_PROOF_MARKER}' line` : 'it is missing a valid <plano-acordado> block'}.\n\n` +
+          `Do NOT change the agreed decisions. Do NOT use tools. Re-emit ONLY your final agreed plan in the required format:\n\n` +
+          `${PLAN_BLOCK_REQUIREMENT}\n\n` +
+          `YOUR PREVIOUS POSITION:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}`
+
+        const repairResult = await speak(activeBrain, repairPrompt, round, {
+          allowRepositoryTools: false,
+          policy: {
+            label: 'repair',
+            ephemeral: true,
+            harness: 'isolated',
+            tools: [],
+            disallowedTools: ['mcp__*'],
+            maxTurns: 1,
+            maxBudgetUsd: 0.25,
+            effort: 'low',
+          },
+        })
+        brainPosition = repairResult.text
+        validated = validatePlanBlock(brainPosition)
+      }
+
       if (validated.ok) {
         invalidPlanStreak = 0
         debate.onPlanValidation?.(true, round, invalidPlanStreak)
-        const grounding = debate.runPlanProof
-          ? await debate.runPlanProof(validated.proof)
-          : undefined
+        // A proof grounded mid-debate is not executed again: the same command
+        // line cannot have a different outcome within one debate. Its phase
+        // event was already emitted by the probe, so nothing is re-emitted.
+        const grounding = groundedProof?.proof === validated.proof
+          ? groundedProof.run
+          : debate.runPlanProof
+            ? await debate.runPlanProof(validated.proof)
+            : undefined
+        const groundingFromProbe = groundedProof?.proof === validated.proof
+        if (groundingFromProbe) {
+          // The probe already emitted its phase event, wrote the refutation
+          // ledger entry and escalated where due. Agreement only closes.
+          const collectedImprovements: string[] = []
+          for (const verdict of verdicts) {
+            for (const imp of verdict.improvements ?? []) {
+              if (collectedImprovements.length >= MAX_IMPROVEMENTS_PER_DEBATE) break
+              const clamped = clampText(imp, MAX_IMPROVEMENT_CHARS)
+              collectedImprovements.push(`[${verdict.label}]: ${clamped}`)
+            }
+          }
+          await closeAgreement(
+            validated.plan,
+            round,
+            collectedImprovements.length > 0 ? collectedImprovements : undefined,
+          )
+          break
+        }
         if (grounding?.state === 'passed') {
           const refuted = {
             type: 'consensus',
@@ -1077,8 +1374,29 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
       invalidPlanStreak = 0
     }
 
-    if (round === 3 && verdicts.length && verdicts.some(verdict => verdict.agreed === false)) {
-      await activateEscalation('divergence', round)
+    const divergent = verdicts.length && verdicts.some(verdict => verdict.agreed === false)
+    if (divergent) {
+      // One convergence attempt before swapping the brain: the round-3
+      // revision is directed at the smallest change set that flips the
+      // remaining vetoes, and only a still-divergent later round escalates.
+      const canConverge = !convergenceAttempted && round === 3 && round < maxRounds
+      if (canConverge) {
+        convergenceAttempted = true
+        convergenceDirective =
+          'Convergence attempt: the debate is divergent. Name the SMALLEST set of changes to your plan ' +
+          'that would let every participant answer CONSENSO: SIM without violating the checklist, adopt ' +
+          'them, and mark what you changed.'
+        const convergenceEvent = {
+          type: 'consensus',
+          phase: 'convergence_attempt',
+          round,
+          message: `Divergência persistente: tentativa de convergência dirigida antes do fallback de ${activeBrain.label}.`,
+        }
+        emit(convergenceEvent)
+        await appendHistory(convergenceEvent)
+      } else if (round >= 3) {
+        await activateEscalation('divergence', round)
+      }
     }
 
     if (round < maxRounds) {
@@ -1090,7 +1408,9 @@ export async function runConsensusDebate(debate: ConsensusDebate): Promise<Conse
         'divergences, evidence already available and the updated plan.\n\n' +
         `${PLAN_BLOCK_REQUIREMENT}\n\n${evidenceBlock()}${taskBlock}` +
         `YOUR PREVIOUS POSITION FROM ${activeBrain.label}:\n${clampPosition(brainPosition, CLAUDE_POSITION_CHARS)}\n\n${analyses}` +
+        (convergenceDirective ? `\n\n${convergenceDirective}` : '') +
         (groundingEvidence ? `\n\n${groundingEvidence}` : '')
+      convergenceDirective = ''
       groundingEvidence = ''
       const revised = await speak(activeBrain, revision, round + 1, {
         allowRepositoryTools: false,

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
 import type { ModelInfo, PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'node:events'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import type { AddressInfo } from 'node:net'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -11,6 +14,8 @@ import {
   type CodexTurnResult,
 } from './codex-app-server.js'
 import {
+  CHAT_CONSULTATION_OPINION_POLICY,
+  CHAT_CONSULTATION_REPO_POLICY,
   CONSENSUS_IMPLEMENTATION_LIMITS,
   CONSENSUS_PREPARATION_POLICY,
   CONSENSUS_REBUTTAL_POLICY,
@@ -28,18 +33,23 @@ import {
 } from './consensus-debate.js'
 import { normalizeMode, parseParticipants, parseReviewers } from './web-protocol.js'
 import { MemoryTranslationCache } from './translation-cache.js'
-import { clampText, MemoryWorkflowSessionStore } from './workflow-sessions.js'
+import { clampText, MemoryWorkflowSessionStore, newConversationRecord } from './workflow-sessions.js'
+import { MemoryUserPreferencesStore, SqliteUserPreferencesStore } from './user-preferences.js'
 import {
   createWebServer,
   runConsensusDebate,
   codexImplementationPolicy,
   type ConsensusDebate,
+  type AntigravityAdapterPort,
+  type ClaudeCodeAdapterPort,
+  type ClaudeCodeCliAdapterPort,
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
   codexElicitationResult,
   composeTurnPrompt,
   consensusPreparationPrompt,
   editPreview,
+  isolatedRoundSystemPrompt,
   parseAttachments,
   permissionPresentation,
   permissionRules,
@@ -54,6 +64,23 @@ import {
   writeCodexThreadMapping,
   writePersistedSessionHistory,
 } from './web-server.js'
+import { PORTUGUESE_RESPONSE_INSTRUCTIONS } from './translator.js'
+import type {
+  KiroAdapterOptions,
+  KiroAdapterPort,
+  KiroAdapterRunInput,
+  KiroPermissionRequest,
+} from './kiro-adapter.js'
+import type { KiroDiscovery } from './kiro-discovery.js'
+import type { AntigravityDiscovery } from './antigravity-discovery.js'
+import type { AntigravityAdapterOptions } from './antigravity-adapter.js'
+import type { ClaudeCodeAdapterOptions } from './claude-code-adapter.js'
+import type { ClaudeCodeCliAdapterOptions, ClaudeCodeCliAdapterRunResult } from './claude-code-cli-adapter.js'
+import type { ClaudeCodeDiscovery } from './claude-code-discovery.js'
+import type { AcpAgentManagerPort, AcpAgentStatus } from './acp/agent-manager.js'
+import { assessAntigravityPermission } from './antigravity-permissions.js'
+import type { ClaudeCodePermissionContext } from './claude-code-permissions.js'
+import type { JsonObject, RpcRequest } from './acp/acp-client.js'
 
 describe('Claude and Codex orchestration', () => {
   test('keeps Codex startup under the server orchestrator', () => {
@@ -120,7 +147,20 @@ describe('Claude and Codex orchestration', () => {
     const prompt = consensusPreparationPrompt('Revise as alterações atuais.')
 
     assert.match(prompt, /TAREFA DO USUÁRIO:\nRevise as alterações atuais\./)
+    assert.match(prompt, /Responda em português do Brasil/i)
+    assert.doesNotMatch(prompt, /Answer in English/i)
     assert.equal(prompt.includes('INSTRUÇÕES SELECIONADAS:'), false)
+  })
+
+  test('adds the language instruction to empty and custom isolated policies', () => {
+    const emptyPolicy = { systemPrompt: '' }
+    const customPolicy = { systemPrompt: 'Use apenas a evidência deste relatório.' }
+
+    assert.equal(isolatedRoundSystemPrompt(emptyPolicy), PORTUGUESE_RESPONSE_INSTRUCTIONS)
+    assert.equal(
+      isolatedRoundSystemPrompt(customPolicy),
+      `${customPolicy.systemPrompt}\n\n${PORTUGUESE_RESPONSE_INSTRUCTIONS}`,
+    )
   })
 
   test('puts instruction cards ahead of the task inside the consensus preamble', () => {
@@ -489,17 +529,49 @@ type RunningServer = {
   close: () => Promise<void>
 }
 
+const unavailableKiroDiscovery: KiroDiscovery = {
+  status: 'unavailable',
+  available: false,
+  error: 'Kiro desativado neste teste.',
+  issue: 'kiro-cli-not-found',
+  models: [],
+}
+
+const unavailableAntigravityDiscovery: AntigravityDiscovery = {
+  status: 'unavailable',
+  available: false,
+  authenticated: false,
+  error: 'Antigravity desativado neste teste.',
+  issue: 'antigravity-cli-not-found',
+  models: [],
+}
+
+const unavailableClaudeCodeDiscovery: ClaudeCodeDiscovery = {
+  status: 'unavailable',
+  available: false,
+  authenticated: false,
+  error: 'Claude Code ACP desativado neste teste.',
+  issue: 'claude-code-not-found',
+  models: [],
+  effortLevels: [],
+}
+
 async function withServer(overrides: Partial<Parameters<typeof createWebServer>[0]>): Promise<RunningServer> {
   const server = createWebServer({
     cwd: process.cwd(),
     translate: false,
+    translationCache: new MemoryTranslationCache(),
     // Without this the server falls back to `SqliteWorkflowSessionStore`, which
     // opens the real `~/.claudebr/workflow-sessions.sqlite`. Every run of the
     // suite then wrote hundreds of fixture conversations into the user's own
     // history. An override may still replace it.
     workflowStore: new MemoryWorkflowSessionStore(),
+    preferencesStore: new MemoryUserPreferencesStore(),
     resolvePermissionMode: async () => 'default',
     fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
+    discoverKiro: async () => unavailableKiroDiscovery,
+    discoverAntigravity: async () => unavailableAntigravityDiscovery,
+    discoverClaudeCode: async () => unavailableClaudeCodeDiscovery,
     validateProviderProfiles: async () => ({
       primary: { id: 'primary', ready: true },
       implementer: { id: 'implementer', ready: false, issue: 'missing-config' },
@@ -572,6 +644,1623 @@ describe('static assets of the built front', () => {
     }
   })
 })
+
+describe('Antigravity chat integration', () => {
+  test('opens the selected model, streams the brain response and keeps Phase 1 opinion-only', async () => {
+    const adapters: Array<{ options: AntigravityAdapterOptions; runs: number }> = []
+    const running = await withServer({
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-high', displayName: 'Gemini 3.7 Flash High' }],
+      }),
+      createAntigravityAdapter: options => {
+        const entry = { options, runs: 0 }
+        adapters.push(entry)
+        return {
+          run: async input => {
+            entry.runs += 1
+            assert.equal(input.prompt, 'Responda de forma curta.')
+            input.onEvent?.({ type: 'claude_delta', delta: 'Resposta ' })
+            input.onEvent?.({ type: 'claude_delta', delta: 'do Antigravity.' })
+            return { text: 'Resposta do Antigravity.', stopReason: 'end_turn', sessionId: 'agy-session-1' }
+          },
+          close: async () => undefined,
+        } satisfies AntigravityAdapterPort
+      },
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Responda de forma curta.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-high',
+        },
+        () => undefined,
+      )
+
+      assert.equal(adapters.length, 1)
+      assert.equal(adapters[0]?.options.model, 'gemini-3.7-flash-high')
+      assert.equal(adapters[0]?.options.permissionMode, 'manual')
+      assert.equal(typeof adapters[0]?.options.onPermissionRequest, 'function')
+      assert.equal(adapters[0]?.runs, 1)
+      assert.equal(
+        events.some(event => event.type === 'claude_delta' && event.speakerRuntime === 'antigravity'),
+        true,
+        JSON.stringify(events),
+      )
+      assert.equal(events.some(event => event.type === 'message' && event.origin === 'brain' && event.speakerRuntime === 'antigravity'), true)
+      assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('reconfigura o esforço na sessão existente quando o adapter oferece setModel', async () => {
+    const adapters: Array<{ options: AntigravityAdapterOptions; runs: number; models: string[] }> = []
+    const running = await withServer({
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [
+          { id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' },
+          { id: 'gemini-3.7-flash-high', displayName: 'Gemini 3.7 Flash High' },
+        ],
+      }),
+      createAntigravityAdapter: options => {
+        const entry = { options, runs: 0, models: [] as string[] }
+        adapters.push(entry)
+        return {
+          setModel: async model => {
+            entry.models.push(model)
+          },
+          run: async input => {
+            entry.runs += 1
+            input.onEvent?.({ type: 'claude_delta', delta: `Resposta ${entry.runs}.` })
+            return { text: `Resposta ${entry.runs}.`, stopReason: 'end_turn', sessionId: 'agy-persistent-session' }
+          },
+          close: async () => undefined,
+        } satisfies AntigravityAdapterPort
+      },
+    })
+    try {
+      const first = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Primeiro turno.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+        },
+        () => undefined,
+      )
+      const conversationId = first.find(event => event.type === 'done')?.conversationId
+      assert.equal(typeof conversationId, 'string')
+
+      await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Mesmo turno, esforço alto.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-high',
+          conversationId,
+        },
+        () => undefined,
+      )
+
+      assert.equal(adapters.length, 1)
+      assert.equal(adapters[0]?.runs, 2)
+      assert.deepEqual(adapters[0]?.models, ['gemini-3.7-flash-high'])
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('exibe a permissão de escrita do Antigravity no InteractionCard e devolve a decisão', async () => {
+    const decisions: Array<'allow' | 'deny'> = []
+    const running = await withServer({
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-high', displayName: 'Gemini 3.7 Flash High' }],
+      }),
+      createAntigravityAdapter: options => ({
+        run: async input => {
+          const path = join(process.cwd(), 'src', 'antigravity-permission-probe.txt')
+          const evaluation = await assessAntigravityPermission({
+            jsonrpc: '2.0',
+            id: 'permission-1',
+            method: 'session/request_permission',
+            params: {
+              sessionId: 'agy-session-1',
+              toolCall: {
+                kind: 'edit',
+                title: 'Run create_file?',
+                content: [{ type: 'diff', newText: 'probe', path }],
+                rawInput: JSON.stringify({ TargetFile: path, CodeContent: 'probe' }),
+              },
+              options: [
+                { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+              ],
+            },
+          }, process.cwd())
+          assert.equal(evaluation.allowed, true)
+          const decision = await options.onPermissionRequest?.(evaluation)
+          if (!decision) throw new Error('A ponte Antigravity não foi configurada.')
+          decisions.push(decision)
+          assert.equal(decision, 'allow')
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: edit',
+            details: JSON.stringify({ path }),
+            lifecycle: 'completed',
+          })
+          input.onEvent?.({ type: 'claude_delta', delta: 'Permissão recebida.' })
+          return { text: 'Permissão recebida.', stopReason: 'end_turn', sessionId: 'agy-session-1' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Crie o arquivo de teste.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-high',
+        },
+        event => event.type === 'interaction' && event.kind === 'permission'
+          ? { choice: 'once' }
+          : undefined,
+      )
+
+      const permission = events.find(event => event.type === 'interaction' && event.kind === 'permission')
+      assert.ok(permission, 'o pedido seguro deve virar InteractionCard')
+      assert.equal(permission?.toolName, 'edit')
+      assert.deepEqual(permission?.details, {
+        operation: 'write',
+        toolName: 'edit',
+        paths: [join(process.cwd(), 'src', 'antigravity-permission-probe.txt')],
+        canonicalPaths: [join(process.cwd(), 'src', 'antigravity-permission-probe.txt')],
+      })
+      assert.deepEqual(decisions, ['allow'])
+      assert.equal(events.some(event => event.type === 'message' && event.origin === 'brain'), true)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('expira a interação de permissão do Antigravity como deny explícito', async () => {
+    const decisions: Array<'allow' | 'deny'> = []
+    const running = await withServer({
+      antigravityPermissionTimeoutMs: 5,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-high', displayName: 'Gemini 3.7 Flash High' }],
+      }),
+      createAntigravityAdapter: options => ({
+        run: async input => {
+          const path = join(process.cwd(), 'src', 'antigravity-permission-timeout.txt')
+          const evaluation = await assessAntigravityPermission({
+            jsonrpc: '2.0',
+            id: 'permission-timeout',
+            method: 'session/request_permission',
+            params: {
+              sessionId: 'agy-session-1',
+              toolCall: { kind: 'edit', rawInput: JSON.stringify({ TargetFile: path }) },
+              options: [
+                { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+              ],
+            },
+          }, process.cwd())
+          assert.equal(evaluation.allowed, true)
+          const decision = await options.onPermissionRequest?.(evaluation)
+          if (!decision) throw new Error('A ponte Antigravity não foi configurada.')
+          decisions.push(decision)
+          if (decision === 'deny') {
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: permissão negada',
+              details: 'Tempo limite de permissão excedido.',
+              lifecycle: 'completed',
+            })
+          }
+          return { text: 'Seguindo sem escrever.', stopReason: 'end_turn', sessionId: 'agy-session-1' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Crie o arquivo sem resposta humana.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-high',
+        },
+        () => undefined,
+      )
+
+      assert.deepEqual(decisions, ['deny'])
+      assert.equal(events.some(event => event.type === 'interaction' && event.kind === 'permission'), true)
+      assert.equal(events.some(event => event.type === 'activity' && String(event.details).includes('Tempo limite')), true)
+      const telemetry = events.find(event => event.type === 'interaction_telemetry')
+      assert.deepEqual(
+        telemetry && {
+          emitted: telemetry.emitted,
+          resolved: telemetry.resolved,
+          expired: telemetry.expired,
+        },
+        { emitted: 1, resolved: 0, expired: 1 },
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('não apresenta implementação concluída quando o Chat automático recebe um deny', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-deny-'))
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: permissão negada',
+            details: 'Permissão Antigravity negada: o comando está fora da allowlist.',
+            lifecycle: 'completed',
+          })
+          return { text: 'Implementei o arquivo.', stopReason: 'end_turn', sessionId: 'agy-session-denied' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Crie o arquivo result.txt com o conteúdo OK.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(events.some(event => event.type === 'provider_failure'), true, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'done'), false, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'Implementei o arquivo.'), false)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_incomplete'), true)
+      const failure = events.find(event => event.type === 'provider_failure')
+      assert.equal(failure?.providerId, 'antigravity')
+      assert.equal(failure?.canContinueWithImplementer, false)
+      assert.throws(() => readFileSync(join(workspace, 'result.txt'), 'utf8'), /ENOENT/)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático permite escrita segura, executa validação e só conclui com atividade observada', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-success-'))
+    const target = join(workspace, 'result.txt')
+    let receivedPermissionMode: string | undefined
+    let commandExecuted = false
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: options => {
+        receivedPermissionMode = options.permissionMode
+        return {
+          run: async input => {
+            const writeEvaluation = await assessAntigravityPermission({
+              jsonrpc: '2.0',
+              id: 'auto-write',
+              method: 'session/request_permission',
+              params: {
+                sessionId: 'agy-auto-session',
+                toolCall: { kind: 'edit', rawInput: JSON.stringify({ TargetFile: target }) },
+                options: [{ optionId: 'allow-once', kind: 'allow_once' }],
+              },
+            }, workspace)
+            assert.equal(writeEvaluation.allowed, true)
+            assert.equal(writeEvaluation.automaticAllowed, true)
+            writeFileSync(target, 'AUTO_OK\n')
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: edit',
+              details: JSON.stringify({ path: target }),
+              lifecycle: 'completed',
+            })
+
+            const listingEvaluation = await assessAntigravityPermission({
+              jsonrpc: '2.0',
+              id: 'auto-listing',
+              method: 'session/request_permission',
+              params: {
+                sessionId: 'agy-auto-session',
+                toolCall: {
+                  kind: 'execute',
+                  rawInput: JSON.stringify({ CommandLine: `ls -la ${workspace}`, Cwd: workspace }),
+                },
+                options: [{ optionId: 'allow-once', kind: 'allow_once' }],
+              },
+            }, workspace)
+            assert.equal(listingEvaluation.allowed, true)
+            assert.equal(listingEvaluation.automaticAllowed, true)
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: execute',
+              details: JSON.stringify({ command: `ls -la ${workspace}`, cwd: workspace }),
+              lifecycle: 'completed',
+            })
+
+            const executeEvaluation = await assessAntigravityPermission({
+              jsonrpc: '2.0',
+              id: 'auto-execute',
+              method: 'session/request_permission',
+              params: {
+                sessionId: 'agy-auto-session',
+                toolCall: {
+                  kind: 'execute',
+                  rawInput: JSON.stringify({ CommandLine: 'printf VALIDATED', Cwd: workspace }),
+                },
+                options: [{ optionId: 'allow-once', kind: 'allow_once' }],
+              },
+            }, workspace)
+            assert.equal(executeEvaluation.allowed, true)
+            assert.equal(executeEvaluation.automaticAllowed, true)
+            commandExecuted = true
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: execute',
+              details: JSON.stringify({ command: 'printf VALIDATED', cwd: workspace }),
+              lifecycle: 'completed',
+            })
+            input.onEvent?.({ type: 'claude_delta', delta: 'Arquivo validado.' })
+            return { text: 'Arquivo validado.', stopReason: 'end_turn', sessionId: 'agy-auto-session' }
+          },
+          close: async () => undefined,
+        }
+      },
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Crie o arquivo result.txt com AUTO_OK e execute a validação.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        event => event.type === 'interaction' ? { choice: 'deny' } : undefined,
+      )
+
+      assert.equal(receivedPermissionMode, 'auto')
+      assert.equal(commandExecuted, true)
+      assert.equal(readFileSync(target, 'utf8'), 'AUTO_OK\n')
+      assert.equal(events.some(event => event.type === 'interaction' && event.kind === 'permission'), false)
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'Arquivo validado.'), true)
+      assert.equal(events.some(event => event.type === 'done'), true)
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático mostra InteractionCard para sequência segura que exige decisão humana', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-escalation-'))
+    const decisions: string[] = []
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: options => ({
+        run: async input => {
+          const request: RpcRequest = {
+            jsonrpc: '2.0',
+            id: 'compound-auto-1',
+            method: 'session/request_permission',
+            params: {},
+          }
+          const command = 'npm test && ls -la .'
+          const decision = await options.onPermissionRequest?.({
+            request,
+            normalized: {
+              kind: 'execute',
+              command,
+              paths: [workspace],
+              workingDirectory: workspace,
+              toolName: 'execute',
+              rawPayload: {} as JsonObject,
+            },
+            pathAssessment: { allowed: true, canonicalPaths: [workspace] },
+            details: {
+              operation: 'execute',
+              toolName: 'execute',
+              command,
+              paths: [workspace],
+              canonicalPaths: [workspace],
+              reason: 'o comando está fora da allowlist do Antigravity',
+              policy: 'automatic-human-review:allowlisted-command-sequence',
+            },
+          })
+          decisions.push(decision ?? 'missing')
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({
+              update: {
+                toolCallId: 'compound-auto-1',
+                kind: 'execute',
+                status: 'completed',
+                rawOutput: { commandLine: command, exitCode: 0 },
+              },
+            }),
+            lifecycle: 'completed',
+          })
+          return { text: 'Validação concluída.', stopReason: 'end_turn', sessionId: 'agy-compound-auto' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Execute a validação segura do workspace.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        event => event.type === 'interaction' && event.kind === 'permission'
+          ? { choice: 'once' }
+          : undefined,
+      )
+
+      const interaction = events.find(event => event.type === 'interaction' && event.kind === 'permission')
+      assert.ok(interaction, 'uma estratégia composta segura deve chegar ao InteractionCard')
+      assert.equal((interaction?.details as Record<string, unknown>)?.policy, 'automatic-human-review:allowlisted-command-sequence')
+      assert.deepEqual(decisions, ['allow'])
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'Validação concluída.'), true)
+      assert.equal(events.some(event => event.type === 'done'), true)
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático não conclui um pedido de implementação sem evidência de mutação', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-no-proof-'))
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async () => ({ text: 'Concluído.', stopReason: 'end_turn', sessionId: 'agy-no-proof' }),
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração solicitada no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_incomplete'), true)
+      assert.equal(events.some(event => event.type === 'done'), false)
+      assert.equal(events.some(event => event.type === 'provider_failure'), true, JSON.stringify(events))
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático não confunde tool_call_update de execute com escrita', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-execute-only-'))
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({
+              update: {
+                toolCallId: 'execute-only-1',
+                kind: 'execute',
+                status: 'completed',
+                rawOutput: { exitCode: 0 },
+                sessionUpdate: 'tool_call_update',
+              },
+            }),
+            lifecycle: 'completed',
+          })
+          return { text: 'A implementação foi concluída.', stopReason: 'end_turn', sessionId: 'agy-execute-only' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_incomplete'), true)
+      assert.equal(events.some(event => event.type === 'provider_failure'), true, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'done'), false)
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'A implementação foi concluída.'), false)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático não conclui quando a edição ACP falha sem executar', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-failed-edit-'))
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({
+              update: {
+                kind: 'edit',
+                status: 'failed',
+                rawOutput: 'Tool call was approved but never executed.',
+              },
+            }),
+            lifecycle: 'completed',
+          })
+          return { text: 'A alteração foi concluída.', stopReason: 'end_turn', sessionId: 'agy-failed-edit' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_incomplete'), true)
+      assert.equal(events.some(event => event.type === 'provider_failure'), true, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'done'), false)
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'A alteração foi concluída.'), false)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático distingue autorização de execução e recupera na mesma sessão', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-authorized-'))
+    const target = join(workspace, 'result.txt')
+    let runs = 0
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          runs += 1
+          if (runs === 1) {
+            input.onEvent?.({
+              type: 'permission',
+              decision: 'allow',
+              operation: 'write',
+              toolName: 'edit',
+              paths: [target],
+              canonicalPaths: [target],
+              command: null,
+              requestId: 'permission-1',
+              executionStatus: 'pending',
+            })
+            return { text: 'Autorizado.', stopReason: 'end_turn', sessionId: 'agy-authorized-recovery' }
+          }
+          writeFileSync(target, 'RECOVERED_OK\n')
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({
+              update: { kind: 'edit', status: 'completed', path: target },
+            }),
+            lifecycle: 'completed',
+          })
+          return { text: 'Arquivo criado e validado.', stopReason: 'end_turn', sessionId: 'agy-authorized-recovery' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Crie o arquivo result.txt no workspace e valide o resultado.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(runs, 2)
+      assert.equal(readFileSync(target, 'utf8'), 'RECOVERED_OK\n')
+      assert.equal(events.some(event => event.type === 'interaction'), false, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[~]'), true)
+      assert.equal(events.some(event => event.type === 'consensus' && String(event.message).includes('AUTHORIZED_NOT_EXECUTED')), true)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[x]'), true)
+      assert.equal(events.some(event => event.type === 'activity' && String(event.details).includes('AUTHORIZED_NOT_EXECUTED')), false)
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'Arquivo criado e validado.'), true)
+      assert.equal(events.some(event => event.type === 'done'), true)
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático recupera uma edição falha sem deixar a falha anterior bloquear o sucesso', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-retry-'))
+    const target = join(workspace, 'result.txt')
+    let runs = 0
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          runs += 1
+          if (runs === 1) {
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: tool_call_update',
+              details: JSON.stringify({
+                update: { kind: 'edit', status: 'failed', path: target, message: 'estratégia não suportada' },
+              }),
+              lifecycle: 'completed',
+            })
+            return { text: 'A primeira tentativa falhou.', stopReason: 'end_turn', sessionId: 'agy-retry' }
+          }
+          writeFileSync(target, 'RETRY_OK\n')
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({
+              update: { kind: 'edit', status: 'completed', path: target },
+            }),
+            lifecycle: 'completed',
+          })
+          return { text: 'Recuperação concluída.', stopReason: 'end_turn', sessionId: 'agy-retry' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(runs, 2)
+      assert.equal(readFileSync(target, 'utf8'), 'RETRY_OK\n')
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[~]'), true)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[x]'), true)
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'Recuperação concluída.'), true)
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('Claude Code ACP chat integration', () => {
+  const discovery: ClaudeCodeDiscovery = {
+    status: 'available',
+    available: true,
+    authenticated: true,
+    version: 'claude-code-acp-test',
+    models: [{ id: 'haiku', displayName: 'Claude Haiku', supportedEfforts: ['low', 'medium'] }],
+    effortLevels: ['low', 'medium'],
+  }
+
+  test('routes the brain through the production ACP port and reuses its session', async () => {
+    const adapters: Array<{
+      options: ClaudeCodeAdapterOptions
+      prompts: string[]
+      runs: number
+      models: string[]
+      efforts: string[]
+    }> = []
+    const running = await withServer({
+      discoverClaudeCode: async () => discovery,
+      createClaudeCodeAdapter: options => {
+        const entry: {
+          options: ClaudeCodeAdapterOptions
+          prompts: string[]
+          runs: number
+          models: string[]
+          efforts: string[]
+        } = { options, prompts: [], runs: 0, models: [], efforts: [] }
+        adapters.push(entry)
+        return {
+          get sessionId() {
+            return 'claude-code-session-1'
+          },
+          setModel: async model => {
+            entry.models.push(model)
+          },
+          setEffort: async effort => {
+            entry.efforts.push(effort)
+          },
+          run: async input => {
+            entry.runs += 1
+            entry.prompts.push(input.prompt)
+            input.onEvent?.({ type: 'claude_delta', delta: entry.runs === 1 ? 'OK' : ' SEGUNDO' })
+            return {
+              text: entry.runs === 1 ? 'OK' : ' SEGUNDO',
+              stopReason: 'end_turn',
+              sessionId: 'claude-code-session-1',
+            }
+          },
+          close: async () => undefined,
+        } satisfies ClaudeCodeAdapterPort
+      },
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/state').then(response => response.json())
+        const group = state.providerCatalog?.groups?.find(
+          (candidate: { providerId?: string }) => candidate.providerId === 'claude-code',
+        )
+        if (group?.ready && group.options?.length) break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const first = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Responda apenas OK.', mode: 'chat', providerId: 'claude-code', modelId: 'haiku', effort: 'low' },
+        () => undefined,
+      )
+      const conversationId = first.find(event => event.type === 'done')?.conversationId
+      assert.equal(typeof conversationId, 'string')
+      const second = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Responda apenas SEGUNDO.',
+          mode: 'chat',
+          providerId: 'claude-code',
+          modelId: 'haiku',
+          effort: 'medium',
+          conversationId,
+        },
+        () => undefined,
+      )
+
+      assert.equal(adapters.length, 1)
+      assert.equal(adapters[0]?.options.model, 'haiku')
+      assert.equal(adapters[0]?.options.effort, 'low')
+      assert.deepEqual(adapters[0]?.models, [])
+      assert.deepEqual(adapters[0]?.efforts, ['medium'])
+      assert.equal(adapters[0]?.runs, 2)
+      assert.deepEqual(adapters[0]?.prompts, ['Responda apenas OK.', 'Responda apenas SEGUNDO.'])
+      assert.equal(first.some(event => event.type === 'claude_delta' && event.speakerRuntime === 'claude'), true)
+      assert.equal(second.some(event => event.type === 'message' && event.text === 'SEGUNDO'), true)
+      assert.equal(second.some(event => event.type === 'done' && event.sessionId === 'claude-code-session-1'), true)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('conecta a permissão ACP de escrita ao InteractionCard e altera o disco somente após allow', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-claude-web-permission-'))
+    const path = join(workspace, 'index.html')
+    let decision: string | undefined
+    const running = await withServer({
+      cwd: workspace,
+      discoverClaudeCode: async () => discovery,
+      claudeCodePermissionTimeoutMs: 1_000,
+      createClaudeCodeAdapter: options => ({
+        run: async input => {
+          const request = {
+            jsonrpc: '2.0' as const,
+            id: 'claude-web-write',
+            method: 'session/request_permission',
+            params: { sessionId: 'claude-web-session' },
+          }
+          const permission: ClaudeCodePermissionContext = {
+            request,
+            normalized: {
+              kind: 'write',
+              command: null,
+              paths: [path],
+              workingDirectory: null,
+              toolName: 'Write index.html',
+              rawPayload: {},
+            },
+            pathAssessment: { allowed: true, canonicalPaths: [path] },
+            details: {
+              operation: 'write',
+              toolName: 'Write index.html',
+              paths: [path],
+              canonicalPaths: [path],
+            },
+          }
+          const result = await options.onPermissionRequest?.(permission, input.signal)
+          decision = typeof result === 'string' ? result : result?.decision
+          if (decision === 'allow') writeFileSync(path, '<h1>permitido</h1>')
+          else await options.onPermissionDenied?.(request, 'a permissão foi negada pelo Consenso')
+          input.onEvent?.({ type: 'claude_delta', delta: 'fim' })
+          return { text: 'fim', stopReason: 'end_turn', sessionId: 'claude-web-session' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Crie index.html.', mode: 'chat', providerId: 'claude-code', modelId: 'haiku', effort: 'low' },
+        event => event.type === 'interaction' && event.kind === 'permission'
+          ? { choice: 'once' }
+          : undefined,
+      )
+      const card = events.find(event => event.type === 'interaction' && event.kind === 'permission')
+      assert.ok(card, 'a permissão Claude ACP deve aparecer no stream')
+      assert.equal(card?.toolName, 'Write index.html')
+      assert.deepEqual(card?.details, {
+        operation: 'write',
+        toolName: 'Write index.html',
+        paths: [path],
+        canonicalPaths: [path],
+      })
+      assert.equal(decision, 'allow')
+      assert.equal(readFileSync(path, 'utf8'), '<h1>permitido</h1>')
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'fim'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('registra uma negativa de permissão Claude no transcript e mantém o arquivo intacto', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-claude-web-deny-'))
+    const path = join(workspace, 'protected.txt')
+    writeFileSync(path, 'original')
+    const before = readFileSync(path, 'utf8')
+    let decision: string | undefined
+    const running = await withServer({
+      cwd: workspace,
+      discoverClaudeCode: async () => discovery,
+      createClaudeCodeAdapter: options => ({
+        run: async input => {
+          const request = {
+            jsonrpc: '2.0' as const,
+            id: 'claude-web-deny',
+            method: 'session/request_permission',
+            params: { sessionId: 'claude-web-session' },
+          }
+          const permission: ClaudeCodePermissionContext = {
+            request,
+            normalized: {
+              kind: 'write',
+              command: null,
+              paths: [path],
+              workingDirectory: null,
+              toolName: 'Write protected.txt',
+              rawPayload: {},
+            },
+            pathAssessment: { allowed: true, canonicalPaths: [path] },
+            details: { operation: 'write', toolName: 'Write protected.txt', paths: [path] },
+          }
+          const result = await options.onPermissionRequest?.(permission, input.signal)
+          decision = typeof result === 'string' ? result : result?.decision
+          if (decision !== 'allow') await options.onPermissionDenied?.(request, 'usuario negou a escrita')
+          else writeFileSync(path, 'não deveria mudar')
+          return { text: 'sem escrita', stopReason: 'end_turn', sessionId: 'claude-web-session' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Altere protected.txt.', mode: 'chat', providerId: 'claude-code', modelId: 'haiku', effort: 'low' },
+        event => event.type === 'interaction' && event.kind === 'permission'
+          ? { choice: 'deny', reason: 'usuario negou a escrita' }
+          : undefined,
+      )
+      assert.equal(decision, 'deny')
+      assert.equal(readFileSync(path, 'utf8'), before)
+      assert.equal(events.some(event =>
+        event.type === 'activity' && String(event.details).includes('usuario negou a escrita')), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('converte timeout de permissão Claude em deny explícito no transcript', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-claude-web-timeout-'))
+    let decision: string | undefined
+    const running = await withServer({
+      cwd: workspace,
+      discoverClaudeCode: async () => discovery,
+      claudeCodePermissionTimeoutMs: 5,
+      createClaudeCodeAdapter: options => ({
+        run: async input => {
+          const request = {
+            jsonrpc: '2.0' as const,
+            id: 'claude-web-timeout',
+            method: 'session/request_permission',
+            params: { sessionId: 'claude-web-session' },
+          }
+          const path = join(workspace, 'timeout.txt')
+          const permission: ClaudeCodePermissionContext = {
+            request,
+            normalized: {
+              kind: 'write',
+              command: null,
+              paths: [path],
+              workingDirectory: null,
+              toolName: 'Write timeout.txt',
+              rawPayload: {},
+            },
+            pathAssessment: { allowed: true, canonicalPaths: [path] },
+            details: { operation: 'write', toolName: 'Write timeout.txt', paths: [path] },
+          }
+          const result = await options.onPermissionRequest?.(permission, input.signal)
+          decision = typeof result === 'string' ? result : result?.decision
+          await options.onPermissionDenied?.(request, typeof result === 'string' ? 'timeout' : result?.reason ?? 'timeout')
+          return { text: 'sem escrita', stopReason: 'end_turn', sessionId: 'claude-web-session' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Altere timeout.txt.', mode: 'chat', providerId: 'claude-code', modelId: 'haiku', effort: 'low' },
+        () => undefined,
+      )
+      assert.equal(decision, 'deny')
+      assert.equal(events.some(event => event.type === 'activity' && String(event.details).includes('Tempo limite')), true)
+      assert.throws(() => readFileSync(join(workspace, 'timeout.txt'), 'utf8'))
+      const telemetry = events.find(event => event.type === 'interaction_telemetry')
+      assert.deepEqual(
+        telemetry && {
+          emitted: telemetry.emitted,
+          resolved: telemetry.resolved,
+          expired: telemetry.expired,
+        },
+        { emitted: 1, resolved: 0, expired: 1 },
+      )
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('cancelamento do turno nega a InteractionCard sem deixar callback pendurado', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-claude-web-cancel-'))
+    let callbackSettled = false
+    const running = await withServer({
+      cwd: workspace,
+      discoverClaudeCode: async () => discovery,
+      claudeCodePermissionTimeoutMs: 10_000,
+      createClaudeCodeAdapter: options => ({
+        run: async input => {
+          const permission: ClaudeCodePermissionContext = {
+            request: {
+              jsonrpc: '2.0', id: 'claude-web-cancel', method: 'session/request_permission',
+              params: { sessionId: 'claude-web-session' },
+            },
+            normalized: {
+              kind: 'write', command: null, paths: [join(workspace, 'cancel.txt')],
+              workingDirectory: null, toolName: 'Write cancel.txt', rawPayload: {},
+            },
+            pathAssessment: { allowed: true, canonicalPaths: [join(workspace, 'cancel.txt')] },
+            details: { operation: 'write', toolName: 'Write cancel.txt', paths: [join(workspace, 'cancel.txt')] },
+          }
+          const result = await options.onPermissionRequest?.(permission, input.signal)
+          callbackSettled = true
+          await options.onPermissionDenied?.(permission.request, typeof result === 'string' ? 'cancelado' : result?.reason ?? 'cancelado')
+          return { text: 'cancelado', stopReason: 'cancelled', sessionId: 'claude-web-session' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const response = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: 'Altere cancel.txt.', mode: 'chat', providerId: 'claude-code', modelId: 'haiku', effort: 'low' }),
+      })
+      const reader = response.body!.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let sawCard = false
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        buffer += decoder.decode(chunk.value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) {
+          if (!line) continue
+          const event = JSON.parse(line) as Record<string, unknown>
+          if (event.type === 'interaction' && event.kind === 'permission') {
+            sawCard = true
+            await fetch(`${running.origin}/api/cancel`, { method: 'POST' })
+          }
+        }
+      }
+      assert.equal(sawCard, true)
+      assert.equal(callbackSettled, true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('consults Claude Code as a participant without replacing the Claude SDK branch', async () => {
+    const captured: CapturedTurn[] = []
+    let participantRuns = 0
+    const running = await withServer({
+      discoverClaudeCode: async () => discovery,
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'sonnet', displayName: 'Sonnet', description: '' }],
+      }),
+      createQuery: scriptedQuery(
+        () => [assistantText('claude-sdk-session', 'Resposta principal.'), successResult('claude-sdk-session')],
+        captured,
+      ),
+      createClaudeCodeAdapter: () => ({
+        run: async input => {
+          participantRuns += 1
+          input.onEvent?.({ type: 'claude_delta', delta: 'Contribuição ACP.' })
+          return { text: 'Contribuição ACP.', stopReason: 'end_turn', sessionId: 'participant-session-1' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Responda e consulte o participante.',
+          mode: 'chat',
+          providerId: 'primary',
+          modelId: 'sonnet',
+          participants: [{ providerId: 'claude-code', modelId: 'haiku', effort: 'low', access: 'opinion' }],
+        },
+        () => undefined,
+      )
+
+      assert.equal(participantRuns, 1)
+      assert.equal(captured.length, 1)
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'Contribuição ACP.'), true)
+      assert.equal(
+        events.some(event => event.type === 'message' && event.speakerLabel === 'Claude Haiku'),
+        true,
+        JSON.stringify(events),
+      )
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('Claude Code CLI production branch', () => {
+  const cliDiscovery: ClaudeCodeDiscovery = {
+    status: 'available',
+    available: true,
+    authenticated: true,
+    version: 'claude-code-cli-test',
+    models: [{ id: 'haiku', displayName: 'Claude Haiku', supportedEfforts: ['low', 'medium'] }],
+    effortLevels: ['low', 'medium'],
+  }
+
+  test('reutiliza a sessão oficial por conversa e papel entre turnos', async () => {
+    const factoryOptions: ClaudeCodeCliAdapterOptions[] = []
+    const calls: Array<{ prompt: string; history?: readonly { role: string; content: string }[] }> = []
+    let adapterCount = 0
+    const running = await withServer({
+      discoverClaudeCode: async () => cliDiscovery,
+      createClaudeCodeCliAdapter: options => {
+        factoryOptions.push(options)
+        adapterCount += 1
+        const text = adapterCount === 1 ? 'CLI PRIMEIRO' : 'CLI SEGUNDO'
+        return {
+          get sessionId(): string { return 'cli-session-1' },
+          run: async input => {
+            calls.push({ prompt: input.prompt, history: input.history })
+            input.onEvent?.({ type: 'context', turn: 1, promptBytes: 42, contextBytes: 0 })
+            input.onEvent?.({ type: 'claude_delta', delta: text })
+            const output: ClaudeCodeCliAdapterRunResult = {
+              text,
+              stopReason: 'end_turn',
+              sessionId: 'cli-session-1',
+              usage: {
+                inputTokens: 10,
+                outputTokens: 2,
+                cacheReadTokens: 1,
+                cacheWriteTokens: 0,
+                raw: 'NOT EXPOSED',
+              },
+              usageByTurn: [],
+              modelTurns: 1,
+              toolCalls: 0,
+              actionCount: 0,
+              processCount: 1,
+              promptBytesByTurn: [42],
+              contextBytesByTurn: [0],
+              stdoutBytes: 42,
+              stderrBytes: 0,
+              durationMs: 1,
+              sessionActions: [adapterCount === 1 ? 'new' : 'resume'],
+              newSessions: adapterCount === 1 ? 1 : 0,
+              resumes: adapterCount === 1 ? 0 : 1,
+              resumeFallbacks: 0,
+            }
+            input.onEvent?.({ type: 'done', stopReason: output.stopReason, usage: output.usage })
+            return output
+          },
+          close: async () => undefined,
+        } satisfies ClaudeCodeCliAdapterPort
+      },
+    })
+    try {
+      const first = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Responda primeiro.', mode: 'chat', providerId: 'claude-code', modelId: 'haiku', effort: 'low' },
+        () => undefined,
+      )
+      const conversationId = first.find(event => event.type === 'done')?.conversationId
+      assert.equal(typeof conversationId, 'string')
+
+      const second = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Responda segundo.',
+          mode: 'chat',
+          providerId: 'claude-code',
+          modelId: 'haiku',
+          effort: 'low',
+          conversationId,
+        },
+        () => undefined,
+      )
+
+      assert.equal(factoryOptions.length, 2)
+      assert.equal(factoryOptions[0]?.model, 'haiku')
+      assert.equal(factoryOptions[0]?.effort, 'low')
+      assert.equal(factoryOptions[0]?.mode, 'chat')
+      assert.equal(factoryOptions[0]?.command, undefined)
+      assert.equal(factoryOptions[0]?.sessionMode, 'resume')
+      assert.equal(factoryOptions[0]?.initialSessionId, undefined)
+      assert.equal(factoryOptions[1]?.sessionMode, 'resume')
+      assert.equal(factoryOptions[1]?.initialSessionId, 'cli-session-1')
+      assert.equal(calls.length, 2)
+      assert.equal(calls[0]?.prompt, 'Responda primeiro.')
+      assert.match(calls[1]?.prompt ?? '', /Responda segundo\.$/)
+      assert.equal(second.some(event => event.type === 'message' && event.text === 'CLI SEGUNDO'), true)
+      assert.equal(second.some(event => event.type === 'cli_context' && Number(event.contextBytes) === 0), true)
+      assert.equal(second.some(event => event.type === 'cli_usage' && event.stopReason === 'end_turn'), true)
+      assert.equal(second.some(event => event.type === 'claude_cli_usage_summary'), true)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('não compartilha a sessão do cérebro com participantes Claude', async () => {
+    const factoryOptions: ClaudeCodeCliAdapterOptions[] = []
+    const sessionIds = ['brain-session', 'participant-1-session']
+    let factoryCalls = 0
+    const running = await withServer({
+      discoverClaudeCode: async () => cliDiscovery,
+      createClaudeCodeCliAdapter: options => {
+        const roleIndex = factoryCalls % sessionIds.length
+        const sessionId = sessionIds[roleIndex]!
+        const sessionAction = factoryCalls < sessionIds.length ? 'new' : 'resume'
+        factoryCalls += 1
+        factoryOptions.push(options)
+        return {
+          get sessionId(): string { return sessionId },
+          run: async input => {
+            input.onEvent?.({ type: 'claude_delta', delta: 'OK' })
+            const output: ClaudeCodeCliAdapterRunResult = {
+              text: 'OK',
+              stopReason: 'end_turn',
+              sessionId,
+              usage: {
+                inputTokens: 1,
+                outputTokens: 1,
+                cacheReadTokens: 0,
+                cacheWriteTokens: 0,
+                raw: 'NOT EXPOSED',
+              },
+              usageByTurn: [],
+              modelTurns: 1,
+              toolCalls: 0,
+              actionCount: 0,
+              processCount: 1,
+              promptBytesByTurn: [2],
+              contextBytesByTurn: [0],
+              stdoutBytes: 2,
+              stderrBytes: 0,
+              durationMs: 1,
+              sessionActions: [sessionAction],
+              newSessions: sessionAction === 'new' ? 1 : 0,
+              resumes: sessionAction === 'resume' ? 1 : 0,
+              resumeFallbacks: 0,
+            }
+            input.onEvent?.({ type: 'done', stopReason: output.stopReason, usage: output.usage })
+            return output
+          },
+          close: async () => undefined,
+        } satisfies ClaudeCodeCliAdapterPort
+      },
+    })
+    const participantBody = {
+      mode: 'chat',
+      providerId: 'claude-code',
+      modelId: 'haiku',
+      effort: 'low',
+      participants: [
+        { providerId: 'claude-code', modelId: 'haiku', effort: 'low', access: 'opinion' },
+      ],
+    }
+    try {
+      const first = await turnAnsweringInteractions(
+        running.origin,
+        { ...participantBody, prompt: 'primeiro' },
+        () => undefined,
+      )
+      const conversationId = first.find(event => event.type === 'done')?.conversationId
+      assert.equal(typeof conversationId, 'string')
+      await turnAnsweringInteractions(
+        running.origin,
+        { ...participantBody, prompt: 'segundo', conversationId },
+        () => undefined,
+      )
+
+      assert.equal(factoryOptions.length, 4)
+      assert.deepEqual(factoryOptions.slice(0, 2).map(options => options.initialSessionId), [undefined, undefined])
+      assert.deepEqual(factoryOptions.slice(2).map(options => options.initialSessionId), sessionIds)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('Claude Code CLI production discovery', () => {
+  test('usa a probe do binário oficial e reaproveita somente o catálogo Claude já publicado', async () => {
+    let probes = 0
+    const running = await withServer({
+      // `undefined` removes the test default ACP seam and exercises the new
+      // production selection path without starting claude-agent-acp.
+      discoverClaudeCode: undefined,
+      discoverClaudeCodeCli: async () => {
+        probes += 1
+        return {
+          status: 'available',
+          available: true,
+          authenticated: false,
+          version: '2.1.251',
+          models: [],
+          effortLevels: [],
+        }
+      },
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{
+          value: 'sonnet',
+          displayName: 'Claude Sonnet',
+          description: '',
+          supportsEffort: true,
+          supportedEffortLevels: ['low', 'medium'],
+        }],
+      }),
+    })
+    try {
+      let state: any
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        state = await running.get('/api/state').then(response => response.json())
+        const group = state.providerCatalog?.groups?.find(
+          (candidate: { providerId?: string }) => candidate.providerId === 'claude-code',
+        )
+        if (probes > 0 && group?.ready && group.options?.length) break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+
+      const group = state.providerCatalog.groups.find(
+        (candidate: { providerId?: string }) => candidate.providerId === 'claude-code',
+      )
+      assert.equal(probes, 1)
+      assert.equal(state.claudeCode.version, '2.1.251')
+      assert.equal(state.claudeCode.authenticated, false)
+      assert.deepEqual(state.claudeCode.models, [{
+        id: 'sonnet',
+        displayName: 'Claude Sonnet',
+        supportedEfforts: ['low', 'medium'],
+      }])
+      assert.equal(group.ready, true)
+      assert.deepEqual(group.options.map((option: { modelId: string; supportedEfforts?: string[] }) => ({
+        modelId: option.modelId,
+        supportedEfforts: option.supportedEfforts,
+      })), [{ modelId: 'sonnet', supportedEfforts: ['low', 'medium'] }])
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('Antigravity ACP Agent Manager HTTP', () => {
+  test('publica instalação ausente e só instala após ação explícita', async () => {
+    let installed = false
+    const agentStatus = (): AcpAgentStatus => ({
+      agentId: 'antigravity-acp',
+      platform: 'linux-x86_64',
+      status: installed ? 'available' : 'not-installed',
+      installedVersions: [],
+      registryVersion: '1.0.0',
+    })
+    const manager: AcpAgentManagerPort = {
+      status: async () => agentStatus(),
+      install: async () => {
+        installed = true
+        return agentStatus()
+      },
+      update: async () => agentStatus(),
+      remove: async () => {
+        installed = false
+        return agentStatus()
+      },
+      resolveExecutable: async () => undefined,
+    }
+    const running = await withServer({
+      acpAgentManager: manager,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        models: [],
+      }),
+    })
+    try {
+      const before = await running.get('/api/antigravity/agent')
+      assert.equal(before.status, 200)
+      assert.equal((await before.json()).status, 'not-installed')
+
+      const response = await fetch(`${running.origin}/api/antigravity/agent/install`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirmation: 'install-antigravity' }),
+      })
+      assert.equal(response.status, 200)
+      assert.equal((await response.json()).agent.status, 'available')
+      assert.equal(installed, true)
+    } finally {
+      await running.close()
+    }
+  })
+})
+
+describe('user preferences HTTP API', () => {
+  test('reads the default, persists a valid theme, and rejects unknown themes', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-preferences-http-'))
+    const path = join(directory, 'preferences.sqlite')
+
+    try {
+      const firstStore = new SqliteUserPreferencesStore(path)
+      const firstServer = createWebServer({
+        cwd: process.cwd(),
+        translate: false,
+        preferencesStore: firstStore,
+        workflowStore: new MemoryWorkflowSessionStore(),
+        resolvePermissionMode: async () => 'default',
+        fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
+        discoverKiro: async () => unavailableKiroDiscovery,
+        discoverAntigravity: async () => unavailableAntigravityDiscovery,
+        validateProviderProfiles: async () => ({
+          primary: { id: 'primary', ready: true },
+          implementer: { id: 'implementer', ready: false, issue: 'missing-config' },
+        }),
+        createCodex: () => testCodexClient(),
+      })
+
+      assert.deepEqual(await syntheticRequest(firstServer, 'GET', '/api/preferences'), {
+        status: 200,
+        body: { theme: 'obsidian' },
+      })
+      assert.deepEqual(await syntheticRequest(firstServer, 'PUT', '/api/preferences', { theme: 'apple' }), {
+        status: 200,
+        body: { theme: 'apple' },
+      })
+      assert.equal((await syntheticRequest(firstServer, 'PUT', '/api/preferences', { theme: 'system' })).status, 400)
+      firstServer.emit('close')
+
+      const reopenedStore = new SqliteUserPreferencesStore(path)
+      const reopenedServer = createWebServer({
+        cwd: process.cwd(),
+        translate: false,
+        preferencesStore: reopenedStore,
+        workflowStore: new MemoryWorkflowSessionStore(),
+        resolvePermissionMode: async () => 'default',
+        fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
+        discoverKiro: async () => unavailableKiroDiscovery,
+        discoverAntigravity: async () => unavailableAntigravityDiscovery,
+        validateProviderProfiles: async () => ({
+          primary: { id: 'primary', ready: true },
+          implementer: { id: 'implementer', ready: false, issue: 'missing-config' },
+        }),
+        createCodex: () => testCodexClient(),
+      })
+      assert.deepEqual(await syntheticRequest(reopenedServer, 'GET', '/api/preferences'), {
+        status: 200,
+        body: { theme: 'apple' },
+      })
+      reopenedServer.emit('close')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+function testCodexClient() {
+  return {
+    probe: async () => ({ available: false, error: 'Codex desativado neste teste.' }),
+    listModels: async () => [],
+    startOrResumeThread: async () => 'codex-thread-test',
+    runTurn: async () => codexTurn(''),
+    close: () => undefined,
+    startReviewThread: async () => 'thread-revisao',
+    startImplementationThread: async () => 'thread-implementacao',
+    runImplementationTurn: async () => codexTurn('Implementação concluída.'),
+  }
+}
+
+async function syntheticRequest(
+  server: ReturnType<typeof createWebServer>,
+  method: 'GET' | 'PUT',
+  path: string,
+  body?: Record<string, unknown>,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const request = new PassThrough() as PassThrough & {
+    method: string
+    url: string
+    headers: Record<string, string>
+  }
+  request.method = method
+  request.url = path
+  request.headers = body ? { 'content-type': 'application/json' } : {}
+
+  let status = 0
+  let responseBody = ''
+  const response = {
+    writeHead(code: number) {
+      status = code
+    },
+    end(chunk?: string | Buffer) {
+      responseBody = chunk?.toString() ?? ''
+      response.emit('done')
+    },
+    emit(event: string) {
+      if (event === 'done') done?.()
+    },
+  } as { writeHead: (code: number) => void; end: (chunk?: string | Buffer) => void; emit: (event: string) => void }
+  let done: (() => void) | undefined
+  const result = new Promise<{ status: number; body: Record<string, unknown> }>(resolve => {
+    done = () => resolve({ status, body: JSON.parse(responseBody) as Record<string, unknown> })
+  })
+
+  server.emit('request', request, response)
+  if (body) request.end(JSON.stringify(body))
+  else request.end()
+  return result
+}
 
 type DebateRecord = {
   phases: string[]
@@ -737,7 +2426,11 @@ describe('Claude and Codex consensus loop', () => {
 
     assert.deepEqual(recorded.phases, [
       'started',
-      ...Array.from({ length: 9 }, () => ['codex', 'claude']).flat(),
+      ...Array.from({ length: 2 }, () => ['codex', 'claude']).flat(),
+      // Round-3 divergence earns one directed convergence attempt, emitted
+      // between the round's respondent and the directed revision.
+      'codex', 'convergence_attempt', 'claude',
+      ...Array.from({ length: 6 }, () => ['codex', 'claude']).flat(),
       'codex', 'impasse',
     ])
     assert.equal(recorded.codexPrompts.length, 10)
@@ -1148,24 +2841,33 @@ describe('Claude and Codex consensus loop', () => {
 })
 
 describe('the agreed-plan closing protocol', () => {
-  test('a CONSENSO: SIM without a valid block never closes the debate', async () => {
+  test('a CONSENSO: SIM with an invalid block triggers plan repair and closes in round 1 if repaired', async () => {
     const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
       claudePosition: 'Posição sem bloco.',
     })
 
     const result = await runConsensusDebate(recorded.debate)
 
-    // Round 1 acceptance is rejected; round 2 re-prepares with a block and closes.
-    assert.ok(recorded.phases.includes('plan_invalid'))
-    assert.deepEqual(result, { outcome: 'reached', round: 2 })
+    // Round 1 acceptance triggers plan_repair; brain produces valid plan and debate closes in round 1.
+    assert.ok(recorded.phases.includes('plan_repair'))
+    assert.deepEqual(result, { outcome: 'reached', round: 1 })
     assert.equal(recorded.claudePrompts.length, 1)
   })
 
-  test('an oversized block is rejected, never truncated silently', async () => {
+  test('an oversized block triggers repair, and if repair fails twice it falls back to plan_invalid', async () => {
     const oversized = `<plano-acordado>\n${'plano '.repeat(9_000)}\n</plano-acordado>`
     const invalidReasons: unknown[] = []
+    let repairAttempts = 0
     const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
       claudePosition: `Posição.\n\n${oversized}`,
+      runClaudeRound: async prompt => {
+        if (prompt.includes('All participants have already agreed with your plan')) {
+          repairAttempts += 1
+          // Still oversized on repair attempts
+          return `Posição.\n\n${oversized}`
+        }
+        return comPlano('Posição corrigida na rodada 2.')
+      },
       emit: event => {
         if (event.type === 'consensus') recorded.phases.push(String(event.phase))
         if (event.type === 'consensus' && event.phase === 'plan_invalid') invalidReasons.push(event.reason)
@@ -1174,24 +2876,27 @@ describe('the agreed-plan closing protocol', () => {
 
     const result = await runConsensusDebate(recorded.debate)
 
-    // Round 1 rejects the oversized block specifically (not "missing" or
-    // "malformed"): the debate never closes on it. Recovery in round 2 with a
-    // freshly produced, properly sized block is the same documented behavior
-    // as the sibling "missing block" test above — it is a different position,
-    // not the oversized one silently accepted or truncated.
+    assert.equal(repairAttempts, 2)
+    assert.ok(recorded.phases.includes('plan_repair'))
     assert.ok(recorded.phases.includes('plan_invalid'))
     assert.deepEqual(invalidReasons, ['oversized'])
     assert.deepEqual(result, { outcome: 'reached', round: 2 })
   })
 
-  // Agreement on an unproven plan is the failure this whole protocol exists to
-  // prevent, so it is refused with its own reason: the participants are told
-  // what is missing instead of being told the block is malformed, which it is
-  // not.
-  test('a proofless plan is refused with its own reason and the debate goes on', async () => {
+  // Agreement on an unproven plan triggers repair first; if repair fails twice,
+  // it is refused with its own reason and the debate goes on.
+  test('a proofless plan is refused with its own reason when repair is exhausted and the debate goes on', async () => {
     const invalidReasons: unknown[] = []
+    let repairAttempts = 0
     const recorded = recordedDebate(['Concordo.\nCONSENSO: SIM'], {
       claudePosition: 'Posição.\n\n<plano-acordado>\nPlano sem prova.\n</plano-acordado>',
+      runClaudeRound: async prompt => {
+        if (prompt.includes('All participants have already agreed with your plan')) {
+          repairAttempts += 1
+          return 'Posição.\n\n<plano-acordado>\nAinda sem prova.\n</plano-acordado>'
+        }
+        return comPlano('Posição com prova na rodada 2.')
+      },
       emit: event => {
         if (event.type === 'consensus') recorded.phases.push(String(event.phase))
         if (event.type === 'consensus' && event.phase === 'plan_invalid') invalidReasons.push(event.reason)
@@ -1200,6 +2905,8 @@ describe('the agreed-plan closing protocol', () => {
 
     const result = await runConsensusDebate(recorded.debate)
 
+    assert.equal(repairAttempts, 2)
+    assert.ok(recorded.phases.includes('plan_repair'))
     assert.deepEqual(invalidReasons, ['unproven'])
     assert.deepEqual(result, { outcome: 'reached', round: 2 })
   })
@@ -1499,6 +3206,30 @@ describe('participant contract', () => {
       () => parseParticipants([{ providerId: 'primary', modelId: 'model-a', access: 'write' }]),
       /acesso/i,
     )
+    assert.deepEqual(
+      parseParticipants([
+        { providerId: 'kiro', modelId: 'auto' },
+        { providerId: 'kiro', modelId: 'haiku', access: 'repo-read' },
+        { providerId: 'antigravity', modelId: 'gemini-3.7-flash-high' },
+      ]),
+      [
+        { providerId: 'kiro', modelId: 'auto', access: 'opinion' },
+        { providerId: 'kiro', modelId: 'haiku', access: 'repo-read' },
+        { providerId: 'antigravity', modelId: 'gemini-3.7-flash-high', access: 'opinion' },
+      ],
+    )
+    assert.throws(
+      () => parseParticipants([{ providerId: 'primary', modelId: 'model', access: 'repo-read' }]),
+      /acesso/i,
+    )
+    assert.throws(
+      () => parseParticipants([{ providerId: 'kiro', modelId: 'model', access: 'repo-write' }]),
+      /acesso/i,
+    )
+    assert.deepEqual(
+      parseParticipants([{ providerId: 'antigravity', modelId: 'model', access: 'repo' }]),
+      [{ providerId: 'antigravity', modelId: 'model', access: 'repo' }],
+    )
   })
 
   test('normalizes explicit mode before the legacy consensus fallback', () => {
@@ -1692,16 +3423,42 @@ describe('participant contract', () => {
 describe('codex implementation policy mapping', () => {
   test('maps each permission mode explicitly and refuses plan mode', () => {
     assert.deepEqual(codexImplementationPolicy('default'), {
-      approvalPolicy: 'on-request',
-      sandboxPolicy: { type: 'workspace-write', networkAccess: true },
+      approvalPolicy: {
+        granular: {
+          mcp_elicitations: true,
+          request_permissions: true,
+          rules: true,
+          sandbox_approval: true,
+          skill_approval: false,
+        },
+      },
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
     })
     assert.deepEqual(codexImplementationPolicy('acceptEdits'), {
-      approvalPolicy: 'on-request',
-      sandboxPolicy: { type: 'workspace-write', networkAccess: true },
+      approvalPolicy: {
+        granular: {
+          mcp_elicitations: true,
+          request_permissions: true,
+          rules: true,
+          sandbox_approval: true,
+          skill_approval: false,
+        },
+      },
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      automaticWorkspaceWrites: true,
     })
     assert.deepEqual(codexImplementationPolicy('auto'), {
-      approvalPolicy: 'never',
-      sandboxPolicy: { type: 'workspace-write', networkAccess: true },
+      approvalPolicy: {
+        granular: {
+          mcp_elicitations: true,
+          request_permissions: true,
+          rules: true,
+          sandbox_approval: true,
+          skill_approval: false,
+        },
+      },
+      sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      automaticWorkspaceWrites: true,
     })
     assert.throws(() => codexImplementationPolicy('plan'), /Planejamento/)
   })
@@ -1713,8 +3470,14 @@ describe('reviewers and the post-consensus gate', () => {
   async function reviewerServer(
     captured: CapturedTurn[],
     review?: {
-      onReviewTurn: (turn: { threadId: string; prompt: string; model?: string }) => void
+      onReviewTurn?: (turn: { threadId: string; prompt: string; model?: string }) => void
       wrote?: boolean
+      kiro?: {
+        createAdapter: (options: KiroAdapterOptions) => KiroAdapterPort
+      }
+      antigravity?: {
+        createAdapter: (options: AntigravityAdapterOptions) => AntigravityAdapterPort
+      }
     },
   ) {
     let calls = 0
@@ -1730,6 +3493,32 @@ describe('reviewers and the post-consensus gate', () => {
         commands: [],
         models: [{ value: 'opus', displayName: 'Opus', description: '' }],
       }),
+      ...(review?.kiro
+        ? {
+            discoverKiro: async () => ({
+              status: 'available' as const,
+              available: true,
+              version: '2.19.0',
+              models: [{ id: 'kiro-reviewer', displayName: 'Kiro reviewer' }],
+            }),
+            createKiroAdapter: review.kiro.createAdapter,
+          }
+        : {}),
+      ...(review?.antigravity
+        ? {
+            discoverAntigravity: async () => ({
+              status: 'available' as const,
+              available: true,
+              authenticated: true,
+              version: '1.0.0-test',
+              models: [
+                { id: 'agy-implementer', displayName: 'Antigravity implementador' },
+                { id: 'agy-reviewer', displayName: 'Antigravity revisor' },
+              ],
+            }),
+            createAntigravityAdapter: review.antigravity.createAdapter,
+          }
+        : {}),
       validateProviderProfiles: async () => ({
         primary: { id: 'primary', ready: true },
         implementer: { id: 'implementer', ready: true },
@@ -1742,7 +3531,7 @@ describe('reviewers and the post-consensus gate', () => {
         startOrResumeThread: async () => 'thread-1',
         runTurn: async (threadId, prompt, _onEvent, _signal, model) => {
           if (threadId === 'thread-revisao') {
-            review?.onReviewTurn({ threadId, prompt, model })
+            review?.onReviewTurn?.({ threadId, prompt, model })
             return codexTurn('Revisei o diff: a prova continua falhando.')
           }
           return codexTurn('Plano aprovado.\nCONSENSO: SIM')
@@ -1855,7 +3644,9 @@ describe('reviewers and the post-consensus gate', () => {
       )
       assert.ok(started, 'a revisão da implementação precisa ser anunciada')
       assert.equal(started?.modelId, 'codex-reviewer')
+      assert.equal(started?.runtime, 'codex')
       assert.ok(result, 'o parecer precisa chegar ao cliente')
+      assert.equal(result?.runtime, 'codex')
       assert.match(String(result?.parecer), /revisei/i)
 
       // It runs on a thread of its own, never the writable implementation one.
@@ -1875,6 +3666,622 @@ describe('reviewers and the post-consensus gate', () => {
         ),
         'o parecer precisa ser persistido',
       )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('runs the platform plan-proof after a Codex implementation before closing the stage', async () => {
+    const captured: CapturedTurn[] = []
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-codex-proof-'))
+    const proof = 'node -e "const fs=require(\'node:fs\'); process.exit(fs.existsSync(\'proof-pass.marker\') ? 0 : 7)"'
+    let implementationRuns = 0
+    const running = await withServer({
+      cwd: workspace,
+      createQuery: scriptedQuery(
+        () => [
+          assistantText(
+            'sess-codex-proof',
+            `Posição inicial.\n\n<plano-acordado>\nPlano de implementação.\nPROVA: ${proof}\n</plano-acordado>`,
+          ),
+          successResult('sess-codex-proof'),
+        ],
+        captured,
+      ),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: false },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [] }),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'gpt-5.6-luna', displayName: 'GPT-5.6 Luna', isDefault: true }],
+        startOrResumeThread: async () => 'thread-codex-proof',
+        runTurn: async () => codexTurn('Concordo com o plano.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startReviewThread: async () => 'thread-codex-review',
+        startImplementationThread: async () => 'thread-codex-implementation',
+        runImplementationTurn: async (_threadId, _prompt, onEvent) => {
+          implementationRuns += 1
+          writeFileSync(join(workspace, 'proof-pass.marker'), 'ok\n')
+          onEvent({
+            type: 'activity',
+            name: 'fileChange',
+            details: { changes: [{ path: 'fixture.mjs' }] },
+            itemId: 'codex-proof-change',
+            lifecycle: 'completed',
+          })
+          return codexTurn('Implementação concluída.')
+        },
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          groundPlanProof: true,
+          codexModel: 'gpt-5.6-luna',
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'implementer_choice') {
+            const options = event.options as Array<{ providerLabel?: string; label?: string }>
+            return {
+              option: options.findIndex(option =>
+                option.providerLabel === 'Codex' && option.label === 'GPT-5.6 Luna'),
+            }
+          }
+          return undefined
+        },
+      )
+
+      assert.equal(implementationRuns, 1)
+      const postProof = events.find(event => event.type === 'plan_proof' && event.phase === 'post_implementation')
+      assert.equal(postProof?.state, 'passed')
+      assert.equal(postProof?.proof, proof)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('runs implementation review with a Claude model when chosen', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await reviewerServer(captured)
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          implementationReviewer: { providerId: 'primary', modelId: 'opus' },
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
+          const options = event.options as Array<{ providerLabel: string }>
+          return { option: options.findIndex(option => option.providerLabel === 'Codex') }
+        },
+      )
+
+      const started = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'started',
+      )
+      const result = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'result',
+      )
+      assert.ok(started, 'a revisão da implementação precisa ser anunciada')
+      assert.equal(started?.modelId, 'opus')
+      assert.ok(result, 'o parecer precisa chegar ao cliente')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('runs a Kiro repo-read review after the implementer and preserves the verdict', async () => {
+    const captured: CapturedTurn[] = []
+    const permissions: string[] = []
+    const prompts: string[] = []
+    let closes = 0
+    const running = await reviewerServer(captured, {
+      kiro: {
+        createAdapter: (options: KiroAdapterOptions): KiroAdapterPort => ({
+          run: async input => {
+            prompts.push(input.prompt)
+            const decision = await options.onPermissionRequest?.({
+              request: {
+                jsonrpc: '2.0',
+                id: 902,
+                method: 'session/request_permission',
+                params: {},
+              },
+              toolName: 'read_file',
+              operation: 'read',
+              details: { path: 'README.md' },
+              paths: ['README.md'],
+            })
+            permissions.push(decision ?? 'missing')
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'read_file',
+              details: 'README.md',
+              itemId: 'kiro-read-1',
+              lifecycle: 'completed',
+            })
+            input.onEvent?.({ type: 'claude_delta', delta: 'chunk-kiro-review' })
+            input.onEvent?.({ type: 'done', stopReason: 'end_turn' })
+            return {
+              text: 'BUG_REVIEW: Kiro encontrou uma inconsistência na implementação.',
+              stopReason: 'end_turn',
+            }
+          },
+          close: async () => {
+            closes += 1
+          },
+        }),
+      },
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/kiro').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolveTick => setImmediate(resolveTick))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          implementationReviewer: { providerId: 'kiro', modelId: 'kiro-reviewer' },
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'permission') return { choice: 'once' }
+          if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
+          const options = event.options as Array<{ providerLabel: string }>
+          return { option: options.findIndex(option => option.providerLabel === 'Codex') }
+        },
+      )
+
+      const started = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'started',
+      )
+      const result = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'result',
+      )
+      assert.equal(started?.runtime, 'kiro')
+      assert.equal(started?.modelId, 'kiro-reviewer')
+      assert.equal(result?.runtime, 'kiro')
+      assert.match(String(result?.parecer), /BUG_REVIEW/)
+      assert.deepEqual(permissions, ['allow'])
+      assert.ok(events.some(event =>
+        event.type === 'activity' && event.speakerRuntime === 'kiro' && event.toolName === 'read_file'))
+      assert.equal(prompts.length, 1)
+      assert.match(prompts[0] ?? '', /git diff/)
+
+      const conversationId = String(events.find(event => event.type === 'done')?.conversationId)
+      const state = await running.store.loadConversation(conversationId)
+      assert.ok(state?.events.some(event => (event.payload as { type?: string }).type === 'implementation_review'))
+    } finally {
+      await running.close()
+    }
+    assert.equal(closes, 1)
+  })
+
+  test('runs Kiro as the repo-write implementer, reports its tools, and then reviews the changed tree', async () => {
+    const captured: CapturedTurn[] = []
+    const adapters: Array<{
+      options: KiroAdapterOptions
+      prompts: string[]
+      closes: number
+    }> = []
+    const proofCommand = 'node -e "process.exit(1)"'
+    const agreedPlan = `Plano para o implementador Kiro.\nPROVA: ${proofCommand}`
+    let queryCalls = 0
+    const createKiroAdapter = (options: KiroAdapterOptions): KiroAdapterPort => {
+      const state = { options, prompts: [] as string[], closes: 0 }
+      adapters.push(state)
+      return {
+        run: async input => {
+          state.prompts.push(input.prompt)
+          if (!options.onPermissionRequest) throw new Error('Kiro implementer sem o callback de permissão')
+          const ask = async (
+            toolName: string,
+            operation: 'write' | 'command' | 'read',
+            details: Record<string, string>,
+            paths: string[],
+          ) => {
+            const decision = await options.onPermissionRequest?.({
+              request: {
+                jsonrpc: '2.0',
+                id: 903,
+                method: 'session/request_permission',
+                params: {},
+              },
+              toolName,
+              operation,
+              details,
+              paths,
+            })
+            assert.equal(decision, 'allow')
+          }
+          if (options.access === 'repo-write') {
+            await ask('write_file', 'write', { path: 'src/kiro-b3.ts' }, ['src/kiro-b3.ts'])
+            await ask('execute', 'command', { command: 'npm run check' }, [])
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Creating index.html.',
+              details: JSON.stringify({ path: 'src/kiro-b3.ts', operation: 'write' }),
+              itemId: 'kiro-write-1',
+              lifecycle: 'completed',
+            })
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'execute',
+              details: JSON.stringify({ command: 'npm run check' }),
+              itemId: 'kiro-command-1',
+              lifecycle: 'completed',
+            })
+            input.onEvent?.({ type: 'claude_delta', delta: 'Kiro implementou o plano.' })
+            input.onEvent?.({ type: 'done', stopReason: 'end_turn' })
+            return {
+              text: 'Implementação concluída. PROVA: npm run check',
+              stopReason: 'end_turn',
+            }
+          }
+          await ask('read_file', 'read', { path: 'src/kiro-b3.ts' }, ['src/kiro-b3.ts'])
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'read_file',
+            details: JSON.stringify({ path: 'src/kiro-b3.ts' }),
+            itemId: 'kiro-review-read-1',
+            lifecycle: 'completed',
+          })
+          input.onEvent?.({ type: 'claude_delta', delta: 'Kiro revisou o diff.' })
+          input.onEvent?.({ type: 'done', stopReason: 'end_turn' })
+          return {
+            text: 'Kiro confirmou a implementação e a prova indicada.',
+            stopReason: 'end_turn',
+          }
+        },
+        close: async () => {
+          state.closes += 1
+        },
+      }
+    }
+    const running = await withServer({
+      createKiroAdapter,
+      discoverKiro: async () => ({
+        status: 'available' as const,
+        available: true,
+        version: '2.19.0',
+        models: [
+          { id: 'kiro-implementer', displayName: 'Kiro implementador' },
+          { id: 'kiro-reviewer', displayName: 'Kiro revisor' },
+        ],
+      }),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: true },
+      }),
+      probeClaudeProfile: async () => ({ commands: [], models: [] }),
+      readImplementerModels: async () => ({ entries: [] }),
+      createQuery: scriptedQuery(() => {
+        const call = queryCalls++
+        return [
+          assistantText(
+            `sess-kiro-b3-${call}`,
+            call === 0
+              ? `<plano-acordado>\n${agreedPlan}\n</plano-acordado>`
+              : 'Resposta de apoio.',
+          ),
+          successResult(`sess-kiro-b3-${call}`),
+        ]
+      }, captured),
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [{ id: 'codex-b3', displayName: 'Codex B3', isDefault: true }],
+        startOrResumeThread: async () => 'thread-kiro-b3',
+        runTurn: async () => codexTurn('Concordo com o plano.\nCONSENSO: SIM'),
+        close: () => undefined,
+        startReviewThread: async () => 'thread-review-kiro-b3',
+        startImplementationThread: async () => 'thread-unused',
+        runImplementationTurn: async () => codexTurn('não usado'),
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente com Kiro.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          groundPlanProof: true,
+          implementationReviewer: { providerId: 'kiro', modelId: 'kiro-reviewer' },
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'permission') return { choice: 'once' }
+          if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
+          const options = event.options as Array<{ providerLabel?: string; label?: string }>
+          return {
+            option: options.findIndex(option =>
+              option.providerLabel === 'Kiro' && option.label === 'Kiro implementador'),
+          }
+        },
+      )
+
+      const implementing = events.find(
+        event => event.type === 'consensus' && event.phase === 'implementing',
+      )
+      assert.equal(implementing?.runtime, 'kiro')
+      assert.equal(implementing?.providerId, 'kiro')
+      assert.equal(implementing?.modelId, 'kiro-implementer')
+      assert.equal(implementing?.providerLabel, 'Kiro')
+      assert.deepEqual(
+        events.filter(event => event.type === 'interaction' && event.kind === 'permission')
+          .map(event => event.toolName),
+        ['write_file', 'execute', 'read_file'],
+      )
+      const writeActivity = events.find(
+        event => event.type === 'activity' && event.toolName === 'Creating index.html.',
+      )
+      assert.deepEqual(writeActivity?.paths, ['src/kiro-b3.ts'])
+      assert.equal(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementation_incomplete'), false)
+      const commandActivity = events.find(
+        event => event.type === 'activity' && event.toolName === 'execute',
+      )
+      assert.equal(commandActivity?.command, 'npm run check')
+      const proof = events.find(event => event.type === 'consensus' && event.phase === 'proof_grounded')
+      assert.equal(proof?.exitCode, 1)
+      assert.match(adapters[0]?.prompts[0] ?? '', new RegExp(`PROVA: ${proofCommand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))
+      assert.equal(adapters[0]?.options.access, 'repo-write')
+      assert.equal(adapters[0]?.options.model, 'kiro-implementer')
+      assert.equal(adapters[1]?.options.access, 'repo-read')
+      assert.equal(adapters[1]?.options.model, 'kiro-reviewer')
+      const review = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'result',
+      )
+      assert.equal(review?.runtime, 'kiro')
+      assert.match(String(review?.parecer), /confirmou/i)
+    } finally {
+      await running.close()
+    }
+    assert.deepEqual(adapters.map(adapter => adapter.closes), [1, 1])
+  })
+
+  test('runs Antigravity as the repo-write implementer through the shared permission bridge', async () => {
+    const captured: CapturedTurn[] = []
+    const adapters: Array<{ options: AntigravityAdapterOptions; closes: number }> = []
+    const running = await reviewerServer(captured, {
+      antigravity: {
+        createAdapter: options => {
+          const state = { options, closes: 0 }
+          adapters.push(state)
+          return {
+            run: async input => {
+              const path = join(process.cwd(), 'src', 'antigravity-phase3.ts')
+              const evaluation = await assessAntigravityPermission({
+                jsonrpc: '2.0',
+                id: 'agy-implementation-permission',
+                method: 'session/request_permission',
+                params: {
+                  sessionId: 'agy-implementation-session',
+                  toolCall: {
+                    kind: 'edit',
+                    title: 'Creating the implementation file',
+                    path,
+                    rawInput: JSON.stringify({ path, content: 'phase 3' }),
+                  },
+                  options: [
+                    { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                    { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+                  ],
+                },
+              }, process.cwd())
+              assert.equal(evaluation.allowed, true)
+              const decision = await options.onPermissionRequest?.(evaluation)
+              assert.equal(decision, 'allow')
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: tool_call_update',
+                details: JSON.stringify({
+                  toolCall: { kind: 'edit', path, operation: 'write' },
+                }),
+                lifecycle: 'completed',
+              })
+              input.onEvent?.({ type: 'claude_delta', delta: 'Antigravity implementou.' })
+              return {
+                text: 'Implementação Antigravity concluída.',
+                stopReason: 'end_turn',
+                sessionId: 'agy-implementation-session',
+              }
+            },
+            close: async () => {
+              state.closes += 1
+            },
+          } satisfies AntigravityAdapterPort
+        },
+      },
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e implemente com Antigravity.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'permission') return { choice: 'once' }
+          if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
+          const options = event.options as Array<{ providerLabel?: string; label?: string }>
+          return {
+            option: options.findIndex(option =>
+              option.providerLabel === 'Antigravity' && option.label === 'Antigravity implementador'),
+          }
+        },
+      )
+
+      const implementing = events.find(
+        event => event.type === 'consensus' && event.phase === 'implementing',
+      )
+      assert.equal(implementing?.runtime, 'antigravity')
+      assert.equal(implementing?.providerId, 'antigravity')
+      assert.equal(implementing?.modelId, 'agy-implementer')
+      assert.deepEqual(
+        events.filter(event => event.type === 'interaction' && event.kind === 'permission')
+          .map(event => event.toolName),
+        ['edit'],
+      )
+      const writeActivity = events.find(
+        event => event.type === 'activity' && event.speakerRuntime === 'antigravity',
+      )
+      assert.deepEqual(writeActivity?.paths, [join(process.cwd(), 'src', 'antigravity-phase3.ts')])
+      assert.equal(events.some(event =>
+        event.type === 'consensus' && event.phase === 'implementation_incomplete'), false)
+      assert.ok(events.some(event =>
+        event.type === 'message' && event.origin === 'implementation' && event.speakerRuntime === 'antigravity'))
+      assert.equal(adapters[0]?.options.model, 'agy-implementer')
+      assert.equal(adapters[0]?.options.permissionMode, 'manual')
+      assert.equal(typeof adapters[0]?.options.onPermissionRequest, 'function')
+    } finally {
+      await running.close()
+    }
+    assert.deepEqual(adapters.map(adapter => adapter.closes), [1])
+  })
+
+  test('runs Antigravity as a read-only implementation reviewer with allowlisted terminal validation', async () => {
+    const captured: CapturedTurn[] = []
+    let writeDenied = false
+    let terminalAllowed = false
+    const adapters: AntigravityAdapterOptions[] = []
+    const running = await reviewerServer(captured, {
+      antigravity: {
+        createAdapter: options => {
+          adapters.push(options)
+          return {
+            run: async input => {
+              const path = join(process.cwd(), 'README.md')
+              const writeEvaluation = await assessAntigravityPermission({
+                jsonrpc: '2.0',
+                id: 'agy-review-write',
+                method: 'session/request_permission',
+                params: {
+                  sessionId: 'agy-review-session',
+                  toolCall: {
+                    kind: 'edit',
+                    path,
+                    rawInput: JSON.stringify({ path, content: 'must not change' }),
+                  },
+                  options: [
+                    { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+                    { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+                  ],
+                },
+              }, process.cwd())
+              assert.equal(writeEvaluation.allowed, true)
+              writeDenied = await options.onPermissionRequest?.(writeEvaluation) === 'deny'
+
+              const terminalEvaluation = await assessAntigravityPermission({
+                jsonrpc: '2.0',
+                id: 'agy-review-terminal',
+                method: 'session/request_permission',
+                params: {
+                  sessionId: 'agy-review-session',
+                  toolCall: {
+                    kind: 'execute',
+                    rawInput: JSON.stringify({ CommandLine: 'npm run check', Cwd: process.cwd() }),
+                  },
+                },
+              }, process.cwd())
+              assert.equal(terminalEvaluation.allowed, true)
+              terminalAllowed = await options.onPermissionRequest?.(terminalEvaluation) === 'allow'
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: tool_call_update',
+                details: JSON.stringify({ toolCall: { kind: 'read', path } }),
+                lifecycle: 'completed',
+              })
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: tool_call_update',
+                details: JSON.stringify({ toolCall: { kind: 'execute', command: 'npm run check' } }),
+                lifecycle: 'completed',
+              })
+              input.onEvent?.({ type: 'claude_delta', delta: 'Revisão concluída.' })
+              return {
+                text: 'Antigravity revisou sem alterar arquivos.',
+                stopReason: 'end_turn',
+                sessionId: 'agy-review-session',
+              }
+            },
+            close: async () => undefined,
+          } satisfies AntigravityAdapterPort
+        },
+      },
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje e revise a implementação.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: true,
+          codexModel: 'codex-reviewer',
+          implementationReviewer: { providerId: 'antigravity', modelId: 'agy-reviewer' },
+        },
+        event => {
+          if (event.type === 'interaction' && event.kind === 'plan_decision') return { choice: 'approve' }
+          if (event.type === 'interaction' && event.kind === 'permission') return { choice: 'once' }
+          if (event.type !== 'interaction' || event.kind !== 'implementer_choice') return undefined
+          const options = event.options as Array<{ providerLabel?: string }>
+          return { option: options.findIndex(option => option.providerLabel === 'Codex') }
+        },
+      )
+
+      const started = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'started',
+      )
+      const result = events.find(
+        event => event.type === 'implementation_review' && event.phase === 'result',
+      )
+      assert.equal(started?.runtime, 'antigravity')
+      assert.equal(started?.modelId, 'agy-reviewer')
+      assert.equal(result?.runtime, 'antigravity')
+      assert.match(String(result?.parecer), /revisou/i)
+      assert.equal(writeDenied, true)
+      assert.equal(terminalAllowed, true)
+      assert.equal(adapters[0]?.model, 'agy-reviewer')
+      assert.equal(adapters[0]?.permissionMode, 'manual')
+      assert.equal(typeof adapters[0]?.onPermissionRequest, 'function')
+      assert.equal(events.filter(event => event.type === 'interaction' && event.kind === 'permission').length, 1)
+      assert.ok(events.some(event =>
+        event.type === 'activity' && event.speakerRuntime === 'antigravity' && event.command === 'npm run check'))
     } finally {
       await running.close()
     }
@@ -2289,6 +4696,62 @@ describe('provider profile discovery', () => {
   })
 })
 
+describe('web server shutdown', () => {
+  test('waits for the Codex child when closing the product server gracefully', async () => {
+    let releaseCodexClose: (() => void) | undefined
+    const codexCloseGate = new Promise<void>(resolve => {
+      releaseCodexClose = resolve
+    })
+    let closeCalls = 0
+    const server = createWebServer({
+      cwd: process.cwd(),
+      translate: false,
+      workflowStore: new MemoryWorkflowSessionStore(),
+      preferencesStore: new MemoryUserPreferencesStore(),
+      resolvePermissionMode: async () => 'default',
+      fetchClaudeCatalog: async () => ({ commands: [], models: [] }),
+      validateProviderProfiles: async () => ({
+        primary: { id: 'primary', ready: true },
+        implementer: { id: 'implementer', ready: false, issue: 'missing-config' },
+      }),
+      discoverKiro: async () => unavailableKiroDiscovery,
+      discoverAntigravity: async () => unavailableAntigravityDiscovery,
+      discoverClaudeCode: async () => unavailableClaudeCodeDiscovery,
+      createCodex: () => ({
+        probe: async () => ({ available: false }),
+        listModels: async () => [],
+        startOrResumeThread: async () => 'codex-thread-shutdown',
+        runTurn: async () => codexTurn(''),
+        startReviewThread: async () => 'codex-review-shutdown',
+        startImplementationThread: async () => 'codex-implementation-shutdown',
+        runImplementationTurn: async () => codexTurn(''),
+        close: async () => {
+          closeCalls += 1
+          await codexCloseGate
+        },
+      }),
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const closing = server.closeGracefully()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(closeCalls, 1)
+
+      let settled = false
+      void closing.then(() => { settled = true })
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(settled, false)
+
+      releaseCodexClose?.()
+      await closing
+      assert.equal(settled, true)
+    } finally {
+      releaseCodexClose?.()
+      await server.closeGracefully()
+    }
+  })
+})
+
 describe('web server startup with a broken Codex', () => {
   test('serves the initial state without waiting for Codex discovery', async () => {
     let catalogLoads = 0
@@ -2344,6 +4807,31 @@ describe('web server startup with a broken Codex', () => {
       assert.equal(settled.available, true)
       // available is only published once the model list settled with it.
       assert.deepEqual(settled.models.map(model => model.id), ['gpt-5.6-sol'])
+
+      let state: any
+      let codexGroup: any
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        state = await running.get('/api/state').then(response => response.json())
+        codexGroup = state.providerCatalog?.groups?.find(
+          (group: { providerId?: string }) => group.providerId === 'codex',
+        )
+        if (codexGroup?.ready && codexGroup.options?.length) break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      assert.deepEqual(codexGroup, {
+        providerId: 'codex',
+        providerLabel: 'Codex',
+        role: 'codex',
+        roles: ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer'],
+        ready: true,
+        options: [{
+          providerId: 'codex',
+          modelId: 'gpt-5.6-sol',
+          label: 'GPT-5.6-Sol',
+          source: 'codex',
+          isDefault: true,
+        }],
+      })
     } finally {
       await running.close()
     }
@@ -3674,6 +6162,7 @@ describe('prompt library cards stay out of translation and out of the textbox', 
           providerId: 'primary',
           modelId: 'opus',
           consensus: false,
+          translate: true,
           instructions: [
             { title: 'Planejar com consenso', prompt: 'Do not implement yet. Read the docs first.' },
           ],
@@ -3691,7 +6180,7 @@ describe('prompt library cards stay out of translation and out of the textbox', 
     }
   })
 
-  test('puts the instruction card ahead of the translated task, in its own block', async () => {
+  test('puts the instruction card ahead of the translated task, in its own block when translate is true', async () => {
     const captured: CapturedTurn[] = []
     const running = await withServer({
       translate: true,
@@ -3711,6 +6200,7 @@ describe('prompt library cards stay out of translation and out of the textbox', 
           providerId: 'primary',
           modelId: 'opus',
           consensus: false,
+          translate: true,
           instructions: [{ title: 'Card', prompt: 'Do not implement yet.' }],
         }),
       }).then(readStream)
@@ -3721,6 +6211,43 @@ describe('prompt library cards stay out of translation and out of the textbox', 
         'INSTRUÇÕES SELECIONADAS:\nDo not implement yet.\n\n' +
           'TAREFA DO USUÁRIO:\nPT-EN(Corrija o bug.)',
       )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('keeps prompt in Portuguese without calling translator when translate is omitted or false', async () => {
+    const captured: CapturedTurn[] = []
+    const translateCalls: string[] = []
+    const running = await withServer({
+      translate: true,
+      translateFetch: fakeTranslateFetch(translateCalls),
+      createQuery: scriptedQuery(() => [assistantText('sess-1', 'ok'), successResult('sess-1')], captured),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'opus', displayName: 'Opus', description: '' }],
+      }),
+    })
+    try {
+      await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Corrija o bug em português.',
+          providerId: 'primary',
+          modelId: 'opus',
+          consensus: false,
+          instructions: [{ title: 'Card', prompt: 'Do not implement yet.' }],
+        }),
+      }).then(readStream)
+
+      const prompt = await capturedPromptText(captured[0])
+      assert.equal(
+        prompt,
+        'INSTRUÇÕES SELECIONADAS:\nDo not implement yet.\n\n' +
+          'TAREFA DO USUÁRIO:\nCorrija o bug em português.',
+      )
+      assert.equal(translateCalls.length, 0, 'translator should not be called when translate is false/omitted')
     } finally {
       await running.close()
     }
@@ -3895,7 +6422,7 @@ describe('consensus rebuttals can inspect the project', () => {
 
       for (const rebuttal of captured.slice(1)) {
         assert.equal(typeof rebuttal.options.systemPrompt, 'string')
-        assert.match(String(rebuttal.options.systemPrompt), /in English/i)
+        assert.match(String(rebuttal.options.systemPrompt), /português do Brasil/i)
         assert.deepEqual(rebuttal.options.settingSources, [])
         assert.deepEqual(rebuttal.options.tools, ['Read', 'Grep', 'Glob'])
         assert.equal(rebuttal.options.persistSession, false)
@@ -4802,7 +7329,7 @@ describe('deleting a conversation from the interface', () => {
     try {
       const listed = await running.get('/api/sessions').then(response => response.json())
       assert.ok(
-        listed.sessions.some((entry: { conversationId?: string }) =>
+        [...listed.sessions.current, ...listed.sessions.orphans].some((entry: { conversationId?: string }) =>
           entry.conversationId === conversationId),
         'a conversa precisa aparecer antes de ser apagada',
       )
@@ -4817,7 +7344,7 @@ describe('deleting a conversation from the interface', () => {
       assert.equal(await store.loadConversation(conversationId), undefined)
       const after = await running.get('/api/sessions').then(response => response.json())
       assert.equal(
-        after.sessions.some((entry: { conversationId?: string }) =>
+        [...after.sessions.current, ...after.sessions.orphans].some((entry: { conversationId?: string }) =>
           entry.conversationId === conversationId),
         false,
       )
@@ -4858,6 +7385,159 @@ describe('deleting a conversation from the interface', () => {
       assert.equal(empty.status, 400)
     } finally {
       await running.close()
+    }
+  })
+})
+
+describe('session isolation by project', () => {
+  test('uses canonical exact equality and keeps foreign, nested, missing and legacy origins as orphans', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-session-origins-'))
+    const current = join(directory, 'current')
+    const foreign = join(directory, 'foreign')
+    const nested = join(current, 'nested')
+    const link = join(directory, 'current-link')
+    mkdirSync(nested, { recursive: true })
+    mkdirSync(foreign, { recursive: true })
+    symlinkSync(current, link, 'dir')
+
+    const sessions = [
+      { sessionId: 'session-current', summary: 'Atual', lastModified: 5, cwd: current },
+      { sessionId: 'session-foreign', summary: 'Outro projeto', lastModified: 4, cwd: foreign },
+      { sessionId: 'session-nested', summary: 'Subdiretório', lastModified: 3, cwd: nested },
+      { sessionId: 'session-link', summary: 'Link para o atual', lastModified: 2, cwd: link },
+      { sessionId: 'session-unknown', summary: 'Sem origem', lastModified: 1 },
+      { sessionId: 'session-gone', summary: 'Origem removida', lastModified: 0, cwd: join(directory, 'gone') },
+    ]
+    const running = await withServer({
+      cwd: current,
+      listClaudeSessions: async () => sessions,
+    })
+    try {
+      const body = await running.get('/api/sessions').then(response => response.json())
+      assert.deepEqual(
+        body.sessions.current.map((entry: { sessionId: string }) => entry.sessionId),
+        ['session-current', 'session-link'],
+      )
+      assert.deepEqual(
+        body.sessions.orphans.map((entry: { sessionId: string }) => entry.sessionId),
+        ['session-foreign', 'session-nested', 'session-unknown', 'session-gone'],
+      )
+      assert.equal(body.sessions.orphans.find((entry: { sessionId: string }) => entry.sessionId === 'session-unknown').origin, 'origem desconhecida')
+      assert.equal(body.sessions.orphans.find((entry: { sessionId: string }) => entry.sessionId === 'session-gone').origin, join(directory, 'gone'))
+    } finally {
+      await running.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('does not treat a legacy conversation without projectRoot as current and imports only after confirmation', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-session-import-'))
+    const current = join(directory, 'current')
+    const foreign = join(directory, 'foreign')
+    mkdirSync(current, { recursive: true })
+    mkdirSync(foreign, { recursive: true })
+    const store = new MemoryWorkflowSessionStore()
+    await store.saveConversation(newConversationRecord('managed-current', 3, current))
+    await store.saveLeg('managed-current', {
+      providerId: 'primary',
+      sessionId: 'managed-current-session',
+      createdAt: 3,
+      lastUsedAt: 3,
+      syncedThroughSeq: 0,
+    })
+    await store.saveConversation(newConversationRecord('legacy-current', 2))
+    await store.saveLeg('legacy-current', {
+      providerId: 'primary',
+      sessionId: 'legacy-current-session',
+      createdAt: 2,
+      lastUsedAt: 2,
+      syncedThroughSeq: 0,
+    })
+    await store.saveConversation(newConversationRecord('managed-foreign', 1, foreign))
+    await store.saveLeg('managed-foreign', {
+      providerId: 'primary',
+      sessionId: 'managed-foreign-session',
+      createdAt: 1,
+      lastUsedAt: 1,
+      syncedThroughSeq: 0,
+    })
+
+    const sessions = [
+      { sessionId: 'managed-current-session', summary: 'Gerenciada atual', lastModified: 3, cwd: current },
+      { sessionId: 'legacy-current-session', summary: 'Legada atual', lastModified: 2, cwd: current },
+      { sessionId: 'managed-foreign-session', summary: 'Gerenciada estrangeira', lastModified: 1, cwd: foreign },
+    ]
+    const running = await withServer({
+      cwd: current,
+      workflowStore: store,
+      listClaudeSessions: async () => sessions,
+    })
+    try {
+      const before = await running.get('/api/sessions').then(response => response.json())
+      assert.deepEqual(
+        before.sessions.current.map((entry: { conversationId: string }) => entry.conversationId),
+        ['managed-current'],
+      )
+      assert.deepEqual(
+        before.sessions.orphans.map((entry: { conversationId: string }) => entry.conversationId),
+        ['legacy-current', 'managed-foreign'],
+      )
+
+      const refused = await fetch(`${running.origin}/api/sessions/import`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ conversationId: 'legacy-current' }),
+      })
+      assert.equal(refused.status, 400)
+      assert.equal((await store.loadConversation('legacy-current'))?.record.projectRoot, undefined)
+
+      const imported = await fetch(`${running.origin}/api/sessions/import`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: 'legacy-current',
+          confirmation: 'import-session-to-project',
+        }),
+      })
+      assert.equal(imported.status, 200)
+      assert.equal((await store.loadConversation('legacy-current'))?.record.projectRoot, current)
+
+      const after = await running.get('/api/sessions').then(response => response.json())
+      assert.ok(after.sessions.current.some((entry: { conversationId: string }) => entry.conversationId === 'legacy-current'))
+    } finally {
+      await running.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('resumes an orphan legacy session without importing it', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-session-resume-'))
+    const current = join(directory, 'current')
+    const foreign = join(directory, 'foreign')
+    mkdirSync(current, { recursive: true })
+    mkdirSync(foreign, { recursive: true })
+    const running = await withServer({
+      cwd: current,
+      listClaudeSessions: async () => [{
+        sessionId: 'orphan-resume',
+        summary: 'Sessão importável',
+        lastModified: 1,
+        cwd: foreign,
+      }],
+      getClaudeSessionMessages: async () => [],
+    })
+    try {
+      const resumed = await fetch(`${running.origin}/api/sessions/resume`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: 'orphan-resume' }),
+      })
+      assert.equal(resumed.status, 200)
+      const body = await resumed.json()
+      assert.equal(body.conversationId, 'orphan-resume')
+    } finally {
+      await running.close()
+      rmSync(directory, { recursive: true, force: true })
     }
   })
 })
@@ -4936,7 +7616,10 @@ describe('an isolated round still reaches the route it was pointed at', () => {
       assert.deepEqual(round.options.settingSources, ['user'])
       // Only the credentials come back. The project context an isolated round
       // exists to exclude stays excluded.
-      assert.equal(round.options.systemPrompt, CONSENSUS_REBUTTAL_POLICY.systemPrompt)
+      assert.equal(
+        round.options.systemPrompt,
+        `${CONSENSUS_REBUTTAL_POLICY.systemPrompt}\n\n${PORTUGUESE_RESPONSE_INSTRUCTIONS}`,
+      )
     }
   })
 
@@ -4946,7 +7629,8 @@ describe('an isolated round still reaches the route it was pointed at', () => {
 
     // Two rounds share the model here: the brain's and the participant's. Both
     // are isolated rebuttals, and neither may reach ~/.claude.
-    const isolated = rounds.filter(round => round.options.systemPrompt === CONSENSUS_REBUTTAL_POLICY.systemPrompt)
+    const expectedSystemPrompt = `${CONSENSUS_REBUTTAL_POLICY.systemPrompt}\n\n${PORTUGUESE_RESPONSE_INSTRUCTIONS}`
+    const isolated = rounds.filter(round => round.options.systemPrompt === expectedSystemPrompt)
     assert.ok(isolated.length, 'a réplica da assinatura precisa ter rodado')
     for (const round of isolated) assert.deepEqual(round.options.settingSources, [])
   })
@@ -5535,6 +8219,766 @@ describe('the picked model is the one that opens the debate', () => {
 })
 
 describe('chat participants session and thread persistence', () => {
+  test('keeps one Kiro adapter per participant, streams it, and passes earlier opinions forward', async () => {
+    const adapters: Array<{
+      options: KiroAdapterOptions
+      prompts: string[]
+      runs: number
+      closes: number
+    }> = []
+    const createKiroAdapter = (options: KiroAdapterOptions): KiroAdapterPort => {
+      const state: {
+        options: KiroAdapterOptions
+        prompts: string[]
+        runs: number
+        closes: number
+      } = { options, prompts: [], runs: 0, closes: 0 }
+      adapters.push(state)
+      return {
+        run: async input => {
+          state.runs += 1
+          state.prompts.push(input.prompt)
+          input.onEvent?.({ type: 'claude_delta', delta: `chunk-${options.model}` })
+          input.onEvent?.({ type: 'done', stopReason: 'end_turn' })
+          return { text: `Opinião ${options.model}`, stopReason: 'end_turn' }
+        },
+        close: async () => {
+          state.closes += 1
+        },
+      }
+    }
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available',
+        available: true,
+        version: '2.19.0',
+        models: [
+          { id: 'kiro-a', displayName: 'Kiro A' },
+          { id: 'kiro-b', displayName: 'Kiro B' },
+        ],
+      }),
+      createKiroAdapter,
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+      createQuery: scriptedQuery(
+        () => [assistantText('sess-brain', 'Resposta principal'), successResult('sess-brain')],
+        [],
+      ),
+    })
+    const body = {
+      prompt: 'Pergunta da conversa',
+      mode: 'chat',
+      providerId: 'primary',
+      modelId: 'default',
+      participants: [
+        { providerId: 'kiro', modelId: 'kiro-a', access: 'opinion' },
+        { providerId: 'kiro', modelId: 'kiro-b', access: 'opinion' },
+      ],
+    }
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/kiro').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const first = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const firstEvents = await readStream(first)
+      assert.equal(first.status, 200)
+      assert.equal(firstEvents.filter(event => event.type === 'claude_delta').length, 2)
+      assert.deepEqual(
+        firstEvents.filter(event => event.type === 'participant_status').map(event => [event.runtime, event.state]),
+        [['kiro', 'running'], ['kiro', 'done'], ['kiro', 'running'], ['kiro', 'done']],
+      )
+      assert.equal(firstEvents.some(event => event.type === 'message' && event.speakerRuntime === 'kiro'), true)
+      assert.deepEqual(adapters.map(adapter => adapter.options.model), ['kiro-a', 'kiro-b'])
+      assert.match(adapters[1]?.prompts[0] ?? '', /Opinião kiro-a/)
+
+      const second = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...body, prompt: 'Segunda pergunta' }),
+      })
+      assert.equal(second.status, 200, await second.text())
+      assert.deepEqual(adapters.map(adapter => adapter.runs), [2, 2])
+      assert.deepEqual(adapters.map(adapter => adapter.options.model), ['kiro-a', 'kiro-b'])
+      assert.match(adapters[0]?.prompts[1] ?? '', /Segunda pergunta/)
+    } finally {
+      await running.close()
+    }
+    assert.deepEqual(adapters.map(adapter => adapter.closes), [1, 1])
+  })
+
+  test('runs Kiro as a repo-read respondent in a Claude-led consensus', async () => {
+    const adapters: Array<{ options: KiroAdapterOptions; prompts: string[]; runs: number }> = []
+    const createKiroAdapter = (options: KiroAdapterOptions): KiroAdapterPort => {
+      const state: { options: KiroAdapterOptions; prompts: string[]; runs: number } = {
+        options,
+        prompts: [],
+        runs: 0,
+      }
+      adapters.push(state)
+      return {
+        run: async input => {
+          state.runs += 1
+          state.prompts.push(input.prompt)
+          if (options.onPermissionRequest) {
+            const decision = await options.onPermissionRequest({
+              request: {
+                jsonrpc: '2.0',
+                id: 901,
+                method: 'session/request_permission',
+                params: {},
+              },
+              toolName: 'read_file',
+              operation: 'read',
+              details: { path: 'README.md' },
+              paths: ['README.md'],
+            })
+            assert.equal(decision, 'allow')
+          }
+          input.onEvent?.({ type: 'claude_delta', delta: 'chunk-kiro' })
+          input.onEvent?.({ type: 'done', stopReason: 'end_turn' })
+          return { text: 'A posição do Kiro confirma o plano.\nCONSENSO: SIM', stopReason: 'end_turn' }
+        },
+        close: async () => undefined,
+      }
+    }
+    let claudeCalls = 0
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available',
+        available: true,
+        version: '2.19.0',
+        models: [{ id: 'kiro-a', displayName: 'Kiro A' }],
+      }),
+      createKiroAdapter,
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+      createQuery: scriptedQuery(() => {
+        claudeCalls += 1
+        return [
+          assistantText(
+            `sess-consensus-${claudeCalls}`,
+            claudeCalls === 1
+              ? comPlano('Posição inicial do Claude.')
+              : 'A posição do Claude confirma o plano.\nCONSENSO: SIM',
+          ),
+          successResult(`sess-consensus-${claudeCalls}`),
+        ]
+      }, []),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/kiro').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const body = {
+        prompt: 'Planeje a correção.',
+        mode: 'consensus',
+        providerId: 'primary',
+        modelId: 'default',
+        participants: [
+          { providerId: 'primary', modelId: 'default', access: 'opinion' },
+          { providerId: 'kiro', modelId: 'kiro-a', access: 'repo-read' },
+        ],
+      }
+      const events = await turnAnsweringInteractions(running.origin, body, event =>
+        event.type === 'interaction'
+          ? event.kind === 'permission' ? { choice: 'once' } : { choice: 'deny' }
+          : undefined,
+      )
+
+      assert.ok(events.some(event => event.type === 'done'))
+      assert.deepEqual(adapters.map(adapter => [adapter.options.model, adapter.runs]), [['kiro-a', 1]])
+      assert.equal(adapters[0]?.options.access, 'repo-read')
+      assert.equal(events.some(event => event.type === 'interaction' && event.kind === 'permission' && event.toolName === 'read_file'), true)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'kiro' && event.model === 'kiro-a'), true)
+      assert.equal(events.some(event => event.type === 'claude_delta' && event.delta === 'chunk-kiro'), true)
+      assert.equal(events.some(event => event.type === 'message' && event.speakerRuntime === 'kiro' && event.origin === 'debate'), true)
+      assert.match(adapters[0]?.prompts[0] ?? '', /A posição do Claude confirma o plano\./)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'reached'), true)
+      assert.equal(events.some(event => event.type === 'participant_status' && event.runtime === 'kiro' && event.state === 'done' && event.verdict === 'agreed'), true)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('runs Kiro as the consensus brain through the existing plan gate', async () => {
+    const adapters: Array<{ options: KiroAdapterOptions; prompts: string[]; runs: number }> = []
+    const createKiroAdapter = (options: KiroAdapterOptions): KiroAdapterPort => {
+      const state: { options: KiroAdapterOptions; prompts: string[]; runs: number } = {
+        options,
+        prompts: [],
+        runs: 0,
+      }
+      adapters.push(state)
+      return {
+        run: async input => {
+          state.runs += 1
+          state.prompts.push(input.prompt)
+          input.onEvent?.({ type: 'claude_delta', delta: `chunk-${state.runs}` })
+          const plan = state.runs === 1 ? 'Plano inicial do Kiro.' : 'Plano sintetizado do Kiro.'
+          return {
+            text: `${comPlano(plan)}\nCONSENSO: SIM`,
+            stopReason: 'end_turn',
+          }
+        },
+        close: async () => undefined,
+      }
+    }
+    let claudeCalls = 0
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available',
+        available: true,
+        version: '2.19.0',
+        models: [{ id: 'kiro-brain', displayName: 'Kiro cérebro' }],
+      }),
+      createKiroAdapter,
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+      createQuery: scriptedQuery(() => {
+        claudeCalls += 1
+        return [
+          assistantText(`sess-kiro-respondent-${claudeCalls}`, claudeCalls === 1
+            ? 'O plano tem um bloqueio.\nCONSENSO: NÃO'
+            : 'A objeção foi resolvida.\nCONSENSO: SIM'),
+          successResult(`sess-kiro-respondent-${claudeCalls}`),
+        ]
+      }, []),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/kiro').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Planeje a correção.',
+          mode: 'consensus',
+          providerId: 'kiro',
+          modelId: 'kiro-brain',
+          participants: [{ providerId: 'primary', modelId: 'default', access: 'opinion' }],
+        },
+        event => event.kind === 'plan_decision' ? { choice: 'deny' } : undefined,
+      )
+
+      assert.ok(events.some(event => event.type === 'done'))
+      assert.equal(claudeCalls, 2, 'Claude deve responder as rodadas, mas não preparar o cérebro')
+      assert.deepEqual(adapters.map(adapter => [adapter.options.model, adapter.options.access, adapter.runs]), [
+        ['kiro-brain', 'repo-read', 2],
+      ])
+      assert.match(adapters[0]?.prompts[0] ?? '', /ORIGINAL TASK:/)
+      assert.match(adapters[0]?.prompts[1] ?? '', /ANALYSIS FROM Padrão:/)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'kiro' && event.model === 'kiro-brain'), true)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'reached'), true)
+      assert.equal(events.some(event => event.type === 'interaction' && event.kind === 'plan_decision'), true)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_declined'), true)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('runs Kiro as the chat brain and still consults configured participants', async () => {
+    const adapters: Array<{
+      options: KiroAdapterOptions
+      prompts: string[]
+      attachments: Array<NonNullable<KiroAdapterRunInput['attachments']>>
+      runs: number
+      closes: number
+    }> = []
+    const createKiroAdapter = (options: KiroAdapterOptions): KiroAdapterPort => {
+      const state: {
+        options: KiroAdapterOptions
+        prompts: string[]
+        attachments: Array<NonNullable<KiroAdapterRunInput['attachments']>>
+        runs: number
+        closes: number
+      } = {
+        options,
+        prompts: [],
+        attachments: [],
+        runs: 0,
+        closes: 0,
+      }
+      adapters.push(state)
+      return {
+        run: async input => {
+          state.runs += 1
+          state.prompts.push(input.prompt)
+          state.attachments.push(input.attachments ?? [])
+          input.onEvent?.({ type: 'claude_delta', delta: 'chunk-kiro-chat' })
+          input.onEvent?.({ type: 'done', stopReason: 'end_turn' })
+          return { text: 'Resposta direta do Kiro.', stopReason: 'end_turn' }
+        },
+        close: async () => {
+          state.closes += 1
+        },
+      }
+    }
+    let claudeCalls = 0
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available',
+        available: true,
+        version: '2.19.0',
+        models: [{ id: 'kiro-chat', displayName: 'Kiro Chat' }],
+      }),
+      createKiroAdapter,
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+      createQuery: scriptedQuery(() => {
+        claudeCalls += 1
+        return [
+          assistantText(`sess-kiro-chat-${claudeCalls}`, 'Resposta do participante Claude.'),
+          successResult(`sess-kiro-chat-${claudeCalls}`),
+        ]
+      }, []),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/kiro').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Responda diretamente no Chat vendo [Image #1].',
+          mode: 'chat',
+          providerId: 'kiro',
+          modelId: 'kiro-chat',
+          participants: [{ providerId: 'primary', modelId: 'default', access: 'opinion' }],
+          attachments: [{ name: 'captura.png', mediaType: 'image/png', data: 'iVBORw0KGgo=' }],
+        },
+        () => undefined,
+      )
+
+      assert.ok(events.some(event => event.type === 'done'))
+      assert.equal(claudeCalls, 1, 'Claude deve aparecer apenas como participante consultado')
+      assert.deepEqual(adapters.map(adapter => [adapter.options.model, adapter.options.access, adapter.runs]), [
+        ['kiro-chat', 'repo-write', 1],
+      ])
+      assert.match(adapters[0]?.prompts[0] ?? '', /Responda diretamente no Chat vendo \[Image #1\]\./)
+      assert.deepEqual(adapters[0]?.attachments, [[
+        { name: 'captura.png', mediaType: 'image/png', data: 'iVBORw0KGgo=' },
+      ]])
+      assert.equal(events.some(event =>
+        event.type === 'message' && event.origin === 'brain' && event.speakerRuntime === 'kiro' && event.model === 'kiro-chat'), true)
+      assert.equal(events.some(event =>
+        event.type === 'claude_delta' &&
+        event.delta === 'chunk-kiro-chat' &&
+        event.origin === 'brain' &&
+        event.speakerLabel === 'Kiro Chat' &&
+        event.speakerRuntime === 'kiro'), true)
+      assert.equal(events.some(event => event.type === 'participant_status' && event.runtime === 'kiro'), false)
+    } finally {
+      await running.close()
+    }
+    assert.deepEqual(adapters.map(adapter => adapter.closes), [1])
+  })
+
+  test('forwards a Kiro Chat write request to the frontend permission interaction', async () => {
+    const accesses: string[] = []
+    const permissionRequests: KiroPermissionRequest[] = []
+    const createKiroAdapter = (options: KiroAdapterOptions): KiroAdapterPort => {
+      accesses.push(options.access ?? 'opinion')
+      return {
+        run: async input => {
+          const request: KiroPermissionRequest = {
+            request: {
+              jsonrpc: '2.0',
+              id: 'write-1',
+              method: 'session/request_permission',
+              params: { sessionId: 'session-1' },
+            },
+            toolName: 'write',
+            operation: 'write',
+            details: { path: 'src/login.html', content: '<form />' },
+            paths: ['src/login.html'],
+          }
+          permissionRequests.push(request)
+          const permission = await options.onPermissionRequest?.(request)
+          assert.equal(permission, 'allow')
+          input.onEvent?.({ type: 'claude_delta', delta: 'Arquivos criados.' })
+          return { text: 'Arquivos criados.', stopReason: 'end_turn' }
+        },
+        close: async () => undefined,
+      }
+    }
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available',
+        available: true,
+        version: '2.19.0',
+        models: [{ id: 'kiro-writer', displayName: 'Kiro Writer' }],
+      }),
+      createKiroAdapter,
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Crie a página de login.',
+          mode: 'chat',
+          providerId: 'kiro',
+          modelId: 'kiro-writer',
+        },
+        event => event.type === 'interaction' && event.kind === 'permission'
+          ? { choice: 'once' }
+          : undefined,
+      )
+
+      assert.deepEqual(accesses, ['repo-write'])
+      assert.equal(permissionRequests.length, 1)
+      const permission = events.find(event => event.type === 'interaction' && event.kind === 'permission')
+      assert.ok(permission, 'o pedido write do Kiro deve virar interação no stream')
+      assert.equal(permission?.toolName, 'write')
+      assert.deepEqual(permission?.details, { path: 'src/login.html', content: '<form />' })
+      assert.equal(events.some(event => event.type === 'message' && event.origin === 'brain'), true)
+      const interactions = events.find(event => event.type === 'interaction_telemetry')
+      assert.deepEqual(
+        interactions && {
+          emitted: interactions.emitted,
+          resolved: interactions.resolved,
+          expired: interactions.expired,
+        },
+        { emitted: 1, resolved: 1, expired: 0 },
+      )
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('does not open a human permission interaction for an allowlisted Kiro write in automatic mode', async () => {
+    const permissionDecisions: Array<'allow' | 'deny'> = []
+    const createKiroAdapter = (options: KiroAdapterOptions): KiroAdapterPort => ({
+      run: async input => {
+        if (!options.onPermissionRequest) throw new Error('Kiro Chat sem callback de permissão')
+        const decision = await options.onPermissionRequest({
+          request: {
+            jsonrpc: '2.0',
+            id: 'auto-write-1',
+            method: 'session/request_permission',
+            params: { sessionId: 'session-1' },
+          },
+          toolName: 'write',
+          operation: 'write',
+          details: { path: 'src/login.html' },
+          paths: ['src/login.html'],
+        })
+        permissionDecisions.push(decision)
+        input.onEvent?.({ type: 'claude_delta', delta: 'Arquivo criado.' })
+        return { text: 'Arquivo criado.', stopReason: 'end_turn' }
+      },
+      close: async () => undefined,
+    })
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available' as const,
+        available: true,
+        version: '2.19.0',
+        models: [{ id: 'kiro-writer', displayName: 'Kiro Writer' }],
+      }),
+      createKiroAdapter,
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Crie a página de login sem interromper o fluxo.',
+          mode: 'chat',
+          permissionMode: 'auto',
+          providerId: 'kiro',
+          modelId: 'kiro-writer',
+        },
+        event => event.type === 'interaction' && event.kind === 'permission'
+          ? { choice: 'deny' }
+          : undefined,
+      )
+
+      assert.deepEqual(permissionDecisions, ['allow'])
+      assert.equal(events.some(event => event.type === 'interaction' && event.kind === 'permission'), false)
+      assert.equal(events.some(event => event.type === 'message' && event.origin === 'brain'), true)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('keeps unsupported Kiro repository access rejected in Chat', async () => {
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available',
+        available: true,
+        version: '2.19.0',
+        models: [{ id: 'kiro-a', displayName: 'Kiro A' }],
+      }),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/kiro').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+
+      const withRepoAccess = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Pergunta',
+          mode: 'chat',
+          providerId: 'primary',
+          modelId: 'default',
+          participants: [{ providerId: 'kiro', modelId: 'kiro-a', access: 'repo' }],
+        }),
+      })
+      assert.equal(withRepoAccess.status, 400)
+      assert.match(await withRepoAccess.text(), /leitura de opinião/i)
+
+      const repoReadInChat = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Pergunta',
+          mode: 'chat',
+          providerId: 'primary',
+          modelId: 'default',
+          participants: [{ providerId: 'kiro', modelId: 'kiro-a', access: 'repo-read' }],
+        }),
+      })
+      assert.equal(repoReadInChat.status, 400)
+      assert.match(await repoReadInChat.text(), /somente no Consenso/i)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('keeps Chat slash commands on the Claude brain path', async () => {
+    const running = await withServer({
+      discoverKiro: async () => ({
+        status: 'available',
+        available: true,
+        version: '2.19.0',
+        models: [{ id: 'kiro-a', displayName: 'Kiro A' }],
+      }),
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [{ value: 'default', displayName: 'Padrão', description: '' }],
+      }),
+    })
+    try {
+      const response = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: '/compact',
+          mode: 'chat',
+          providerId: 'kiro',
+          modelId: 'kiro-a',
+        }),
+      })
+      assert.equal(response.status, 400)
+      assert.match(await response.text(), /precisam de um cérebro Claude/i)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('gives the second Claude participant the first participant perspective', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [
+          { value: 'default', displayName: 'Padrão', description: '' },
+          { value: 'sonnet', displayName: 'Sonnet', description: '' },
+        ],
+      }),
+      createQuery: scriptedQuery(
+        params => {
+          const isConsult = typeof params?.options.systemPrompt === 'string'
+          const sessionId = isConsult ? `sess-${String(params?.options.model)}` : 'sess-brain'
+          return [
+            assistantText(sessionId, isConsult ? `Resposta de ${String(params?.options.model)}` : 'Resposta principal'),
+            successResult(sessionId),
+          ]
+        },
+        captured,
+      ),
+    })
+    try {
+      await running.get('/api/state')
+      await readStream(await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Pergunta da conversa',
+          consensus: false,
+          providerId: 'primary',
+          modelId: 'default',
+          participants: [
+            { providerId: 'primary', modelId: 'default', label: 'Opinador A', seat: 1 },
+            { providerId: 'primary', modelId: 'sonnet', label: 'Opinador B', seat: 2 },
+          ],
+        }),
+      }))
+
+      const consultations = captured.filter(turn => typeof turn.options.systemPrompt === 'string')
+      assert.equal(consultations.length, 2)
+      const firstPrompt = await capturedPromptText(consultations[0])
+      const secondPrompt = await capturedPromptText(consultations[1])
+      assert.doesNotMatch(firstPrompt, /PERSPECTIVAS DOS OUTROS AGENTES NESTA CONVERSA:/)
+      assert.match(secondPrompt, /PERSPECTIVAS DOS OUTROS AGENTES NESTA CONVERSA:/)
+      assert.match(secondPrompt, /Pergunta da conversa\n\nPERSPECTIVAS DOS OUTROS AGENTES NESTA CONVERSA:/)
+      assert.match(secondPrompt, /Padrão/)
+      assert.match(secondPrompt, /Resposta de default/)
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('keeps Claude consultation sessions isolated per participant', async () => {
+    const captured: CapturedTurn[] = []
+    const running = await withServer({
+      fetchClaudeCatalog: async () => ({
+        commands: [],
+        models: [
+          { value: 'default', displayName: 'Padrão', description: '' },
+          { value: 'sonnet', displayName: 'Sonnet', description: '' },
+        ],
+      }),
+      createQuery: scriptedQuery(
+        params => {
+          const isConsult = typeof params?.options.systemPrompt === 'string'
+          const sessionId = isConsult
+            ? String(params?.options.model) === 'default' ? 'sess-consult-a' : 'sess-consult-b'
+            : 'sess-brain'
+          return [assistantText(sessionId, 'Resposta'), successResult(sessionId)]
+        },
+        captured,
+      ),
+    })
+    try {
+      await running.get('/api/state')
+      const body = {
+        prompt: 'Pergunta da conversa',
+        consensus: false,
+        providerId: 'primary',
+        modelId: 'default',
+        participants: [
+          { providerId: 'primary', modelId: 'default', label: 'Opinador A', seat: 1 },
+          { providerId: 'primary', modelId: 'sonnet', label: 'Opinador B', seat: 2 },
+        ],
+      }
+      const firstResponse = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const firstBody = await firstResponse.text()
+      assert.equal(firstResponse.status, 200, firstBody)
+      const secondResponse = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const secondBody = await secondResponse.text()
+      assert.equal(secondResponse.status, 200, secondBody)
+
+      const consultations = captured.filter(turn => typeof turn.options.systemPrompt === 'string')
+      assert.deepEqual(consultations.map(turn => turn.options.resume), [
+        undefined,
+        undefined,
+        'sess-consult-a',
+        'sess-consult-b',
+      ])
+      assert.equal(CHAT_CONSULTATION_REPO_POLICY.sessionKey, 'consulta')
+      assert.equal(CHAT_CONSULTATION_OPINION_POLICY.sessionKey, 'consulta')
+    } finally {
+      await running.close()
+    }
+  })
+
+  test('adds earlier Codex participant perspectives to the next Codex prompt', async () => {
+    const prompts: string[] = []
+    let threadNumber = 0
+    const running = await withServer({
+      createCodex: () => ({
+        probe: async () => ({ available: true }),
+        listModels: async () => [
+          { id: 'gpt-a', displayName: 'Codex A', isDefault: true, supportedEfforts: [] },
+          { id: 'gpt-b', displayName: 'Codex B', isDefault: false, supportedEfforts: [] },
+          { id: 'gpt-c', displayName: 'Codex C', isDefault: false, supportedEfforts: [] },
+        ],
+        startOrResumeThread: async () => `thread-${threadNumber++}`,
+        runTurn: async (threadId, prompt) => {
+          prompts.push(prompt)
+          return codexTurn(`Resposta de ${threadId}`)
+        },
+        close: () => undefined,
+        startReviewThread: async () => 'thread-revisao',
+        startImplementationThread: async () => 'thread-implementacao',
+        runImplementationTurn: async () => codexTurn(''),
+      }),
+    })
+    try {
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const state = await running.get('/api/codex').then(response => response.json())
+        if (state.status !== 'checking') break
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      const response = await fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Pergunta do Codex',
+          consensus: false,
+          providerId: 'codex',
+          modelId: 'gpt-a',
+          participants: [
+            { providerId: 'codex', modelId: 'gpt-b', label: 'Participante A', seat: 1 },
+            { providerId: 'codex', modelId: 'gpt-c', label: 'Participante B', seat: 2 },
+          ],
+        }),
+      })
+      assert.equal(response.status, 200, await response.text())
+      assert.equal(prompts.length, 3)
+      assert.doesNotMatch(prompts[1] ?? '', /PERSPECTIVAS DOS OUTROS AGENTES NESTA CONVERSA:/)
+      assert.match(prompts[2] ?? '', /PERSPECTIVAS DOS OUTROS AGENTES NESTA CONVERSA:/)
+      assert.match(prompts[2] ?? '', /Codex B/)
+      assert.match(prompts[2] ?? '', /Resposta de thread-1/)
+    } finally {
+      await running.close()
+    }
+  })
+
   test('Codex participant resumes thread on second turn and isolates across conversations and models', async () => {
     const startedThreads: Array<string | undefined> = []
     const captured: CapturedTurn[] = []

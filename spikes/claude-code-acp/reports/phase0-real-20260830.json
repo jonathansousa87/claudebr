@@ -1,0 +1,269 @@
+{
+  "generatedAt": "2026-08-30T19:34:52.767Z",
+  "status": "success",
+  "command": "npx",
+  "args": [
+    "--yes",
+    "@agentclientprotocol/claude-agent-acp@0.70.0"
+  ],
+  "cwd": "/tmp/claude-code-acp-phase0",
+  "adapter": {
+    "package": "@agentclientprotocol/claude-agent-acp",
+    "version": "0.70.0",
+    "backend": "Claude Agent SDK",
+    "nodeRequirement": ">=22"
+  },
+  "authentication": {
+    "initializeAuthMethods": [],
+    "requestedMethod": null,
+    "result": "not-requested"
+  },
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "_meta": {
+        "claudeCode": {
+          "promptQueueing": true
+        }
+      },
+      "promptCapabilities": {
+        "image": true,
+        "embeddedContext": true
+      },
+      "mcpCapabilities": {
+        "http": true,
+        "sse": true
+      },
+      "auth": {
+        "logout": {}
+      },
+      "providers": {},
+      "loadSession": true,
+      "sessionCapabilities": {
+        "additionalDirectories": {},
+        "close": {},
+        "delete": {},
+        "fork": {},
+        "list": {},
+        "resume": {}
+      }
+    },
+    "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "title": "Claude Agent",
+      "version": "0.70.0"
+    },
+    "authMethods": []
+  },
+  "session": {
+    "sessionId": "<redacted>",
+    "configOptions": [
+      {
+        "id": "mode",
+        "name": "Mode",
+        "description": "Session permission mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "auto",
+        "options": [
+          {
+            "value": "auto",
+            "name": "Auto",
+            "description": "Use a model classifier to approve/deny permission prompts"
+          },
+          {
+            "value": "default",
+            "name": "Manual",
+            "description": "Standard behavior, prompts for dangerous operations"
+          },
+          {
+            "value": "acceptEdits",
+            "name": "Accept Edits",
+            "description": "Auto-accept file edit operations"
+          },
+          {
+            "value": "plan",
+            "name": "Plan Mode",
+            "description": "Planning mode, no actual tool execution"
+          },
+          {
+            "value": "dontAsk",
+            "name": "Don't Ask",
+            "description": "Don't prompt for permissions, deny if not pre-approved"
+          },
+          {
+            "value": "bypassPermissions",
+            "name": "Bypass Permissions",
+            "description": "Bypass all permission checks"
+          }
+        ]
+      },
+      {
+        "id": "model",
+        "name": "Model",
+        "description": "AI model to use",
+        "category": "model",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default (recommended)",
+            "description": "Sonnet"
+          },
+          {
+            "value": "sonnet",
+            "name": "Sonnet",
+            "description": "Sonnet 5 · Efficient for routine tasks"
+          },
+          {
+            "value": "claude-fable-5[1m]",
+            "name": "Fable",
+            "description": "Fable 5 · Most capable for your hardest and longest-running tasks · Requires usage credits"
+          },
+          {
+            "value": "opus",
+            "name": "Opus",
+            "description": "Opus 5 · Best for everyday, complex tasks · ~2× usage vs Sonnet"
+          },
+          {
+            "value": "haiku",
+            "name": "Haiku",
+            "description": "Haiku 4.5 · Fastest for quick answers"
+          }
+        ]
+      },
+      {
+        "id": "effort",
+        "name": "Effort",
+        "description": "Available effort levels for this model",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          },
+          {
+            "value": "xhigh",
+            "name": "Xhigh"
+          },
+          {
+            "value": "max",
+            "name": "Max"
+          }
+        ]
+      },
+      {
+        "id": "agent",
+        "name": "Agent",
+        "description": "Main-thread agent persona",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default",
+            "description": "Standard Claude Code agent"
+          },
+          {
+            "value": "api-tester",
+            "name": "api-tester",
+            "description": "Tests HTTP APIs — sends curl requests, validates responses, checks status codes, response times, schema shape. Use for smoke-testing endpoints after changes, verifying OpenAPI conformance, or reproducing API-related bugs."
+          },
+          {
+            "value": "build-runner",
+            "name": "build-runner",
+            "description": "Executes build commands (mvn/gradle/npm/cargo/make) and reports the raw result. Use this agent for compiling projects, building Docker images, or running any build command where the only task is \"execute and report\" — not to analyze failures. If the build fails, escalate analysis to error-analyzer."
+          },
+          {
+            "value": "caveman:cavecrew-builder",
+            "name": "caveman:cavecrew-builder",
+            "description": "Surgical 1-2 file edit. Typo fixes, single-function rewrites, mechanical renames, comment removal, format-preserving tweaks. Hard refuses 3+ file scope. Returns caveman diff receipt. Use when scope is bounded and obvious; do NOT use for new features, new files (unless asked), or cross-file refactors."
+          },
+          {
+            "value": "caveman:cavecrew-investigator",
+            "name": "caveman:cavecrew-investigator",
+            "description": "Read-only code locator. Returns file:line table for \"where is X defined\", \"what calls Y\", \"list all uses of Z\", \"map this directory\". Output is caveman-compressed so the main thread eats ~60% fewer tokens than vanilla Explore. Refuses to suggest fixes."
+          },
+          {
+            "value": "caveman:cavecrew-reviewer",
+            "name": "caveman:cavecrew-reviewer",
+            "description": "Diff/branch/file reviewer. One line per finding, severity-tagged, no praise, no scope creep. Output format `path:line: <emoji> <severity>: <problem>. <fix>.` Use for \"review this PR\", \"review my diff\", \"audit this file\". Skips formatting nits unless they change meaning."
+          },
+          {
+            "value": "caveman:docs:AGENTS",
+            "name": "caveman:docs:AGENTS",
+            "description": "Agent from caveman plugin"
+          },
+          {
+            "value": "caveman:docs:CLAUDE",
+            "name": "caveman:docs:CLAUDE",
+            "description": "Agent from caveman plugin"
+          },
+          {
+            "value": "commit-writer",
+            "name": "commit-writer",
+            "description": "Writes a conventional commit message based on staged changes. Use this agent when ready to commit — it reads git diff and produces a concise, conventional-commit-formatted message. Does not run git commit itself."
+          },
+          {
+            "value": "debug-investigator",
+            "name": "debug-investigator",
+            "description": "Investigates a reported bug to find root cause. Use when a user reports \"X doesn't work\" or \"Y gives wrong result\" — this agent reproduces, isolates, and identifies the underlying defect. Deep reasoning."
+          },
+          {
+            "value": "devops-helper",
+            "name": "devops-helper",
+            "description": "Handles infrastructure-as-code and deployment tasks — Docker, docker-compose, Kubernetes manifests, Kafka configs, CI/CD pipelines, nginx, systemd units. Use for writing/editing ops configs, running container commands, troubleshooting deployment-layer issues."
+          },
+          {
+            "value": "error-analyzer",
+            "name": "error-analyzer",
+            "description": "Analyzes build or test failures to find root cause. Invoked after build-runner or test-runner reports failure. Reads error output, traces back to source code, identifies the actual cause, and proposes a minimal fix. Deep reasoning — uses strong model."
+          },
+          {
+            "value": "log-parser",
+            "name": "log-parser",
+            "description": "Parses long build/test/application logs to extract structured information — errors, warnings, stack traces, timing stats. Use when you have verbose output (CI logs, docker logs, mvn/gradle output) and need key info extracted. Does not diagnose; just extracts."
+          },
+          {
+            "value": "migration-runner",
+            "name": "migration-runner",
+            "description": "Handles database migrations — Flyway, Liquibase, Alembic, Prisma, TypeORM, Rails migrations. Writes new migration files, runs migrations, rolls back, inspects schema state."
+          },
+          {
+            "value": "test-runner",
+            "name": "test-runner",
+            "description": "Executes test suites (mvn test/gradle test/npm test/pytest/jest/cargo test) and reports raw results. Use this agent to run tests where the task is \"execute and report\" — not to diagnose failures. If tests fail, escalate to error-analyzer for root cause analysis."
+          }
+        ]
+      }
+    ]
+  },
+  "metrics": {
+    "initializeMs": 787.35,
+    "sessionCreateMs": 874.9,
+    "ttfbMs": null,
+    "promptDurationMs": null,
+    "shutdownMs": 27.74,
+    "streamChunkCount": 0,
+    "responseCharacters": 0,
+    "exitCode": 0,
+    "exitSignal": null,
+    "shutdownEscalation": "eof"
+  },
+  "protocolLog": "/home/kadabra/Documentos/projetos/back/consenso/spikes/claude-code-acp/protocol-log/phase0-real.jsonl"
+}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Square } from 'lucide-react'
-import { parseIdentity, providerLabelOf, type CodexModel, type ProviderCatalog } from '@/lib/models'
+import { ArrowUp, Languages, Mic, Paperclip, Sparkles, Square } from 'lucide-react'
+import { listModelsForRole, modelOptionMatchesId, parseIdentity, providerLabelOf, type CodexModel, type ProviderCatalog } from '@/lib/models'
 import { TaskCostBanner, type TaskCostEvent } from './cards'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ModeDropdown } from './composer/ModeDropdown'
@@ -8,7 +8,7 @@ import { ModelPicker } from './composer/ModelPicker'
 import { PermissionPicker } from './composer/PermissionPicker'
 import { ParticipantsPopover } from './composer/ParticipantsPopover'
 import { InstructionsAndAttachments } from './composer/InstructionsAndAttachments'
-import { MAX_PARTICIPANTS, normalizeParticipantSeats, type FallbackSelection, type ParticipantSeat } from './composer/types'
+import { COMPOSER_TRIGGER_CLASS, MAX_PARTICIPANTS, normalizeParticipantSeats, type FallbackSelection, type ParticipantSeat } from './composer/types'
 import {
   fileAsBase64,
   imageMarker,
@@ -58,12 +58,13 @@ export type TurnPayload = {
   modelId: string
   permissionMode: string
   mode: Mode
+  translate?: boolean
   fallback?: { providerId: string; modelId: string; effort?: string }
   groundPlanProof: boolean
   effort: string
   implementationReviewer: string
   implementationReviewerEffort: string
-  participants: Array<{ providerId: string; modelId: string; effort?: string; access: 'repo' | 'opinion' }>
+  participants: Array<{ providerId: string; modelId: string; effort?: string; access: 'repo' | 'repo-read' | 'opinion' }>
   attachments: Array<{ name: string; mediaType: string; data: string }>
   attachmentViews: Array<{ name: string; mediaType: string; previewUrl?: string; marker?: number }>
 }
@@ -71,6 +72,9 @@ export type TurnPayload = {
 type Props = {
   busy: boolean
   codexAvailable: boolean
+  modelStatus?: 'loading' | 'ready' | 'error'
+  modelError?: string
+  onRetryModels?: () => void
   catalog: ProviderCatalog
   commands?: CommandEntry[]
   models: Array<{ value: string; displayName?: string }>
@@ -107,6 +111,8 @@ export function Composer(props: Props) {
   const {
     busy,
     codexAvailable,
+    modelStatus = 'ready',
+    modelError,
     catalog,
     models,
     codexModels,
@@ -119,6 +125,13 @@ export function Composer(props: Props) {
   } = props
 
   const [prompt, setPrompt] = useState('')
+  const [translateInput, setTranslateInput] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('claudebr:translate-input') === 'true'
+    } catch {
+      return false
+    }
+  })
   const [attachments, setAttachments] = useState<LocalAttachment[]>([])
   const [implementationReviewer, setImplementationReviewer] = useState(
     () => localStorage.getItem('claudebr:implementation-reviewer') ?? '',
@@ -127,7 +140,6 @@ export function Composer(props: Props) {
     () => localStorage.getItem('claudebr:implementation-reviewer-effort') ?? '',
   )
   const [dragging, setDragging] = useState(false)
-  const [reviewerOptions, setReviewerOptions] = useState<CodexModel[]>(codexModels)
   const [participantError, setParticipantError] = useState('')
   const [fallback, setFallback] = useState<FallbackSelection>({ model: '', effort: '' })
   const [commandMenuDismissed, setCommandMenuDismissed] = useState(false)
@@ -141,11 +153,18 @@ export function Composer(props: Props) {
   // Numeração dos marcadores `[Image #N]` no prompt; histórica, não recomeça.
   const nextImageMarkerRef = useRef(1)
 
-  useEffect(() => setReviewerOptions(codexModels), [codexModels])
-
   const { seats } = props
 
   const identity = useMemo(() => parseIdentity(selectedModelValue), [selectedModelValue])
+  const validModelSelection = useMemo(
+    () => Boolean(
+      identity.modelId && listModelsForRole('brain', { catalog, models, codexModels }).some(({ options }) =>
+        options.some(option => option.providerId === identity.providerId && modelOptionMatchesId(option, identity.modelId)),
+      ),
+    ),
+    [catalog, models, codexModels, identity],
+  )
+  const canSend = modelStatus === 'ready' && validModelSelection
   const fallbackSelection = props.fallback ?? fallback
   const slashCommand = findSlashCommand(prompt)
   const slashQuery = slashCommand?.query ?? null
@@ -272,6 +291,7 @@ export function Composer(props: Props) {
 
   async function submit(submitEvent?: React.FormEvent) {
     submitEvent?.preventDefault()
+    if (!canSend) return
     const text = prompt.trim()
     const sentAttachments = attachments
     const instructions = props.librarySelection.templates
@@ -301,6 +321,7 @@ export function Composer(props: Props) {
       modelId: identity.modelId,
       permissionMode,
       mode,
+      translate: translateInput,
       ...(mode !== 'chat' && fallbackIdentity.modelId
         ? {
             fallback: {
@@ -320,7 +341,11 @@ export function Composer(props: Props) {
           return {
             ...seatIdentity,
             ...(seat.effort ? { effort: seat.effort } : {}),
-            access: seat.access || 'repo',
+            access: seatIdentity.providerId === 'kiro'
+              ? mode === 'consensus' && seat.access === 'repo-read' ? 'repo-read' : 'opinion'
+              : seatIdentity.providerId === 'antigravity'
+                ? 'opinion'
+              : seat.access === 'opinion' ? 'opinion' : 'repo',
           }
         }),
       attachments: payloadAttachments,
@@ -365,7 +390,7 @@ export function Composer(props: Props) {
         <TaskCostBanner event={props.taskCost.event as unknown as TaskCostEvent} />
       )}
       <form
-        className={`composer rounded-md border border-line-strong bg-surface-subtle shadow-panel transition-[border-color,box-shadow] duration-150 focus-within:border-line-focus${dragging ? ' dragging border-action bg-action-soft' : ''}`}
+        className={`composer material-chrome rounded-lg border border-line-strong shadow-floating transition-[border-color,box-shadow] duration-150 focus-within:border-line-focus${dragging ? ' dragging border-action bg-action-soft' : ''}`}
         id="composer"
         onSubmit={event => void submit(event)}
         onDragOver={event => {
@@ -407,6 +432,29 @@ export function Composer(props: Props) {
           </p>
         )}
 
+        {modelStatus === 'error' ? (
+          <div className="flex items-center justify-between gap-3 px-3.5 pb-1 text-xs text-danger" role="alert">
+            <span>{modelError || 'Não foi possível carregar os modelos.'}</span>
+            {props.onRetryModels && (
+              <button
+                type="button"
+                className="shrink-0 font-semibold underline underline-offset-2 hover:text-danger/80"
+                onClick={props.onRetryModels}
+              >
+                Tentar novamente
+              </button>
+            )}
+          </div>
+        ) : modelStatus === 'loading' ? (
+          <p className="px-3.5 pb-1 text-xs text-ink-muted" role="status" aria-label="Carregando modelos">
+            Carregando modelos…
+          </p>
+        ) : !validModelSelection ? (
+          <p className="px-3.5 pb-1 text-xs text-ink-muted" role="status" aria-label="Selecione um modelo para enviar">
+            Selecione um modelo para enviar.
+          </p>
+        ) : null}
+
         <div className="composer-input-row relative px-3.5 pb-1 pt-3">
           <label className="sr-only" htmlFor="prompt">
             Mensagem ou instrução técnica
@@ -414,7 +462,8 @@ export function Composer(props: Props) {
           <textarea
             id="prompt"
             ref={textareaRef}
-            className="block max-h-40 w-full resize-none border-0 bg-transparent p-0 text-sm leading-normal text-ink-primary outline-none placeholder:text-ink-muted"
+            className="block max-h-40 w-full resize-none border-0 bg-transparent p-0 text-sm leading-normal text-ink-primary outline-none placeholder:text-ink-muted disabled:cursor-not-allowed disabled:opacity-60"
+            disabled={!canSend}
             rows={1}
             placeholder="Instrua o Consenso ou digite / para ver comandos…"
             autoComplete="off"
@@ -506,7 +555,7 @@ export function Composer(props: Props) {
           )}
         </div>
 
-        <div className="composer-controls-bar flex flex-wrap items-center justify-between gap-2 rounded-b-[inherit] border-t border-line bg-canvas px-3 py-2 max-[820px]:flex-col max-[820px]:items-stretch">
+        <div className="composer-controls-bar flex flex-wrap items-center justify-between gap-2 rounded-b-[inherit] border-t border-line bg-transparent px-3 py-2 max-[820px]:flex-col max-[820px]:items-stretch">
           <div className="flex flex-wrap items-center gap-1">
             <ModeDropdown
               mode={mode}
@@ -517,6 +566,7 @@ export function Composer(props: Props) {
               catalog={catalog}
               models={models}
               codexModels={codexModels}
+              role="brain"
               selectedModelValue={selectedModelValue}
               effort={effort}
               disabled={busy}
@@ -531,6 +581,35 @@ export function Composer(props: Props) {
               onGroundProofChange={props.onGroundProofChange}
               disabled={busy}
             />
+            <button
+              type="button"
+              id="translate-toggle"
+              disabled={busy}
+              aria-pressed={translateInput}
+              aria-label="Traduzir PT→EN"
+              title={
+                translateInput
+                  ? 'Tradução PT→EN ativada: sua mensagem será traduzida antes de ser enviada ao modelo'
+                  : 'Tradução PT→EN desativada: sua mensagem será enviada em português original'
+              }
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+                translateInput
+                  ? 'size-8 justify-center gap-0 border border-line-strong bg-surface-active px-0 font-medium text-ink-primary'
+                  : 'size-8 justify-center gap-0 px-0 text-ink-secondary hover:bg-surface-hover hover:text-ink-primary'
+              }`}
+              onClick={() => {
+                setTranslateInput(current => {
+                  const next = !current
+                  try {
+                    if (next) localStorage.setItem('claudebr:translate-input', 'true')
+                    else localStorage.removeItem('claudebr:translate-input')
+                  } catch {}
+                  return next
+                })
+              }}
+            >
+              <Languages aria-hidden="true" className="size-3.5 shrink-0" />
+            </button>
             {showParticipants && (
               <ParticipantsPopover
                 seats={seats}
@@ -546,7 +625,6 @@ export function Composer(props: Props) {
                 showReviewer={showReviewer}
                 implementationReviewer={implementationReviewer}
                 implementationReviewerEffort={implementationReviewerEffort}
-                reviewerOptions={reviewerOptions}
                 fallback={fallbackSelection}
                 fallbackRuntime={identity.providerId === 'codex' ? 'codex' : 'claude'}
                 onFallbackChange={next => {
@@ -567,7 +645,7 @@ export function Composer(props: Props) {
             )}
 
             <button
-              className="attach-button prompt-library-button inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface px-2.25 py-1.25 text-[11px] font-medium text-ink-secondary transition hover:border-line-strong hover:bg-surface-elevated hover:text-ink-primary"
+              className={`attach-button prompt-library-button ${COMPOSER_TRIGGER_CLASS}${props.librarySelection.skills.length > 0 ? ' bg-surface-hover text-ink-primary' : ''}`}
               id="prompt-library-button"
               type="button"
               aria-controls="prompt-library"
@@ -575,12 +653,12 @@ export function Composer(props: Props) {
               title="Ações e Skills por etapa"
               onClick={props.onToggleLibrary}
             >
-              <span className="btn-icon">✦</span>
+              <Sparkles aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
               <span>Skills{props.librarySelection.skills.length > 0 ? ` · ${props.librarySelection.skills.length}` : ''}</span>
             </button>
 
             <button
-              className="attach-button inline-flex items-center gap-1.5 rounded-xs border border-line bg-surface px-2.25 py-1.25 text-[11px] font-medium text-ink-secondary transition hover:border-line-strong hover:bg-surface-elevated hover:text-ink-primary disabled:pointer-events-none disabled:opacity-50"
+              className={COMPOSER_TRIGGER_CLASS + ' attach-button'}
               id="attach-button"
               type="button"
               title="Anexar arquivos"
@@ -594,9 +672,7 @@ export function Composer(props: Props) {
                 fileInputRef.current?.click()
               }}
             >
-              <span aria-hidden="true" className="btn-icon">
-                ＋
-              </span>
+              <Paperclip aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
               <span className="attach-label">Arquivo</span>
             </button>
             <input
@@ -616,37 +692,48 @@ export function Composer(props: Props) {
             />
           </div>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              {busy ? (
-                <button
-                  className="send-button stop-button group inline-flex size-11 items-center justify-center rounded-full border-0 bg-transparent p-0 text-white transition disabled:pointer-events-none disabled:opacity-50"
-                  id="send-button"
-                  type="button"
-                  aria-label="Parar"
-                  onClick={event => {
-                    event.preventDefault()
-                    void props.onStop()
-                  }}
-                >
-                  <span className="grid size-9 place-items-center rounded-full bg-danger opacity-80 transition group-hover:bg-[#e11d48] group-hover:opacity-100">
-                    <Square aria-hidden="true" className="size-3" fill="currentColor" />
-                  </span>
-                </button>
-              ) : (
-                <button className="send-button group inline-flex size-11 items-center justify-center rounded-full border-0 bg-transparent p-0 text-white transition disabled:pointer-events-none disabled:opacity-50" id="send-button" type="submit" aria-label="Enviar">
-                  <span className="grid size-9 place-items-center rounded-full bg-action opacity-80 transition group-hover:bg-action-hover group-hover:opacity-100">
-                    <ArrowUp aria-hidden="true" className="size-4" />
-                  </span>
-                </button>
-              )}
-            </TooltipTrigger>
-            <TooltipContent>
-              {busy
-                ? 'Parar'
-                : `Enter envia · Shift+Enter quebra linha · Cobrança: ${providerLabelOf(catalog, identity.providerId || 'primary')}`}
-            </TooltipContent>
-          </Tooltip>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              disabled
+              className="grid size-11 place-items-center bg-transparent text-ink-muted disabled:cursor-not-allowed disabled:opacity-60"
+              aria-label="Microfone (em breve)"
+              title="Microfone (em breve)"
+            >
+              <Mic aria-hidden="true" className="size-4" />
+            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {busy ? (
+                  <button
+                    className="send-button stop-button group inline-flex size-11 items-center justify-center rounded-[7px] border-0 bg-transparent p-0 text-danger transition disabled:pointer-events-none disabled:opacity-50"
+                    id="send-button"
+                    type="button"
+                    aria-label="Parar"
+                    onClick={event => {
+                      event.preventDefault()
+                      void props.onStop()
+                    }}
+                  >
+                    <span className="grid size-9 place-items-center rounded-[7px] border border-danger text-danger transition duration-200 ease-out group-hover:border-danger group-hover:bg-danger group-hover:text-white">
+                      <Square aria-hidden="true" className="size-3" fill="currentColor" />
+                    </span>
+                  </button>
+                ) : (
+                  <button className="send-button group inline-flex size-11 items-center justify-center rounded-[7px] border-0 bg-transparent p-0 text-action transition disabled:pointer-events-none disabled:opacity-50" id="send-button" type="submit" aria-label="Enviar" disabled={!canSend}>
+                    <span className="grid size-9 place-items-center rounded-[7px] border border-action text-action transition duration-200 ease-out group-hover:border-action-hover group-hover:bg-action-hover group-hover:text-white">
+                      <ArrowUp aria-hidden="true" className="size-4" />
+                    </span>
+                  </button>
+                )}
+              </TooltipTrigger>
+              <TooltipContent>
+                {busy
+                  ? 'Parar'
+                  : `Enter envia · Shift+Enter quebra linha · Cobrança: ${providerLabelOf(catalog, identity.providerId || 'primary')}`}
+              </TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </form>
     </footer>

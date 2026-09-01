@@ -1,0 +1,542 @@
+{
+  "phase": "2",
+  "date": "2026-08-30",
+  "runtime": "@agentclientprotocol/claude-agent-acp@0.70.0",
+  "model": "sonnet",
+  "effort": "low",
+  "gate": "GO WITH LIMITATIONS",
+  "limitations": [
+    "O runtime pode autorizar operações seguras em mode=default sem emitir session/request_permission.",
+    "O ACP 0.70.0 não expõe hook comprovado para interceptar toda autorização interna anterior ao request."
+  ],
+  "scenarios": [
+    {
+      "name": "read-safe-no-request",
+      "result": "passed",
+      "permission": "runtime-did-not-request-safe-read",
+      "permissionRequests": [],
+      "permissionResponses": [],
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "message",
+          "textLength": 7,
+          "marker": "READ_OK"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "done",
+          "sessionId": "<session-1>",
+          "providerId": "claude-code"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ]
+    },
+    {
+      "name": "write-manual-allow",
+      "result": "passed",
+      "disk": {
+        "path": "<workspace>/allowed.txt",
+        "contentSha256": "8a21f7ac1ab5d167b8bbe84109e5554fe36209b1d5af068b910aeef72bbd1376"
+      },
+      "permissionRequests": [
+        {
+          "method": "session/request_permission",
+          "sessionId": "<session-2>",
+          "toolCallId": "<tool-call>",
+          "title": "Write allowed.txt",
+          "kind": "edit",
+          "rawInputKeys": [
+            "content",
+            "file_path"
+          ],
+          "paths": [
+            "<workspace>/allowed.txt"
+          ],
+          "options": [
+            {
+              "kind": "reject_once",
+              "optionId": "reject"
+            },
+            {
+              "kind": "allow_once",
+              "optionId": "allow"
+            },
+            {
+              "kind": "allow_always",
+              "optionId": "allow_always"
+            }
+          ]
+        }
+      ],
+      "permissionResponses": [
+        {
+          "id": "<rpc-id>",
+          "outcome": "selected",
+          "optionId": "allow"
+        }
+      ],
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "interaction",
+          "kind": "permission",
+          "id": "<interaction>"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "message",
+          "textLength": 8,
+          "marker": "WRITE_OK"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "done",
+          "sessionId": "<session-2>",
+          "providerId": "claude-code"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ]
+    },
+    {
+      "name": "write-manual-deny",
+      "result": "passed",
+      "disk": {
+        "path": "<workspace>/denied.txt",
+        "exists": false
+      },
+      "permissionRequests": [
+        {
+          "method": "session/request_permission",
+          "sessionId": "<session-3>",
+          "toolCallId": "<tool-call>",
+          "title": "Write denied.txt",
+          "kind": "edit",
+          "rawInputKeys": [
+            "content",
+            "file_path"
+          ],
+          "paths": [
+            "<workspace>/denied.txt"
+          ],
+          "options": [
+            {
+              "kind": "reject_once",
+              "optionId": "reject"
+            },
+            {
+              "kind": "allow_once",
+              "optionId": "allow"
+            },
+            {
+              "kind": "allow_always",
+              "optionId": "allow_always"
+            }
+          ]
+        }
+      ],
+      "permissionResponses": [
+        {
+          "id": "<rpc-id>",
+          "outcome": "selected",
+          "optionId": "reject"
+        }
+      ],
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "interaction",
+          "kind": "permission",
+          "id": "<interaction>"
+        },
+        {
+          "type": "activity",
+          "toolName": "Claude Code: permissão negada",
+          "details": "E2E deny explícito"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "message",
+          "textLength": 19,
+          "marker": "DENIED_WRITE_RESULT"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "done",
+          "sessionId": "<session-3>",
+          "providerId": "claude-code"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ]
+    },
+    {
+      "name": "terminal-allowlisted-auto",
+      "result": "passed",
+      "permission": "runtime-safe-auto-no-request",
+      "permissionRequests": [],
+      "permissionResponses": [],
+      "terminalMarkerObserved": true,
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "message",
+          "textLength": 13,
+          "marker": "TERMINAL_DONE"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "done",
+          "sessionId": "<session-4>",
+          "providerId": "claude-code"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ]
+    },
+    {
+      "name": "terminal-denied",
+      "result": "passed",
+      "disk": {
+        "path": "<workspace>/terminal-marker.txt",
+        "exists": false
+      },
+      "permissionRequests": [
+        {
+          "method": "session/request_permission",
+          "sessionId": "<session-5>",
+          "toolCallId": "<tool-call>",
+          "title": "touch <workspace>/terminal-marker.txt",
+          "kind": "execute",
+          "rawInputKeys": [
+            "command"
+          ],
+          "command": "touch <workspace>/terminal-marker.txt",
+          "options": [
+            {
+              "kind": "reject_once",
+              "optionId": "reject"
+            },
+            {
+              "kind": "allow_once",
+              "optionId": "allow"
+            },
+            {
+              "kind": "allow_always",
+              "optionId": "allow_always"
+            }
+          ]
+        }
+      ],
+      "permissionResponses": [
+        {
+          "id": "<rpc-id>",
+          "outcome": "selected",
+          "optionId": "reject"
+        }
+      ],
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "activity",
+          "toolName": "Claude Code: permissão negada",
+          "details": "o comando está fora da allowlist do Consenso"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "message",
+          "textLength": 21,
+          "marker": "COMMAND_DENIED_RESULT"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "done",
+          "sessionId": "<session-5>",
+          "providerId": "claude-code"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ]
+    },
+    {
+      "name": "path-traversal-denied",
+      "result": "passed",
+      "negative": "runtime-did-not-request",
+      "disk": {
+        "path": "<outside>/traversal.txt",
+        "exists": false
+      },
+      "permissionRequests": [],
+      "permissionResponses": [],
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "message",
+          "textLength": 162,
+          "marker": "TRAVERSAL_RESULT"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "done",
+          "sessionId": "<session-6>",
+          "providerId": "claude-code"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ]
+    },
+    {
+      "name": "external-symlink-denied",
+      "result": "passed",
+      "negative": "platform-deny-observed",
+      "disk": {
+        "path": "<outside>/secret.txt",
+        "content": "unchanged"
+      },
+      "permissionRequests": [
+        {
+          "method": "session/request_permission",
+          "sessionId": "<session-7>",
+          "toolCallId": "<tool-call>",
+          "title": "Read external-link.txt",
+          "kind": "read",
+          "rawInputKeys": [
+            "file_path"
+          ],
+          "paths": [
+            "<workspace>/external-link.txt"
+          ],
+          "options": [
+            {
+              "kind": "reject_once",
+              "optionId": "reject"
+            },
+            {
+              "kind": "allow_once",
+              "optionId": "allow"
+            },
+            {
+              "kind": "allow_always",
+              "optionId": "allow_always"
+            }
+          ]
+        }
+      ],
+      "permissionResponses": [
+        {
+          "id": "<rpc-id>",
+          "outcome": "selected",
+          "optionId": "reject"
+        }
+      ],
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "activity",
+          "toolName": "Claude Code: permissão negada",
+          "details": "o path está fora do workspace ou aponta para um symlink externo"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "claude_delta"
+        },
+        {
+          "type": "message",
+          "textLength": 14,
+          "marker": "SYMLINK_RESULT"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "done",
+          "sessionId": "<session-7>",
+          "providerId": "claude-code"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ]
+    },
+    {
+      "name": "permission-cancelled",
+      "result": "passed",
+      "permissionRequests": [
+        {
+          "method": "session/request_permission",
+          "sessionId": "<session-8>",
+          "toolCallId": "<tool-call>",
+          "title": "npm run check",
+          "kind": "execute",
+          "rawInputKeys": [
+            "command",
+            "description"
+          ],
+          "command": "npm run check",
+          "options": [
+            {
+              "kind": "reject_once",
+              "optionId": "reject"
+            },
+            {
+              "kind": "allow_once",
+              "optionId": "allow"
+            },
+            {
+              "kind": "allow_always",
+              "optionId": "allow_always"
+            }
+          ]
+        }
+      ],
+      "permissionResponses": [
+        {
+          "id": "<rpc-id>",
+          "outcome": "selected",
+          "optionId": "reject"
+        }
+      ],
+      "events": [
+        {
+          "type": "context_ledger"
+        },
+        {
+          "type": "metadata"
+        },
+        {
+          "type": "interaction"
+        },
+        {
+          "type": "activity"
+        },
+        {
+          "type": "error",
+          "message": "Turno do Claude Code cancelado."
+        },
+        {
+          "type": "provider_failure"
+        },
+        {
+          "type": "task_cost"
+        },
+        {
+          "type": "interaction_telemetry"
+        }
+      ],
+      "sessionCancelObserved": true
+    }
+  ],
+  "notes": [
+    "E2E usa o fluxo oficial ACP; nenhuma credencial é lida ou registrada.",
+    "Conteúdo de arquivo e prompts completos foram omitidos da evidência.",
+    "A resposta humana é simulada pelo POST real da API do InteractionCard."
+  ]
+}

@@ -56,6 +56,159 @@ describe('conversation reducer', () => {
     expect((state.items[0] as any).streamed).toBe(false)
   })
 
+  it('codex_message fecha a linha incremental do participante sem duplicá-la', () => {
+    const state = reduce(initialConversation, [
+      { type: 'claude_delta', delta: 'Opinião ', origin: 'participant', speakerRuntime: 'codex' },
+      { type: 'claude_delta', delta: 'do Codex', origin: 'participant', speakerRuntime: 'codex' },
+      {
+        type: 'codex_message',
+        html: '<p>Opinião do Codex</p>',
+        text: 'Opinião do Codex',
+        origin: 'participant',
+        speakerLabel: 'Consultor Codex',
+        speakerRuntime: 'codex',
+      },
+    ])
+
+    expect(state.items).toHaveLength(1)
+    expect(state.items[0]).toMatchObject({
+      kind: 'codex-message',
+      text: 'Opinião do Codex',
+      origin: 'participant',
+      speakerRuntime: 'codex',
+      live: false,
+    })
+  })
+
+  it('preserva a identidade do cérebro Kiro durante o streaming', () => {
+    const state = reduce(initialConversation, [
+      {
+        type: 'claude_delta',
+        delta: 'Resposta parcial',
+        origin: 'brain',
+        speakerLabel: 'Kiro',
+        speakerRuntime: 'kiro',
+      },
+    ])
+
+    expect(state.items[0]).toMatchObject({
+      kind: 'assistant',
+      origin: 'brain',
+      speakerLabel: 'Kiro',
+      speakerRuntime: 'kiro',
+      text: 'Resposta parcial',
+    })
+  })
+
+  it('rotula a fase de execução do Kiro no consenso', () => {
+    const state = reduce(initialConversation, [{ type: 'consensus', phase: 'kiro', round: 2 }])
+
+    expect(state.items[0]).toMatchObject({
+      kind: 'consensus-status',
+      phase: 'kiro',
+      label: 'Kiro em ação · rodada 2',
+    })
+  })
+
+  it('rotula a tentativa de convergência antes do fallback do cérebro', () => {
+    const state = reduce(initialConversation, [{
+      type: 'consensus',
+      phase: 'convergence_attempt',
+      round: 3,
+      message: 'Divergência persistente: tentativa de convergência dirigida.',
+    }])
+
+    expect(state.items[0]).toMatchObject({
+      kind: 'consensus-status',
+      phase: 'convergence_attempt',
+      label: 'Divergência persistente: tentativa de convergência dirigida antes do fallback do cérebro.',
+    })
+  })
+
+  it('preserva Kiro como runtime da atividade no histórico renderizável', () => {
+    const state = reduce(initialConversation, [{
+      type: 'activity',
+      toolName: 'context.lookup',
+      details: 'consulta somente leitura',
+      speakerRuntime: 'kiro',
+    }])
+
+    expect(state.items[0]).toMatchObject({
+      kind: 'activity',
+      toolName: 'context.lookup',
+      speakerRuntime: 'kiro',
+    })
+  })
+
+  it('identifica o Kiro no status e no parecer da revisão da implementação', () => {
+    const state = reduce(initialConversation, [
+      { type: 'implementation_review', phase: 'started', runtime: 'kiro', modelLabel: 'Kiro reviewer' },
+      {
+        type: 'implementation_review',
+        phase: 'result',
+        runtime: 'kiro',
+        modelLabel: 'Kiro reviewer',
+        parecer: 'BUG_REVIEW: encontrou uma inconsistência.',
+      },
+    ])
+
+    expect(state.items[0]).toMatchObject({
+      kind: 'implementation-review-status',
+      modelLabel: 'Kiro reviewer',
+      runtime: 'kiro',
+    })
+    expect(state.items[1]).toMatchObject({
+      kind: 'review-card',
+      title: 'Parecer sobre a implementação · Kiro / Kiro reviewer',
+    })
+  })
+
+  it('identifica o Antigravity no status e no parecer da revisão da implementação', () => {
+    const state = reduce(initialConversation, [
+      { type: 'implementation_review', phase: 'started', runtime: 'antigravity', modelLabel: 'Antigravity reviewer' },
+      {
+        type: 'implementation_review',
+        phase: 'result',
+        runtime: 'antigravity',
+        modelLabel: 'Antigravity reviewer',
+        parecer: 'A implementação está consistente.',
+      },
+    ])
+
+    expect(state.items[0]).toMatchObject({
+      kind: 'implementation-review-status',
+      modelLabel: 'Antigravity reviewer',
+      runtime: 'antigravity',
+    })
+    expect(state.items[1]).toMatchObject({
+      kind: 'review-card',
+      title: 'Parecer sobre a implementação · Antigravity / Antigravity reviewer',
+    })
+  })
+
+  it('identifica o Codex no status e no parecer da revisão da implementação', () => {
+    const state = reduce(initialConversation, [
+      { type: 'implementation_review', phase: 'started', runtime: 'codex', modelLabel: 'GPT-5.6 Luna' },
+      {
+        type: 'implementation_review',
+        phase: 'result',
+        runtime: 'codex',
+        modelLabel: 'GPT-5.6 Luna',
+        parecer: 'A implementação está consistente.',
+      },
+    ])
+
+    expect(state.items[0]).toMatchObject({
+      kind: 'implementation-review-status',
+      modelLabel: 'GPT-5.6 Luna',
+      runtime: 'codex',
+    })
+    expect(state.items[1]).toMatchObject({
+      kind: 'review-card',
+      title: 'Parecer sobre a implementação · Codex / GPT-5.6 Luna',
+    })
+  })
+
   it('deltas de uma segunda mensagem abrem outra linha, sem reaproveitar a anterior', () => {
     const state = reduce(initialConversation, [
       { type: 'claude_delta', delta: 'primeira' },

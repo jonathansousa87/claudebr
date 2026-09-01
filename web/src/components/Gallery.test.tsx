@@ -9,7 +9,16 @@ function setViewport(width: number) {
 
 afterEach(() => setViewport(1024))
 
-describe('galeria de componentes', () => {
+describe('galeria de componentes e cenas canônicas', () => {
+  it('renderiza as três cenas canônicas (idle, active, resolved) e casos auxiliares', () => {
+    const { container } = render(<Gallery />)
+    expect(container.querySelector('[data-visual-state="idle"]')).not.toBeNull()
+    expect(container.querySelector('[data-visual-state="active"]')).not.toBeNull()
+    expect(container.querySelector('[data-visual-state="resolved"]')).not.toBeNull()
+    expect(container.querySelector('[data-visual-state="objected"]')).not.toBeNull()
+    expect(container.querySelector('[data-visual-state="materials-compare"]')).not.toBeNull()
+  })
+
   it('mostra todas as famílias da U1 em seus estados', () => {
     render(<Gallery />)
     for (const family of [
@@ -49,15 +58,25 @@ describe('galeria de componentes', () => {
     expect(container.querySelector('.animated-border')).toBeNull()
   })
 
+  it('mantém Markdown, código destacado e diff na auditoria de temas', () => {
+    const { container } = render(<Gallery />)
+    const audit = container.querySelector('[data-gallery-component="theme-content-audit"]')
+
+    expect(audit).not.toBeNull()
+    expect(audit?.querySelector('.message-prose')).not.toBeNull()
+    expect(audit?.querySelector('.code-block .hljs')).not.toBeNull()
+    expect(audit?.querySelector('.diff-preview')).not.toBeNull()
+  })
+
   it('o separador de rodada mostra RODADA 01 e RODADA 10', () => {
     render(<Gallery />)
-    expect(screen.getByText('RODADA 01')).toBeInTheDocument()
+    expect(screen.getAllByText('RODADA 01').length).toBeGreaterThan(0)
     expect(screen.getByText('RODADA 10')).toBeInTheDocument()
   })
 
   it('a faixa de estado cobre aviso, limite, erro e impasse', () => {
     render(<Gallery />)
-    expect(screen.getByText('Aviso')).toBeInTheDocument()
+    expect(screen.getAllByText('Aviso').length).toBeGreaterThan(0)
     expect(screen.getByText('Limite atingido')).toBeInTheDocument()
     expect(screen.getByText('Erro')).toBeInTheDocument()
     expect(screen.getByText('Impasse')).toBeInTheDocument()
@@ -112,7 +131,7 @@ describe('galeria de componentes', () => {
     setViewport(390)
     render(<Gallery />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Opus 4' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Opus 4' })[0])
 
     expect(await screen.findByRole('heading', { name: 'Selecionar modelo' })).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()

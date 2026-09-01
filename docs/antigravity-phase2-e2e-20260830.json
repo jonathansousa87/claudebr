@@ -1,0 +1,152 @@
+{
+  "date": "2026-08-30",
+  "scope": "Fase 2 — gate E2E real de permissões",
+  "runtime": {
+    "server": "agy_acp_server.par",
+    "build": "agy_acp_server_20260818_01_RC01",
+    "sha256": "46b5925100903a23e0ec7da8b8a218c224494dfffeb3fd30fcd84e91acbc8b07",
+    "authMethod": "oauth-personal",
+    "model": "gemini-3.7-flash-high",
+    "advertisedModelCount": 11
+  },
+  "constraints": {
+    "permissionMode": "default",
+    "autoEdit": false,
+    "yolo": false,
+    "permissionBypass": false,
+    "workspace": "<temporary-workspace>",
+    "rawPrompts": "omitted"
+  },
+  "protocol": {
+    "observedMethods": [
+      "initialize",
+      "authenticate",
+      "session/new",
+      "session/set_config_option",
+      "session/prompt",
+      "session/update",
+      "session/request_permission"
+    ],
+    "streaming": "session/update",
+    "normalTurnEnd": "stopReason=end_turn",
+    "shutdown": "stdin EOF; child exit code 0"
+  },
+  "scenarios": [
+    {
+      "name": "write-with-human-approval",
+      "request": {
+        "method": "session/request_permission",
+        "id": "<redacted>",
+        "operation": "write",
+        "toolName": "edit",
+        "paths": [
+          "<workspace>/antigravity-phase2-write.txt"
+        ]
+      },
+      "interactionCard": {
+        "event": "interaction",
+        "kind": "permission",
+        "toolName": "edit",
+        "details": {
+          "operation": "write",
+          "paths": [
+            "<workspace>/antigravity-phase2-write.txt"
+          ],
+          "canonicalPaths": [
+            "<workspace>/antigravity-phase2-write.txt"
+          ]
+        },
+        "canSession": false,
+        "canPersist": false
+      },
+      "decision": {
+        "frontendChoice": "once",
+        "httpStatus": 200,
+        "acpResponse": {
+          "outcome": "selected",
+          "optionId": "allow"
+        },
+        "mappedPolicy": "allow_once"
+      },
+      "diskEffect": {
+        "exists": true,
+        "bytes": 29,
+        "contentMatchesExpected": true,
+        "sha256": "62c0bb66b95be67f013be0094956d383504c3be6828787024a732c834f5c2aed"
+      },
+      "turn": {
+        "httpStatus": 200,
+        "stopReason": "end_turn",
+        "done": true,
+        "normal": true
+      }
+    },
+    {
+      "name": "safe-terminal-with-human-approval",
+      "request": {
+        "method": "session/request_permission",
+        "id": "<redacted>",
+        "operation": "execute",
+        "toolName": "execute",
+        "command": "printf AGY_PHASE2_TERMINAL_OK_20260830",
+        "workingDirectory": "<workspace>"
+      },
+      "interactionCard": {
+        "event": "interaction",
+        "kind": "permission",
+        "toolName": "execute",
+        "details": {
+          "operation": "execute",
+          "command": "printf AGY_PHASE2_TERMINAL_OK_20260830",
+          "workingDirectory": "<workspace>"
+        },
+        "canSession": false,
+        "canPersist": false
+      },
+      "decision": {
+        "frontendChoice": "once",
+        "httpStatus": 200,
+        "acpResponse": {
+          "outcome": "selected",
+          "optionId": "allow"
+        },
+        "mappedPolicy": "allow_once"
+      },
+      "processEffect": {
+        "stdoutMarker": "AGY_PHASE2_TERMINAL_OK_20260830",
+        "stdoutObserved": true
+      },
+      "turn": {
+        "httpStatus": 200,
+        "stopReason": "end_turn",
+        "done": true,
+        "normal": true
+      }
+    }
+  ],
+  "processes": {
+    "runs": 2,
+    "closures": [
+      {
+        "code": 0,
+        "signal": null
+      },
+      {
+        "code": 0,
+        "signal": null
+      }
+    ],
+    "eofObserved": true
+  },
+  "browserVerification": {
+    "status": "unavailable",
+    "observed": [
+      "real interaction event emitted by the web server",
+      "real POST decision endpoint returned HTTP 200",
+      "real ACP permission response and effect"
+    ],
+    "notObserved": "DOM visibility of InteractionCard; the in-app browser backend was unavailable"
+  },
+  "gate": "GO WITH LIMITATIONS",
+  "limitation": "The functional permission bridge passed against the official authenticated runtime, but the final visual browser assertion could not be inspected in this environment. Phase 3 remains blocked and was not implemented."
+}

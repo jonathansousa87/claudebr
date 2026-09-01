@@ -52,6 +52,8 @@ export const TURN_PORT_DOMAINS = [
   'elicitation',
   'claude',
   'codex',
+  'kiro',
+  'antigravity',
   'consult',
   'debate',
   'proof',
@@ -110,7 +112,7 @@ export type TurnRequest = {
   skills?: PlatformSkill[]
   attachments: FileAttachment[]
   selection: TurnSelection
-  leader: 'claude' | 'codex'
+  leader: 'claude' | 'codex' | 'kiro' | 'antigravity'
   requestedEffort?: EffortLevel
   requestedCodexEffort?: string
   selectedCodexModel?: string
@@ -121,6 +123,10 @@ export type TurnRequest = {
   slashCommand: boolean
   handoffPrefix: string
   participants: DebateParticipant[]
+  /** Ephemeral Kiro brain selection used by direct Chat; durable session selection stays Claude. */
+  kiroBrain?: DebateParticipant
+  /** Ephemeral Antigravity brain selection used by direct Chat; no tools in Phase 1. */
+  antigravityBrain?: DebateParticipant
   /** Optional same-runtime brain reserve, selected and validated by HTTP. */
   fallback?: DebateParticipant
   reviewers: TurnReviewer[]
@@ -135,6 +141,7 @@ export type TurnClaudeOverrides = {
   effort?: EffortLevel
   limits?: RoundLimits
   speakerLabel?: string
+  sessionKey?: string
 }
 
 export type TurnClaudePort = {
@@ -172,6 +179,24 @@ export type TurnCodexPort = {
   ): Promise<CodexTurnResult>
 }
 
+/** Direct Kiro Chat execution. The port owns ACP streaming and shutdown. */
+export type TurnKiroPort = {
+  run(input: {
+    participant: DebateParticipant
+    text: string
+    attachments?: FileAttachment[]
+  }): Promise<{ text: string; stopReason: string }>
+}
+
+/** Direct Antigravity Chat execution. Phase 1 deliberately has no tools. */
+export type TurnAntigravityPort = {
+  run(input: {
+    participant: DebateParticipant
+    text: string
+    attachments?: FileAttachment[]
+  }): Promise<{ text: string; stopReason: string }>
+}
+
 export type TurnStreamPort = {
   /** Emits one NDJSON/SSE event; ordering is owned by the orchestrator. */
   emit(event: TurnEvent): void
@@ -205,12 +230,17 @@ export type TurnDebatePort = {
 }
 
 /**
- * Chat mode with agents: one participant, one consultation. The port owns the
+ * Chat mode with agents: one consultation per participant. The port owns the
  * runtime call, the events and the history entry; the orchestrator only owns
  * the order — every configured agent speaks, after the main answer.
  */
 export type TurnConsultPort = {
-  run(input: { participant: DebateParticipant; text: string }): Promise<void>
+  run(input: {
+    participant: DebateParticipant
+    text: string
+    previousAnswers?: Array<{ label: string; text: string }>
+    attachments?: FileAttachment[]
+  }): Promise<{ text: string }>
 }
 
 export type TurnProofPort = {
@@ -278,6 +308,8 @@ export type TurnPorts = {
   elicitation: TurnElicitationPort
   claude: TurnClaudePort
   codex: TurnCodexPort
+  kiro: TurnKiroPort
+  antigravity: TurnAntigravityPort
   consult: TurnConsultPort
   debate: TurnDebatePort
   proof: TurnProofPort
@@ -396,8 +428,12 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
     const consensusActive =
       consensusRequested && (request.codexAvailable || request.participants.length > 0)
     const codexLeads = consensusActive && request.leader === 'codex' && request.codexAvailable
+    const kiroLeads = consensusActive && request.leader === 'kiro'
+    const antigravityLeads = consensusActive && request.leader === 'antigravity'
     // ── Codex em modo chat: conversa direta sem consenso/debate ──────────────
     const codexChat = request.mode === 'chat' && request.leader === 'codex' && request.codexAvailable
+    const kiroChat = request.mode === 'chat' && request.leader === 'kiro'
+    const antigravityChat = request.mode === 'chat' && request.leader === 'antigravity'
 
     /**
      * Chat com agentes: cada participante configurado é consultado uma vez,
@@ -411,10 +447,59 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
         instructions: request.instructions,
         task: request.prompt,
       })}`
+      const previousAnswers: Array<{ label: string; text: string }> = []
       for (const participant of request.participants) {
         if (participant.runtime === 'codex' && !request.codexAvailable) continue
-        await ports.consult.run({ participant, text })
+        try {
+          const answer = await ports.consult.run({
+            participant,
+            text,
+            previousAnswers: [...previousAnswers],
+            ...(request.attachments.length ? { attachments: request.attachments } : {}),
+          })
+          if (answer.text.trim()) previousAnswers.push({ label: participant.label, text: answer.text })
+        } catch (error) {
+          if (ports.abort.signal.aborted) throw error
+        }
       }
+    }
+
+    if (kiroChat) {
+      const brain = request.kiroBrain
+      if (!brain || brain.runtime !== 'kiro' || brain.access !== 'repo-write') {
+        throw new Error('O cérebro Kiro do Chat precisa ser configurado com acesso repo-write.')
+      }
+      ports.stream.emit({ type: 'status', text: 'Kiro está processando…' })
+      const text = `${request.handoffPrefix}${platformSkillBlock(request.skills ?? [], 'research')}${composeTurnPrompt({
+        instructions: request.instructions,
+        task: request.prompt,
+      })}`
+      await ports.kiro.run({
+        participant: brain,
+        text,
+        ...(request.attachments.length ? { attachments: request.attachments } : {}),
+      })
+      await consultChatParticipants()
+      return { outcome: 'success' as const, conversationId, mode: request.mode }
+    }
+
+    if (antigravityChat) {
+      const brain = request.antigravityBrain
+      if (!brain || brain.runtime !== 'antigravity' || brain.access !== 'opinion') {
+        throw new Error('O cérebro Antigravity do Chat precisa ser configurado somente para opinião.')
+      }
+      ports.stream.emit({ type: 'status', text: 'Antigravity está processando…' })
+      const text = `${request.handoffPrefix}${platformSkillBlock(request.skills ?? [], 'research')}${composeTurnPrompt({
+        instructions: request.instructions,
+        task: request.prompt,
+      })}`
+      await ports.antigravity.run({
+        participant: brain,
+        text,
+        ...(request.attachments.length ? { attachments: request.attachments } : {}),
+      })
+      await consultChatParticipants()
+      return { outcome: 'success' as const, conversationId, mode: request.mode }
     }
 
     if (codexChat) {
@@ -448,7 +533,15 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
         threadId,
         text,
         (event: CodexStreamEvent) => {
-          if (event.type === 'message') {
+          if (event.type === 'message_delta') {
+            ports.stream.emit({
+              type: 'claude_delta',
+              delta: event.delta,
+              origin: 'brain',
+              speakerLabel: codexModel ?? 'Codex',
+              speakerRuntime: 'codex',
+            })
+          } else if (event.type === 'message') {
             const shown = extractConsensus(event.text).text
             ports.stream.emit({
               type: 'message',
@@ -482,7 +575,7 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
     let claudePosition = ''
 
     if (consensusActive && !codexLeads) ports.stream.emit({ type: 'consensus', phase: 'preparing' })
-    if (!codexLeads && !codexChat) {
+    if (!codexLeads && !kiroLeads && !antigravityLeads && !codexChat && !antigravityChat) {
       claudePosition = consensusActive
         ? await prepare()
         : await ports.claude.runRound(
@@ -495,7 +588,7 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
           )
     }
 
-    if (consensusActive && (codexLeads || claudePosition)) {
+    if (consensusActive && (codexLeads || kiroLeads || antigravityLeads || claudePosition)) {
       const runCycle = async (
         reviewContext?: string,
         planningFeedback?: string,

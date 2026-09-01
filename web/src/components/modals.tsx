@@ -88,7 +88,7 @@ export function Modal({
         if (event.target === backdropRef.current && !closeLocked) onClose()
       }}
     >
-      <section className="modal max-h-[min(720px,90vh)] w-full max-w-[580px] overflow-y-auto rounded-md border border-line-strong bg-surface-subtle p-5 shadow-panel" role="dialog" aria-modal="true" aria-labelledby={labelledBy} ref={sectionRef}>
+      <section className="modal max-h-[min(720px,90vh)] w-[calc(100vw-2rem)] max-w-[760px] overflow-y-auto rounded-md border border-line-strong bg-surface-subtle p-5 shadow-panel" role="dialog" aria-modal="true" aria-labelledby={labelledBy} ref={sectionRef}>
         {children}
       </section>
     </div>
@@ -129,6 +129,13 @@ type SessionRow = {
   customTitle?: string
   summary?: string
   firstPrompt?: string
+  origin?: string
+  legacy?: boolean
+}
+
+type SessionGroups = {
+  current: SessionRow[]
+  orphans: SessionRow[]
 }
 
 function sessionTitle(session: SessionRow): string {
@@ -144,10 +151,11 @@ export function SessionsModal({
   onError: (message: string) => void
   onStatus: (text: string) => void
 }) {
-  const [sessions, setSessions] = useState<SessionRow[] | null>(null)
+  const [sessions, setSessions] = useState<SessionGroups | null>(null)
   const [activeSessionId, setActiveSessionId] = useState<string>('')
   const [error, setError] = useState('')
   const [resuming, setResuming] = useState<string | null>(null)
+  const [importing, setImporting] = useState<string | null>(null)
 
   async function load() {
     try {
@@ -198,6 +206,32 @@ export function SessionsModal({
     }
   }
 
+  async function importSession(session: SessionRow) {
+    if (!window.confirm(`Importar “${sessionTitle(session)}” para este projeto?`)) return
+    setImporting(session.sessionId)
+    try {
+      const response = await fetch('/api/sessions/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: session.conversationId ?? session.sessionId,
+          sessionId: session.sessionId,
+          confirmation: 'import-session-to-project',
+        }),
+      })
+      const body = await response.json()
+      if (!response.ok) throw new Error(body.error || 'Não foi possível importar a sessão.')
+      onStatus('Sessão importada para este projeto.')
+      await load()
+    } catch (caught) {
+      onError(caught instanceof Error ? caught.message : String(caught))
+    } finally {
+      setImporting(null)
+    }
+  }
+
+  const hasSessions = Boolean(sessions && (sessions.current.length || sessions.orphans.length))
+
   return (
     <Modal labelledBy="sessions-modal-title" onClose={onClose}>
       <ModalHeading
@@ -206,7 +240,7 @@ export function SessionsModal({
         subtitle="Histórico deste projeto, incluindo sessões do Claude Code."
         onClose={onClose}
       />
-      <button className={`${MODAL_PRIMARY} mb-3 w-full border-dashed bg-action-soft text-left text-action-hover`} type="button" onClick={() => startNew()}>
+      <button className={`${MODAL_BUTTON} mb-3 w-full border-dashed border-action text-left text-action hover:border-action-hover hover:bg-action-soft`} type="button" onClick={() => startNew()}>
         ＋ Iniciar nova conversa
       </button>
       <div className="grid gap-1.5" aria-live="polite">
@@ -218,7 +252,7 @@ export function SessionsModal({
             ))}
           </div>
         )}
-        {sessions && sessions.length === 0 && (
+        {sessions && !hasSessions && (
           <EmptyState
             kind="conversation"
             title="Nenhuma sessão encontrada"
@@ -226,17 +260,41 @@ export function SessionsModal({
             className="min-h-[148px] border-0 bg-transparent p-2"
           />
         )}
-        {sessions?.map(session => (
-          <SessionEntry
-            key={`${session.sessionId}:${session.conversationId ?? ''}`}
-            session={session}
-            active={session.sessionId === activeSessionId}
-            resuming={resuming === session.sessionId}
-            onResume={() => resume(session)}
-            onDeleted={() => load()}
-            onError={onError}
-          />
-        ))}
+        {sessions && sessions.current.length > 0 && (
+          <section className="grid gap-1.5" aria-labelledby="sessions-current-heading">
+            <h3 className="mb-0.5 mt-2 text-[10px] font-bold tracking-[0.12em] text-ink-muted" id="sessions-current-heading">Sessões deste projeto</h3>
+            {sessions.current.map(session => (
+              <SessionEntry
+                key={`${session.sessionId}:${session.conversationId ?? ''}`}
+                session={session}
+                active={session.sessionId === activeSessionId}
+                resuming={resuming === session.sessionId}
+                onResume={() => resume(session)}
+                onDeleted={() => load()}
+                onError={onError}
+              />
+            ))}
+          </section>
+        )}
+        {sessions && sessions.orphans.length > 0 && (
+          <section className="grid gap-1.5" aria-labelledby="sessions-orphans-heading">
+            <h3 className="mb-0.5 mt-3 text-[10px] font-bold tracking-[0.12em] text-ink-muted" id="sessions-orphans-heading">Sessões de outras origens</h3>
+            <p className="m-0 mb-1 text-xs text-ink-muted">Podem ser retomadas sem alterar o projeto, ou importadas após confirmação.</p>
+            {sessions.orphans.map(session => (
+              <SessionEntry
+                key={`${session.sessionId}:${session.conversationId ?? ''}`}
+                session={session}
+                active={session.sessionId === activeSessionId}
+                resuming={resuming === session.sessionId}
+                importing={importing === session.sessionId}
+                onResume={() => resume(session)}
+                onImport={() => importSession(session)}
+                onDeleted={() => load()}
+                onError={onError}
+              />
+            ))}
+          </section>
+        )}
       </div>
     </Modal>
   )
@@ -250,14 +308,18 @@ function SessionEntry({
   session,
   active,
   resuming,
+  importing,
   onResume,
+  onImport,
   onDeleted,
   onError,
 }: {
   session: SessionRow
   active: boolean
   resuming: boolean
+  importing?: boolean
   onResume: () => void
+  onImport?: () => void
   onDeleted: () => void
   onError: (message: string) => void
 }) {
@@ -286,19 +348,32 @@ function SessionEntry({
   }
 
   return (
-    <div className="flex items-stretch gap-1.5">
-      <button className={`session-entry block min-w-0 flex-1 rounded-xs border bg-surface px-3 py-2.25 text-left text-ink-primary transition-colors hover:border-action hover:bg-surface-elevated ${active ? 'border-action bg-surface-elevated' : 'border-line'}`} disabled={resuming} onClick={onResume}>
-        <span className="block overflow-hidden text-xs font-semibold text-ellipsis whitespace-nowrap">{title}</span>
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-stretch gap-1.5">
+      <button className={`session-entry block min-h-11 min-w-0 flex-1 rounded-xs border bg-surface px-3 py-2.25 text-left text-ink-primary transition-colors hover:border-action hover:bg-surface-elevated ${active ? 'border-action bg-surface-elevated' : 'border-line'}`} disabled={resuming || importing} onClick={onResume}>
+        <span className="block overflow-hidden text-xs font-semibold text-ellipsis whitespace-nowrap" title={`Título completo: ${title}`}>{title}</span>
         <span className="mt-1 flex gap-2 text-[10.5px] text-ink-muted">
           <span>{modified}</span>
           {session.gitBranch ? <span>ramo {session.gitBranch}</span> : ''}
+          {session.origin ? <span className="truncate" title={`Origem: ${session.origin}`}>Origem: {session.origin}</span> : ''}
           {active ? <span className="font-semibold text-consensus">ativa</span> : ''}
         </span>
       </button>
-      {/* Só uma conversa que este servidor possui pode ser apagada. */}
-      {session.conversationId && (
+      {onImport && (
         <button
-          className={`${MODAL_BUTTON} shrink-0 px-2.5 text-[11px] ${confirming ? 'border-danger bg-danger text-white' : 'text-ink-muted hover:border-danger hover:text-danger'}`}
+          className={`${MODAL_BUTTON} min-h-11 shrink-0 px-2.5 text-[11px] text-action hover:border-action-hover hover:text-action-hover`}
+          type="button"
+          disabled={resuming || importing}
+          aria-label={importing ? 'Importando para este projeto' : 'Importar para este projeto'}
+          onClick={onImport}
+        >
+          <span className="max-[520px]:hidden">{importing ? 'Importando…' : 'Importar para este projeto'}</span>
+          <span className="hidden max-[520px]:inline">{importing ? 'Importando…' : 'Importar'}</span>
+        </button>
+      )}
+      {/* Só uma conversa que este servidor possui pode ser apagada. */}
+      {session.conversationId && session.legacy !== true && (
+        <button
+          className={`${MODAL_BUTTON} min-h-11 min-w-11 shrink-0 px-2.5 text-[11px] ${confirming ? 'border-danger bg-danger text-white' : 'text-ink-muted hover:border-danger hover:text-danger'}`}
           type="button"
           disabled={disabled}
           title={`Apagar “${title}” definitivamente`}

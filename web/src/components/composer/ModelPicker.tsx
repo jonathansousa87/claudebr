@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import type { ReactElement } from 'react'
+import { ChevronDown, Cpu } from 'lucide-react'
 import {
   Combobox,
   ComboboxGroup,
@@ -11,14 +12,19 @@ import {
 import { cn } from '@/lib/utils'
 import {
   EFFORT_LABELS,
+  listModelsForRole,
   modelValue,
+  modelOptionMatchesId,
   parseIdentity,
-  selectorOptions,
+  preferredEffort,
+  runtimeForProviderId,
   supportedEffortsFor,
+  resolveModelIdForEffort,
   type CodexModel,
+  type ModelRole,
   type ProviderCatalog,
 } from '@/lib/models'
-import { COMPOSER_TRIGGER_CLASS } from './types'
+import { COMPOSER_ICON_TRIGGER_CLASS, COMPOSER_TRIGGER_CLASS } from './types'
 import { ResponsivePopover } from './ResponsivePopover'
 
 type Props = {
@@ -33,7 +39,10 @@ type Props = {
   disabled?: boolean
   placeholder?: string
   triggerClassName?: string
-  runtime?: 'claude' | 'codex'
+  runtime?: 'claude' | 'codex' | 'kiro' | 'antigravity'
+  role?: ModelRole
+  /** Compatibility with callers from the Kiro participant rollout. */
+  allowKiro?: boolean
 }
 
 /**
@@ -55,43 +64,58 @@ export function ModelPicker({
   placeholder = 'Selecionar modelo',
   triggerClassName,
   runtime,
+  role,
+  allowKiro = false,
 }: Props) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
 
   const options = useMemo(() => {
-    const all = selectorOptions(catalog, models, codexModels)
-    if (!runtime) return all
+    const all = listModelsForRole(role ?? (allowKiro ? 'participant' : 'brain'), {
+      catalog,
+      models,
+      codexModels,
+    })
     return all
-      .filter(({ group }) => (runtime === 'codex' ? group.providerId === 'codex' : group.providerId !== 'codex'))
+      .filter(({ group }) => !runtime || runtimeForProviderId(group.providerId) === runtime)
       .map(entry => ({ ...entry, options: entry.options }))
-  }, [catalog, models, codexModels, runtime])
+  }, [allowKiro, catalog, models, codexModels, role, runtime])
   const identity = useMemo(() => parseIdentity(selectedModelValue), [selectedModelValue])
+  const selectedOption = useMemo(() => {
+    const roleOptions = options.flatMap(entry => entry.options)
+    return roleOptions.find(option =>
+      option.providerId === identity.providerId && modelOptionMatchesId(option, identity.modelId))
+  }, [identity, options])
   const supported = useMemo(
     () => supportedEffortsFor(catalog, codexModels, identity),
     [catalog, codexModels, identity],
   )
+  const pickerValue = selectedOption
+    ? modelValue(selectedOption.providerId, selectedOption.modelId)
+    : selectedModelValue
 
   const selectedLabel = useMemo(() => {
-    for (const { options: groupOptions } of options) {
-      const match = groupOptions.find(
-        option => option.providerId === identity.providerId && option.modelId === identity.modelId,
-      )
-      if (match) return match.label || match.modelId
-    }
+    if (selectedOption) return selectedOption.label || selectedOption.modelId
     return placeholder
-  }, [options, identity, placeholder])
+  }, [placeholder, selectedOption])
 
   const normalizedQuery = query.trim().toLowerCase()
 
   const renderedGroups = options
     .map(({ group, options: groupOptions }) => {
       if (group.ready === false) {
+        const unavailableDescription = group.providerId === 'kiro'
+          ? 'Nenhum modelo listado pelo kiro-cli; verifique a autenticação do Kiro.'
+          : group.providerId === 'antigravity'
+            ? 'Nenhum modelo listado pelo Antigravity; verifique a autenticação oficial.'
+            : group.providerId === 'codex'
+              ? 'App Server do Codex indisponível; verifique a instalação e a autenticação oficial.'
+          : 'Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.'
         return (
           <ComboboxGroup key={`${group.providerId}:${group.providerLabel}`}>
             <ComboboxLabel>{`${group.providerLabel} — indisponível (${group.issue ?? 'sem configuração'})`}</ComboboxLabel>
             <div className="px-2 py-1.5 text-xs text-muted-foreground">
-              Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.
+              {unavailableDescription}
             </div>
           </ComboboxGroup>
         )
@@ -111,7 +135,9 @@ export function ModelPicker({
         </ComboboxGroup>
       )
     })
-    .filter((node): node is JSX.Element => node !== null)
+    .filter((node): node is ReactElement => node !== null)
+
+  const allowEmpty = Boolean(placeholder && placeholder.toLowerCase().startsWith('nenhum'))
 
   return (
     <ResponsivePopover
@@ -125,13 +151,16 @@ export function ModelPicker({
         <button
           type="button"
           disabled={disabled}
-          className={cn(COMPOSER_TRIGGER_CLASS, triggerClassName)}
+          className={cn(identity.modelId ? COMPOSER_ICON_TRIGGER_CLASS : COMPOSER_TRIGGER_CLASS, triggerClassName)}
+          aria-label={identity.modelId ? selectedLabel : placeholder}
+          title={`Modelo: ${identity.modelId ? selectedLabel : placeholder}`}
         >
-          <span className="max-w-40 truncate">{selectedLabel}</span>
+          <Cpu aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
+          {!identity.modelId && <span className="max-w-40 truncate">{selectedLabel}</span>}
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
       }
-      popoverClassName="p-0"
+      bodyClassName="p-0"
       sheetClassName="p-4"
     >
         <Combobox
@@ -139,12 +168,24 @@ export function ModelPicker({
           open
           inputValue={query}
           onInputValueChange={setQuery}
-          value={selectedModelValue || null}
+          value={pickerValue || (allowEmpty ? '__none__' : null)}
           onValueChange={value => {
-            if (typeof value === 'string' && value) {
-              onModelChange(value)
+            if (value === '__none__') {
+              onModelChange('')
+              onEffortChange?.('')
               setQuery('')
-              const newSupported = supportedEffortsFor(catalog, codexModels, parseIdentity(value))
+              setOpen(false)
+              return
+            }
+            if (typeof value === 'string' && value) {
+              const pickedIdentity = parseIdentity(value)
+              const newSupported = supportedEffortsFor(catalog, codexModels, pickedIdentity)
+              const nextEffort = newSupported.length ? preferredEffort(newSupported, effort) : ''
+              const resolvedModelId = nextEffort
+                ? resolveModelIdForEffort(catalog, codexModels, pickedIdentity, nextEffort)
+                : pickedIdentity.modelId
+              onModelChange(modelValue(pickedIdentity.providerId, resolvedModelId ?? pickedIdentity.modelId))
+              setQuery('')
               if (!showEffort || newSupported.length === 0) setOpen(false)
             }
           }}
@@ -153,17 +194,24 @@ export function ModelPicker({
             autoFocus
             showTrigger={false}
             placeholder="Buscar modelo…"
-            className="border-0 border-b border-border"
+            className="composer-search-input h-9 rounded-none border-0 border-b border-line bg-transparent shadow-none dark:bg-transparent"
           />
           <ComboboxList className="max-h-64 overflow-y-auto">
-            {renderedGroups.length === 0 && (
+            {allowEmpty && (!normalizedQuery || 'nenhum'.includes(normalizedQuery)) && (
+              <ComboboxGroup key="__none_group__">
+                <ComboboxItem key="__none__" value="__none__">
+                  {placeholder || 'Nenhum'}
+                </ComboboxItem>
+              </ComboboxGroup>
+            )}
+            {renderedGroups.length === 0 && (!allowEmpty || (Boolean(normalizedQuery) && !'nenhum'.includes(normalizedQuery))) && (
               <div className="px-2 py-4 text-center text-sm text-muted-foreground">Nenhum modelo encontrado.</div>
             )}
             {renderedGroups}
           </ComboboxList>
         </Combobox>
         {showEffort && supported.length > 0 && (
-          <div className="border-t border-border p-2">
+          <div className="border-t border-line p-2">
             <div className="mb-1.5 px-1 text-xs font-medium text-muted-foreground">Esforço</div>
             <div className="flex flex-wrap gap-1">
               {supported.map(level => (
@@ -171,6 +219,10 @@ export function ModelPicker({
                   key={level}
                   type="button"
                   onClick={() => {
+                    const resolvedModelId = resolveModelIdForEffort(catalog, codexModels, identity, level)
+                    if (resolvedModelId && resolvedModelId !== identity.modelId) {
+                      onModelChange(modelValue(identity.providerId, resolvedModelId))
+                    }
                     onEffortChange?.(level)
                     setOpen(false)
                   }}

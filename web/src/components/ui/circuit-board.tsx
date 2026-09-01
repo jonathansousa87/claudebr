@@ -1,6 +1,18 @@
 import * as React from "react"
 import { motion, useReducedMotion } from "framer-motion"
+import { usePageVisibility } from "@/hooks/use-page-visibility"
 import { cn } from "@/lib/utils"
+
+export type CircuitNodeStatus =
+  | "active"
+  | "inactive"
+  | "processing"
+  | "error"
+  | "queued"
+  | "running"
+  | "done"
+  | "agreed"
+  | "objected"
 
 interface CircuitNode {
   id: string
@@ -8,7 +20,9 @@ interface CircuitNode {
   y: number
   label?: string
   icon?: React.ReactNode
-  status?: "active" | "inactive" | "processing" | "error"
+  status?: CircuitNodeStatus
+  /** Runtime accent, normally the participant's Claude/Codex token. */
+  accentColor?: string
   size?: "sm" | "md" | "lg"
 }
 
@@ -56,43 +70,17 @@ function CircuitBoard({
   ...props
 }: CircuitBoardProps) {
   const reducedMotion = useReducedMotion() === true
-  // Theme-aware color defaults
-  const [isDark, setIsDark] = React.useState(true)
-
-  React.useEffect(() => {
-    if (variant !== "auto") {
-      setIsDark(variant === "dark")
-      return
-    }
-
-    // Check for dark class on html/body
-    const checkTheme = () => {
-      const isDarkMode = document.documentElement.classList.contains("dark") ||
-        document.body.classList.contains("dark")
-      setIsDark(isDarkMode)
-    }
-
-    checkTheme()
-
-    // Listen for changes
-    const observer = new MutationObserver(checkTheme)
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] })
-
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)")
-    mediaQuery.addEventListener("change", checkTheme)
-
-    return () => {
-      observer.disconnect()
-      mediaQuery.removeEventListener("change", checkTheme)
-    }
-  }, [variant])
-
-  // Compute theme-aware colors
-  const computedGridColor = gridColor || (isDark ? "rgba(163, 163, 163, 0.08)" : "rgba(64, 64, 64, 0.12)")
-  const computedTraceColor = traceColor || (isDark ? "rgba(163, 163, 163, 0.25)" : "rgba(64, 64, 64, 0.35)")
-  const computedPulseColor = pulseColor || (isDark ? "rgba(163, 163, 163, 0.6)" : "rgba(64, 64, 64, 0.7)")
-  const computedNodeColor = nodeColor || (isDark ? "rgba(163, 163, 163, 0.5)" : "rgba(64, 64, 64, 0.6)")
+  const pageVisible = usePageVisibility()
+  const effectsEnabled = !reducedMotion && pageVisible
+  const circuitId = React.useId().replace(/:/g, "")
+  const glowId = `circuit-glow-${circuitId}`
+  const gridId = `circuit-grid-${circuitId}`
+  // Defaults point at runtime tokens, so a data-theme change updates an
+  // existing board without a second class system or a system-color guess.
+  const computedGridColor = gridColor || "var(--color-graph-grid)"
+  const computedTraceColor = traceColor || "var(--color-graph-trace)"
+  const computedPulseColor = pulseColor || "var(--color-action)"
+  const computedNodeColor = nodeColor || "var(--color-graph-node)"
   const nodeMap = React.useMemo(() => {
     return new Map(nodes.map((node) => [node.id, node]))
   }, [nodes])
@@ -140,31 +128,25 @@ function CircuitBoard({
     [getNodeSize]
   )
 
-  const getStatusColor = (status?: CircuitNode["status"]) => {
-    if (isDark) {
-      switch (status) {
-        case "active":
-          return "rgba(163, 163, 163, 0.7)"
-        case "processing":
-          return "rgba(163, 163, 163, 0.5)"
-        case "error":
-          return "rgba(120, 113, 108, 0.6)"
-        default:
-          return computedNodeColor
-      }
-    } else {
-      switch (status) {
-        case "active":
-          return "rgba(64, 64, 64, 0.8)"
-        case "processing":
-          return "rgba(64, 64, 64, 0.6)"
-        case "error":
-          return "rgba(180, 83, 83, 0.7)"
-        default:
-          return computedNodeColor
-      }
+  const getStatusColor = (status?: CircuitNode["status"], accentColor?: string) => {
+    switch (status) {
+      case "active":
+      case "done":
+      case "agreed":
+        return "var(--color-consensus)"
+      case "processing":
+      case "running":
+        return accentColor || "var(--color-action)"
+      case "error":
+        return "var(--color-danger)"
+      case "objected":
+        return "var(--color-warning)"
+      default:
+        return computedNodeColor
     }
   }
+
+  const isRunningStatus = (status?: CircuitNode["status"]) => status === "processing" || status === "running"
 
   return (
     <div
@@ -172,6 +154,7 @@ function CircuitBoard({
         "relative overflow-hidden",
         className
       )}
+      data-circuit-variant={variant}
       style={{ width, height }}
       {...props}
     >
@@ -182,19 +165,21 @@ function CircuitBoard({
         style={{ overflow: "visible" }}
       >
         <defs>
-          {/* Glow filter for the pulse effect */}
-          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="3" result="coloredBlur" />
-            <feMerge>
-              <feMergeNode in="coloredBlur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
+          {/* Glow exists only while a real active connection can use it. */}
+          {effectsEnabled && (
+            <filter id={glowId} x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="3" result="coloredBlur" />
+              <feMerge>
+                <feMergeNode in="coloredBlur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          )}
 
           {/* Grid pattern */}
           {showGrid && (
             <pattern
-              id="circuitGrid"
+              id={gridId}
               width={gridSize}
               height={gridSize}
               patternUnits="userSpaceOnUse"
@@ -221,7 +206,7 @@ function CircuitBoard({
 
         {/* Grid background */}
         {showGrid && (
-          <rect width={width} height={height} fill="url(#circuitGrid)" />
+          <rect width={width} height={height} fill={`url(#${gridId})`} />
         )}
 
         {/* Connection traces */}
@@ -243,13 +228,13 @@ function CircuitBoard({
                 strokeWidth={traceWidth}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                initial={{ pathLength: reducedMotion ? 1 : 0 }}
+                initial={{ pathLength: effectsEnabled ? 0 : 1 }}
                 animate={{ pathLength: 1 }}
-                transition={{ duration: reducedMotion ? 0 : 1, delay: reducedMotion ? 0 : i * 0.2 }}
+                transition={{ duration: effectsEnabled ? 1 : 0, delay: effectsEnabled ? i * 0.2 : 0 }}
               />
 
               {/* Animated electricity pulse */}
-              {conn.animated !== false && !reducedMotion && (
+              {conn.animated === true && (
                 <motion.path
                   d={path}
                   fill="none"
@@ -257,13 +242,14 @@ function CircuitBoard({
                   strokeWidth={traceWidth + 2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  filter="url(#glow)"
+                  data-circuit-motion="pulse"
+                  filter={effectsEnabled ? `url(#${glowId})` : undefined}
                   strokeDasharray={`${pathLength * 0.1} ${pathLength * 0.9}`}
-                  initial={{ strokeDashoffset: pathLength }}
-                  animate={{ strokeDashoffset: -pathLength }}
+                  initial={{ strokeDashoffset: effectsEnabled ? pathLength : 0 }}
+                  animate={{ strokeDashoffset: effectsEnabled ? -pathLength : 0 }}
                   transition={{
-                    duration: pulseSpeed,
-                    repeat: Infinity,
+                    duration: effectsEnabled ? pulseSpeed : 0,
+                    repeat: effectsEnabled ? Infinity : 0,
                     ease: "linear",
                     delay: i * 0.3,
                   }}
@@ -271,7 +257,7 @@ function CircuitBoard({
               )}
 
               {/* Bidirectional pulse */}
-              {conn.bidirectional && !reducedMotion && (
+              {conn.bidirectional === true && (
                 <motion.path
                   d={path}
                   fill="none"
@@ -279,13 +265,14 @@ function CircuitBoard({
                   strokeWidth={traceWidth + 2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  filter="url(#glow)"
+                  data-circuit-motion="pulse"
+                  filter={effectsEnabled ? `url(#${glowId})` : undefined}
                   strokeDasharray={`${pathLength * 0.1} ${pathLength * 0.9}`}
-                  initial={{ strokeDashoffset: -pathLength }}
-                  animate={{ strokeDashoffset: pathLength }}
+                  initial={{ strokeDashoffset: effectsEnabled ? -pathLength : 0 }}
+                  animate={{ strokeDashoffset: effectsEnabled ? pathLength : 0 }}
                   transition={{
-                    duration: pulseSpeed,
-                    repeat: Infinity,
+                    duration: effectsEnabled ? pulseSpeed : 0,
+                    repeat: effectsEnabled ? Infinity : 0,
                     ease: "linear",
                     delay: i * 0.3 + pulseSpeed / 2,
                   }}
@@ -301,33 +288,44 @@ function CircuitBoard({
       {/* Nodes */}
       {nodes.map((node, i) => {
         const size = getNodeSize(node.size)
-        const statusColor = getStatusColor(node.status)
+        const statusColor = getStatusColor(node.status, node.accentColor)
+        const status = node.status ?? "inactive"
+        const running = isRunningStatus(status)
+        const settled = status === "active" || status === "done" || status === "agreed"
+        const nodeMotionEnabled = running && effectsEnabled
 
         return (
           <motion.div
             key={node.id}
-            className="absolute flex items-center justify-center"
+            className={cn(
+              "absolute flex items-center justify-center",
+              status === "objected" && "circuit-node-objected",
+              status === "agreed" && "circuit-node-agreed",
+            )}
+            data-circuit-node={node.id}
+            data-circuit-state={status}
+            aria-label={node.label ?? node.id}
             style={{
               left: node.x - size / 2,
               top: node.y - size / 2,
               width: size,
               height: size,
             }}
-            initial={reducedMotion ? { scale: 1, opacity: 1 } : { scale: 0, opacity: 0 }}
+            initial={nodeMotionEnabled ? { scale: 0, opacity: 0 } : false}
             animate={{ scale: 1, opacity: 1 }}
-            transition={reducedMotion ? { duration: 0 } : { delay: i * 0.1 + 0.5, type: "spring" }}
+            transition={nodeMotionEnabled ? { delay: i * 0.1 + 0.5, type: "spring" } : { duration: 0 }}
           >
             {/* Node background with pulse */}
             <motion.div
               className="absolute inset-0 rounded-lg"
               style={{ backgroundColor: statusColor }}
               animate={
-                node.status === "processing" && !reducedMotion
+                running && effectsEnabled
                   ? { opacity: [0.2, 0.5, 0.2] }
                   : { opacity: 0.2 }
               }
               transition={
-                node.status === "processing" && !reducedMotion
+                running && effectsEnabled
                   ? { duration: 1.5, repeat: Infinity }
                   : {}
               }
@@ -336,18 +334,16 @@ function CircuitBoard({
             {/* Node border */}
             <div
               className="absolute inset-0 rounded-lg border-2"
-              style={{ borderColor: statusColor }}
+              style={{ borderColor: statusColor, borderStyle: status === "objected" ? "dashed" : "solid" }}
             />
 
-            {/* Inner glow for active nodes */}
-            {node.status === "active" && !reducedMotion && (
-              <motion.div
+            {/* Settled nodes retain a static confirmation ring. */}
+            {settled && (
+              <div
                 className="absolute inset-0 rounded-lg"
                 style={{
-                  boxShadow: `0 0 20px ${statusColor}40, inset 0 0 10px ${statusColor}20`,
+                  boxShadow: `0 0 12px color-mix(in oklch, ${statusColor} 28%, transparent), inset 0 0 8px color-mix(in oklch, ${statusColor} 14%, transparent)`,
                 }}
-                animate={{ opacity: [0.5, 1, 0.5] }}
-                transition={{ duration: 2, repeat: Infinity }}
               />
             )}
 
@@ -361,7 +357,7 @@ function CircuitBoard({
             {/* Label */}
             {node.label && (
               <div
-                className="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap text-xs font-medium"
+                className="absolute -bottom-6 left-1/2 max-w-24 -translate-x-1/2 overflow-hidden text-ellipsis whitespace-nowrap text-[10px] font-medium"
                 style={{ color: statusColor }}
               >
                 {node.label}
@@ -472,29 +468,9 @@ function CircuitNode({
   className,
   onClick,
 }: CircuitNodeComponentProps) {
-  const [isDark, setIsDark] = React.useState(true)
-
-  React.useEffect(() => {
-    const checkTheme = () => {
-      const isDarkMode = document.documentElement.classList.contains("dark") ||
-        document.body.classList.contains("dark")
-      setIsDark(isDarkMode)
-    }
-
-    checkTheme()
-
-    const observer = new MutationObserver(checkTheme)
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] })
-
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)")
-    mediaQuery.addEventListener("change", checkTheme)
-
-    return () => {
-      observer.disconnect()
-      mediaQuery.removeEventListener("change", checkTheme)
-    }
-  }, [])
+  const reducedMotion = useReducedMotion() === true
+  const pageVisible = usePageVisibility()
+  const effectsEnabled = !reducedMotion && pageVisible
 
   const sizeClasses = {
     sm: "w-8 h-8",
@@ -502,19 +478,12 @@ function CircuitNode({
     lg: "w-16 h-16",
   }
 
-  const statusColors = isDark
-    ? {
-      active: "rgba(163, 163, 163, 0.7)",
-      inactive: "rgba(115, 115, 115, 0.4)",
-      processing: "rgba(163, 163, 163, 0.5)",
-      error: "rgba(120, 113, 108, 0.6)",
-    }
-    : {
-      active: "rgba(64, 64, 64, 0.8)",
-      inactive: "rgba(100, 100, 100, 0.5)",
-      processing: "rgba(64, 64, 64, 0.6)",
-      error: "rgba(180, 83, 83, 0.7)",
-    }
+  const statusColors = {
+    active: "var(--color-consensus)",
+    inactive: "var(--color-graph-node)",
+    processing: "var(--color-action)",
+    error: "var(--color-danger)",
+  }
 
   const color = glowColor || statusColors[status]
 
@@ -522,13 +491,13 @@ function CircuitNode({
     <motion.div
       className={cn(
         "relative flex items-center justify-center rounded-lg border",
-        isDark ? "bg-neutral-900/50" : "bg-neutral-200/60",
+        "bg-surface-subtle",
         sizeClasses[size],
         className
       )}
       style={{ borderColor: color }}
-      whileHover={{ scale: 1.1 }}
-      whileTap={{ scale: 0.95 }}
+      whileHover={effectsEnabled ? { scale: 1.1 } : undefined}
+      whileTap={effectsEnabled ? { scale: 0.95 } : undefined}
       onClick={onClick}
     >
       {/* Pulse animation for processing state */}
@@ -536,8 +505,8 @@ function CircuitNode({
         <motion.div
           className="absolute inset-0 rounded-lg"
           style={{ backgroundColor: color }}
-          animate={{ opacity: [0.1, 0.3, 0.1] }}
-          transition={{ duration: 1.5, repeat: Infinity }}
+          animate={effectsEnabled ? { opacity: [0.1, 0.3, 0.1] } : { opacity: 0.1 }}
+          transition={effectsEnabled ? { duration: 1.5, repeat: Infinity } : { duration: 0 }}
         />
       )}
 
@@ -546,7 +515,7 @@ function CircuitNode({
         <div
           className="absolute inset-0 rounded-lg"
           style={{
-            boxShadow: `0 0 20px ${color}60, 0 0 40px ${color}30`,
+            boxShadow: `0 0 20px color-mix(in oklch, ${color} 38%, transparent), 0 0 40px color-mix(in oklch, ${color} 18%, transparent)`,
           }}
         />
       )}
@@ -555,9 +524,9 @@ function CircuitNode({
       {status === "error" && (
         <motion.div
           className="absolute inset-0 rounded-lg"
-          style={{ boxShadow: `0 0 20px ${color}80` }}
-          animate={{ opacity: [0.5, 1, 0.5] }}
-          transition={{ duration: 0.5, repeat: Infinity }}
+          style={{ boxShadow: `0 0 20px color-mix(in oklch, ${color} 50%, transparent)` }}
+          animate={effectsEnabled ? { opacity: [0.5, 1, 0.5] } : { opacity: 0.5 }}
+          transition={effectsEnabled ? { duration: 0.5, repeat: Infinity } : { duration: 0 }}
         />
       )}
 
@@ -586,32 +555,11 @@ function CircuitTrace({
   width = 2,
   pulseSpeed = 2,
 }: CircuitTraceProps) {
-  const [isDark, setIsDark] = React.useState(true)
-
-  React.useEffect(() => {
-    const checkTheme = () => {
-      const isDarkMode = document.documentElement.classList.contains("dark") ||
-        document.body.classList.contains("dark")
-      setIsDark(isDarkMode)
-    }
-
-    checkTheme()
-
-    const observer = new MutationObserver(checkTheme)
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] })
-
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)")
-    mediaQuery.addEventListener("change", checkTheme)
-
-    return () => {
-      observer.disconnect()
-      mediaQuery.removeEventListener("change", checkTheme)
-    }
-  }, [])
-
-  const computedColor = color || (isDark ? "rgba(163, 163, 163, 0.25)" : "rgba(64, 64, 64, 0.35)")
-  const computedPulseColor = pulseColor || (isDark ? "rgba(163, 163, 163, 0.6)" : "rgba(64, 64, 64, 0.7)")
+  const reducedMotion = useReducedMotion() === true
+  const pageVisible = usePageVisibility()
+  const effectsEnabled = !reducedMotion && pageVisible
+  const computedColor = color || "var(--color-graph-trace)"
+  const computedPulseColor = pulseColor || "var(--color-action)"
   const pathLength = 500
 
   return (
@@ -634,13 +582,13 @@ function CircuitTrace({
         strokeWidth={width}
         strokeLinecap="round"
         strokeLinejoin="round"
-        initial={{ pathLength: 0 }}
+        initial={{ pathLength: effectsEnabled ? 0 : 1 }}
         animate={{ pathLength: 1 }}
-        transition={{ duration: 1 }}
+        transition={{ duration: effectsEnabled ? 1 : 0 }}
       />
 
       {/* Animated pulse */}
-      {animated && (
+      {animated && effectsEnabled && (
         <motion.path
           d={path}
           fill="none"

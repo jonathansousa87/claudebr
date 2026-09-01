@@ -32,32 +32,32 @@ const DOT_MATRIX_COLOR_PRESETS: Record<
     glow: "var(--color-dot-on)"
   },
   "solid-mint": {
-    fill: "#34d399",
-    glow: "#34d399"
+    fill: "var(--color-consensus)",
+    glow: "var(--color-consensus)"
   },
   "grad-sunset": {
-    fill: "linear-gradient(135deg, #ff5f6d 0%, #ffc371 52%, #ffe29a 100%)",
-    glow: "#ff8b73"
+    fill: "var(--color-claude)",
+    glow: "var(--color-claude)"
   },
   "grad-ocean": {
-    fill: "linear-gradient(140deg, #00c6ff 0%, #0072ff 48%, #4facfe 100%)",
-    glow: "#2f8fff"
+    fill: "var(--color-action)",
+    glow: "var(--color-action-hover)"
   },
   "grad-neon": {
-    fill: "linear-gradient(145deg, #b4ff39 0%, #39ffb6 46%, #00d4ff 100%)",
-    glow: "#59ffc8"
+    fill: "var(--color-consensus)",
+    glow: "var(--color-consensus)"
   },
   "grad-aurora": {
-    fill: "linear-gradient(145deg, #ff3cac 0%, #784ba0 45%, #2b86c5 100%)",
-    glow: "#9c64bf"
+    fill: "var(--color-codex)",
+    glow: "var(--color-codex)"
   },
   "grad-fire": {
-    fill: "linear-gradient(145deg, #ff512f 0%, #dd2476 45%, #ffb347 100%)",
-    glow: "#f96a5f"
+    fill: "var(--color-danger)",
+    glow: "var(--color-danger)"
   },
   "grad-prism": {
-    fill: "linear-gradient(145deg, #12c2e9 0%, #c471ed 45%, #f64f59 100%)",
-    glow: "#9e7de8"
+    fill: "var(--color-action)",
+    glow: "var(--color-codex)"
   }
 };
 
@@ -1647,4 +1647,3 @@ export function createGlyphSpin3Component(
   GlyphSpin3Component.displayName = displayName;
   return GlyphSpin3Component;
 }
-

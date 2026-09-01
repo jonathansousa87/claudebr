@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { DotMatrixPhase } from "@/lib/dotmatrix-core";
+import { usePageVisibility } from "@/hooks/use-page-visibility";
 
 export function usePrefersReducedMotion(): boolean {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -32,10 +33,12 @@ export interface UseCyclePhaseOptions {
 }
 
 export function useCyclePhase({ active, cycleMsBase, speed = 1 }: UseCyclePhaseOptions): number {
+  const pageVisible = usePageVisibility();
+  const running = active && pageVisible;
   const [phase, setPhase] = useState(0);
 
   useEffect(() => {
-    if (!active) {
+    if (!running) {
       setPhase(0);
       return;
     }
@@ -54,7 +57,7 @@ export function useCyclePhase({ active, cycleMsBase, speed = 1 }: UseCyclePhaseO
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [active, cycleMsBase, speed]);
+  }, [running, cycleMsBase, speed]);
 
   return phase;
 }
@@ -108,6 +111,8 @@ export function useSteppedCycle({
   speed = 1,
   idleStep = 0
 }: UseSteppedCycleOptions): number {
+  const pageVisible = usePageVisibility();
+  const running = active && pageVisible;
   const safeSteps = Math.max(1, Math.floor(steps));
   const safeSpeed = speed > 0 ? speed : 1;
   const rawCycleMs = cycleMsBase / safeSpeed;
@@ -115,13 +120,13 @@ export function useSteppedCycle({
   const stepMs = rawStepMs > 0 && Number.isFinite(rawStepMs) ? rawStepMs : 1;
   const cycleMs = stepMs * safeSteps;
 
-  const [step, setStep] = useState(() => (active ? 0 : idleStep));
+  const [step, setStep] = useState(() => (running ? 0 : idleStep));
   const startMsRef = useRef<number>(0);
   const activeRef = useRef(false);
   const currentStepRef = useRef(idleStep);
 
   useEffect(() => {
-    if (!active) {
+    if (!running) {
       activeRef.current = false;
       currentStepRef.current = idleStep;
       setStep(idleStep);
@@ -144,9 +149,9 @@ export function useSteppedCycle({
 
     updateStep(performance.now());
     return subscribeFrame(updateStep);
-  }, [active, cycleMs, idleStep, safeSteps, stepMs]);
+  }, [running, cycleMs, idleStep, safeSteps, stepMs]);
 
-  return active ? step : idleStep;
+  return running ? step : idleStep;
 }
 
 interface UseDotMatrixPhasesOptions {
@@ -166,8 +171,10 @@ export function useDotMatrixPhases({
   hoverAnimated = false,
   speed = 1
 }: UseDotMatrixPhasesOptions): DotMatrixPhasesResult {
+  const pageVisible = usePageVisibility();
   const safeSpeed = speed > 0 ? speed : 1;
   const autoRun = Boolean(animated && !hoverAnimated);
+  const effectsEnabled = pageVisible;
   const [hoverPhase, setHoverPhase] = useState<DotMatrixPhase>("idle");
   const timeouts = useRef<number[]>([]);
   const hoverGen = useRef(0);
@@ -183,10 +190,10 @@ export function useDotMatrixPhases({
     hoverGen.current += 1;
     clearTimers();
     return clearTimers;
-  }, [autoRun, hoverAnimated, clearTimers]);
+  }, [autoRun, hoverAnimated, clearTimers, effectsEnabled]);
 
   const onMouseEnter = useCallback(() => {
-    if (!hoverAnimated || autoRun) {
+    if (!hoverAnimated || autoRun || !effectsEnabled) {
       return;
     }
     clearTimers();
@@ -200,7 +207,7 @@ export function useDotMatrixPhases({
       setHoverPhase("hoverRipple");
     }, collapseMs);
     timeouts.current.push(id);
-  }, [hoverAnimated, autoRun, safeSpeed, clearTimers]);
+  }, [hoverAnimated, autoRun, safeSpeed, clearTimers, effectsEnabled]);
 
   const onMouseLeave = useCallback(() => {
     if (!hoverAnimated || autoRun) {
@@ -211,7 +218,7 @@ export function useDotMatrixPhases({
     setHoverPhase("idle");
   }, [hoverAnimated, autoRun, clearTimers]);
 
-  const phase: DotMatrixPhase = autoRun ? "loadingRipple" : hoverAnimated ? hoverPhase : "idle";
+  const phase: DotMatrixPhase = effectsEnabled && autoRun ? "loadingRipple" : effectsEnabled && hoverAnimated ? hoverPhase : "idle";
 
   return useMemo(
     () => ({

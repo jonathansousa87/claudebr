@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { AssistantCard, CodexMessageCard, DebateRoundRow, PlanCard, TaskCostBanner, UserCard } from './cards'
+import { ActivityCard, AssistantCard, CodexMessageCard, DebateRoundRow, ImplementationReviewStatusCard, PlanCard, TaskCostBanner, UserCard } from './cards'
 import { groupDebateItems, type ConversationItem, type DebateMainItem } from '@/state/conversation'
 
 let id = 0
@@ -9,20 +9,20 @@ function nextId() {
   return (id += 1)
 }
 
-const assistant = (text: string): ConversationItem => ({
+const assistant = (text: string): Extract<ConversationItem, { kind: 'assistant' }> => ({
   kind: 'assistant',
   id: nextId(),
   html: `<p>${text}</p>`,
   text,
 })
-const codex = (round: number): ConversationItem => ({
+const codex = (round: number): Extract<ConversationItem, { kind: 'codex-message' }> => ({
   kind: 'codex-message',
   id: nextId(),
   html: `<p>posição ${round}</p>`,
   text: `posição ${round}`,
   round,
 })
-const reasoning = (): ConversationItem => ({
+const reasoning = (): Extract<ConversationItem, { kind: 'codex-reasoning' }> => ({
   kind: 'codex-reasoning',
   id: nextId(),
   key: `r${nextId()}`,
@@ -30,7 +30,7 @@ const reasoning = (): ConversationItem => ({
   summary: 'pensando',
   completed: true,
 })
-const user: ConversationItem = { kind: 'user', id: nextId(), text: 'oi', attachments: [], instructions: [] }
+const user: Extract<ConversationItem, { kind: 'user' }> = { kind: 'user', id: nextId(), text: 'oi', attachments: [], instructions: [] }
 
 describe('groupDebateItems — U4: debatedores da mesma rodada', () => {
   it('dois participantes na mesma rodada formam uma fila de debate', () => {
@@ -56,8 +56,9 @@ describe('groupDebateItems — U4: debatedores da mesma rodada', () => {
 
   it('mensagem única de Claude fica como item solto (chat direto)', () => {
     const groups = groupDebateItems([user, assistant('<p>só claude</p>')])
-    expect(groups[1]).toEqual({ kind: 'single', item: groups[1]!.kind === 'single' ? groups[1].item : null })
-    expect(groups[1]!.kind).toBe('single')
+    const group = groups[1]
+    expect(group?.kind).toBe('single')
+    if (group?.kind === 'single') expect(group.item.kind).toBe('assistant')
   })
 
   it('itens que não são debate encerram a fila corrente', () => {
@@ -113,6 +114,38 @@ describe('DebateRoundRow — renderização lado a lado', () => {
     expect(screen.getByText('Melhorias dos participantes:')).toBeInTheDocument()
     expect(screen.getByText('[Codex]: Melhoria 1')).toBeInTheDocument()
     expect(screen.getByText('[Revisor]: Melhoria 2')).toBeInTheDocument()
+  })
+})
+
+describe('identidade do revisor de implementação', () => {
+  it('mostra Codex no status enquanto a revisão está em andamento', () => {
+    render(<ImplementationReviewStatusCard item={{
+      kind: 'implementation-review-status',
+      id: 1,
+      modelLabel: 'GPT-5.6 Luna',
+      runtime: 'codex',
+    }} />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Codex · GPT-5.6 Luna revisando a implementação')
+  })
+})
+
+describe('timeline operacional — tipos que não dependem só da cor', () => {
+  it('marca opinião, execução, evidência, objeção e decisão humana', () => {
+    const { container } = render(
+      <>
+        <AssistantCard item={assistant('posição')} />
+        <ActivityCard item={{ kind: 'activity', id: 201, toolName: 'npm test', details: 'ok' }} />
+        <PlanCard item={{ kind: 'plan', id: 202, agreed: true, round: 2, text: 'decisão' }} />
+        <PlanCard item={{ kind: 'plan', id: 203, agreed: false, round: 2, text: 'objeção' }} />
+        <UserCard item={user} />
+      </>,
+    )
+
+    for (const type of ['opinion', 'execution', 'decision', 'objection', 'human-decision']) {
+      expect(container.querySelector(`[data-message-type="${type}"]`)).not.toBeNull()
+    }
+    expect(container.querySelector('.message-row')).toHaveAttribute('data-message-type', 'opinion')
   })
 })
 
@@ -173,7 +206,7 @@ describe('UserCard — imagens inline na ordem do marcador', () => {
 })
 
 describe('Identidade visual — Cérebro e Participantes', () => {
-  it('mensagem de participante Claude mostra avatar com iniciais e selo com speakerLabel', () => {
+  it('mensagem de participante Claude identifica o falante uma vez, no cabeçalho', () => {
     const item: ConversationItem = {
       kind: 'assistant',
       id: nextId(),
@@ -184,13 +217,13 @@ describe('Identidade visual — Cérebro e Participantes', () => {
       model: 'claude-3-7-sonnet',
     }
     const { container } = render(<AssistantCard item={item} />)
-    const avatar = container.querySelector('.avatar')!
-    expect(avatar.textContent).toBe('CC')
-    expect(screen.getAllByText('Consultor Claude').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('· claude-3-7-sonnet')).toBeInTheDocument()
+    expect(container.querySelector('.avatar')).toBeNull()
+    expect(container.querySelector('.response-model')).toBeNull()
+    expect(screen.getAllByText('Consultor Claude')).toHaveLength(1)
+    expect(screen.getByText('claude-3-7-sonnet')).toHaveClass('timeline-message-detail')
   })
 
-  it('mensagem do cérebro Claude mostra avatar C e selo Cérebro', () => {
+  it('mensagem do cérebro Claude nomeia o cérebro no cabeçalho', () => {
     const item: ConversationItem = {
       kind: 'assistant',
       id: nextId(),
@@ -200,9 +233,25 @@ describe('Identidade visual — Cérebro e Participantes', () => {
       model: 'claude-3-7-sonnet',
     }
     const { container } = render(<AssistantCard item={item} />)
-    const avatar = container.querySelector('.avatar')!
-    expect(avatar.textContent).toBe('C')
-    expect(screen.getByText('Cérebro')).toBeInTheDocument()
+    expect(container.querySelector('.avatar')).toBeNull()
+    expect(screen.getByText('Cérebro · Claude')).toHaveClass('timeline-message-speaker')
+    expect(screen.getByText('claude-3-7-sonnet')).toHaveClass('timeline-message-detail')
+  })
+
+  it('mensagem do cérebro Kiro mantém a identidade de cérebro no cabeçalho', () => {
+    const item: ConversationItem = {
+      kind: 'assistant',
+      id: nextId(),
+      html: '<p>Resposta do cérebro Kiro</p>',
+      text: 'Resposta do cérebro Kiro',
+      origin: 'brain',
+      speakerLabel: 'Kiro',
+      speakerRuntime: 'kiro',
+      model: 'claude-haiku-4.5',
+    }
+    render(<AssistantCard item={item} />)
+    expect(screen.getByText('Cérebro · Kiro')).toBeInTheDocument()
+    expect(screen.getByText('claude-haiku-4.5')).toHaveClass('timeline-message-detail')
   })
 
   it('mensagem legada de Claude sem origin cai no visual neutro', () => {
@@ -213,12 +262,13 @@ describe('Identidade visual — Cérebro e Participantes', () => {
       text: 'Legado',
       model: 'claude-3-7-sonnet',
     }
-    render(<AssistantCard item={item} />)
-    expect(screen.queryByText('Cérebro')).not.toBeInTheDocument()
-    expect(screen.getByText('API reportou: claude-3-7-sonnet')).toBeInTheDocument()
+    const { container } = render(<AssistantCard item={item} />)
+    expect(container.textContent).not.toContain('Cérebro')
+    expect(screen.getByText('Claude')).toHaveClass('timeline-message-speaker')
+    expect(screen.getByText('claude-3-7-sonnet')).toHaveClass('timeline-message-detail')
   })
 
-  it('mensagem de participante Codex mostra avatar com iniciais e selo com speakerLabel', () => {
+  it('mensagem de participante Codex identifica o falante uma vez, no cabeçalho', () => {
     const item: ConversationItem = {
       kind: 'codex-message',
       id: nextId(),
@@ -229,13 +279,31 @@ describe('Identidade visual — Cérebro e Participantes', () => {
       model: 'gpt-5.6-luna',
     }
     const { container } = render(<CodexMessageCard item={item} />)
-    const avatar = container.querySelector('.avatar')!
-    expect(avatar.textContent).toBe('RC')
-    expect(screen.getAllByText('Revisor Codex').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('· gpt-5.6-luna')).toBeInTheDocument()
+    expect(container.querySelector('.avatar')).toBeNull()
+    expect(container.querySelector('.response-model')).toBeNull()
+    expect(screen.getAllByText('Revisor Codex')).toHaveLength(1)
+    expect(screen.getByText('gpt-5.6-luna')).toHaveClass('timeline-message-detail')
   })
 
-  it('mensagem do cérebro Codex mostra avatar X e selo Cérebro', () => {
+  it('mensagem de participante Kiro em debate nomeia o participante uma vez', () => {
+    const item: ConversationItem = {
+      kind: 'assistant',
+      id: nextId(),
+      html: '<p>Análise do Kiro</p>',
+      text: 'Análise do Kiro',
+      origin: 'debate',
+      speakerLabel: 'Kiro',
+      speakerRuntime: 'kiro',
+      model: 'auto',
+    }
+    const { container } = render(<AssistantCard item={item} />)
+    expect(container.querySelector('.avatar')).toBeNull()
+    expect(screen.getAllByText('Kiro')).toHaveLength(1)
+    expect(screen.getByText('auto')).toHaveClass('timeline-message-detail')
+    expect(container.textContent).not.toContain('API reportou')
+  })
+
+  it('mensagem do cérebro Codex nomeia o cérebro no cabeçalho', () => {
     const item: ConversationItem = {
       kind: 'codex-message',
       id: nextId(),
@@ -245,8 +313,8 @@ describe('Identidade visual — Cérebro e Participantes', () => {
       model: 'gpt-5.6-sol',
     }
     const { container } = render(<CodexMessageCard item={item} />)
-    const avatar = container.querySelector('.avatar')!
-    expect(avatar.textContent).toBe('X')
-    expect(screen.getByText('Cérebro')).toBeInTheDocument()
+    expect(container.querySelector('.avatar')).toBeNull()
+    expect(screen.getByText('Cérebro · Codex')).toHaveClass('timeline-message-speaker')
+    expect(screen.getByText('gpt-5.6-sol')).toHaveClass('timeline-message-detail')
   })
 })

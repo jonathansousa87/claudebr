@@ -35,7 +35,13 @@ function fakePorts(): TurnPorts {
       startReviewThread: async () => 'review-thread',
       runImplementationTurn: async () => ({ text: '', reasoning: '', rawReasoning: '', status: 'completed' }),
     },
-    consult: { run: async () => undefined },
+    kiro: {
+      run: async () => ({ text: '', stopReason: 'end_turn' }),
+    },
+    antigravity: {
+      run: async () => ({ text: '', stopReason: 'end_turn' }),
+    },
+    consult: { run: async () => ({ text: '' }) },
     debate: { run: async () => ({ outcome: 'reached', round: 1 }) },
     proof: { run: async () => ({ state: 'inconclusive', reason: 'not configured' }) },
     implementation: { execute: async () => ({ changed: false }) },
@@ -361,6 +367,7 @@ test('runTurn consults chat participants after the main answer', async () => {
   ports.consult.run = async ({ participant, text }) => {
     calls.push(`consult:${participant.label}`)
     consulted.push({ label: participant.label, text })
+    return { text: `Resposta de ${participant.label}` }
   }
   ports.debate.run = async () => {
     calls.push('debate')
@@ -388,6 +395,82 @@ test('runTurn consults chat participants after the main answer', async () => {
   assert.deepEqual(calls, ['main', 'consult:Opinador'])
   assert.equal(consulted.length, 1)
   assert.match(consulted[0]?.text ?? '', /Tarefa traduzida/)
+})
+
+test('passes earlier chat participant answers to the next consultation', async () => {
+  const ports = fakePorts()
+  const consultations: Array<{
+    label: string
+    previousAnswers: Array<{ label: string; text: string }>
+  }> = []
+  ports.claude.runRound = async () => 'Resposta principal.'
+  ports.consult.run = async input => {
+    consultations.push({
+      label: input.participant.label,
+      previousAnswers: input.previousAnswers ?? [],
+    })
+    return { text: `Resposta de ${input.participant.label}` }
+  }
+
+  const result = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      participants: [
+        {
+          runtime: 'claude',
+          seat: 1,
+          providerId: 'primary',
+          modelId: 'opus',
+          access: 'repo',
+          label: 'Opinador A',
+        },
+        {
+          runtime: 'claude',
+          seat: 2,
+          providerId: 'primary',
+          modelId: 'sonnet',
+          access: 'opinion',
+          label: 'Opinador B',
+        },
+      ],
+    }),
+    ports,
+  )
+
+  assert.equal(result.outcome, 'success')
+  assert.deepEqual(consultations, [
+    { label: 'Opinador A', previousAnswers: [] },
+    { label: 'Opinador B', previousAnswers: [{ label: 'Opinador A', text: 'Resposta de Opinador A' }] },
+  ])
+})
+
+test('continues consulting later participants when an earlier consultation fails', async () => {
+  const ports = fakePorts()
+  const calls: string[] = []
+  const previousByLabel = new Map<string, Array<{ label: string; text: string }>>()
+  ports.claude.runRound = async () => 'Resposta principal.'
+  ports.consult.run = async ({ participant, previousAnswers = [] }) => {
+    calls.push(participant.label)
+    previousByLabel.set(participant.label, previousAnswers)
+    if (participant.label === 'Opinador B') throw new Error('falha transitória do participante')
+    return { text: `Resposta de ${participant.label}` }
+  }
+
+  const result = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      participants: [
+        { runtime: 'claude', seat: 1, providerId: 'primary', modelId: 'opus', access: 'repo', label: 'Opinador A' },
+        { runtime: 'claude', seat: 2, providerId: 'primary', modelId: 'sonnet', access: 'repo', label: 'Opinador B' },
+        { runtime: 'claude', seat: 3, providerId: 'primary', modelId: 'haiku', access: 'opinion', label: 'Opinador C' },
+      ],
+    }),
+    ports,
+  )
+
+  assert.equal(result.outcome, 'success')
+  assert.deepEqual(calls, ['Opinador A', 'Opinador B', 'Opinador C'])
+  assert.deepEqual(previousByLabel.get('Opinador C'), [{ label: 'Opinador A', text: 'Resposta de Opinador A' }])
 })
 
 test('chat without participants never opens the debate or a consultation', async () => {
@@ -472,6 +555,118 @@ test('runTurn gates implementation behind elicitation and reviewer results', asy
   assert.equal(result.outcome, 'success')
   assert.deepEqual(calls, ['claude', 'debate', 'elicitation', 'review', 'elicitation', 'implementation'])
   assert.equal(interaction?.kind, 'review_decision')
+})
+
+test('runTurn lets Kiro open the consensus without preparing through Claude', async () => {
+  const ports = fakePorts()
+  let claudeCalls = 0
+  let debateInput: Parameters<NonNullable<TurnPorts['debate']['run']>>[0] | undefined
+  ports.claude.runRound = async () => {
+    claudeCalls += 1
+    throw new Error('Claude não deve preparar um cérebro Kiro')
+  }
+  ports.debate.run = async input => {
+    debateInput = input
+    input.onArtifact(agreedArtifact('Plano do Kiro.'))
+    return { outcome: 'reached', round: 1 }
+  }
+
+  const result = await runTurn(
+    turnRequest({
+      mode: 'consensus',
+      leader: 'kiro',
+      codexAvailable: false,
+      participants: [{ runtime: 'kiro', providerId: 'kiro', modelId: 'kiro-peer', access: 'opinion', label: 'Kiro peer' }],
+    }),
+    ports,
+  )
+
+  assert.equal(result.outcome, 'success')
+  assert.equal(claudeCalls, 0)
+  assert.equal(debateInput?.claudePosition, '')
+})
+
+test('runTurn lets Kiro answer directly in chat before consulting extra participants', async () => {
+  const calls: string[] = []
+  let receivedAttachments: TurnRequest['attachments'] | undefined
+  const ports = Object.assign(fakePorts(), {
+    kiro: {
+      run: async ({
+        participant,
+        text,
+        attachments,
+      }: {
+        participant: { label: string; access?: string }
+        text: string
+        attachments?: TurnRequest['attachments']
+      }) => {
+        calls.push(`kiro:${participant.label}`)
+        assert.equal(participant.access, 'repo-write')
+        assert.match(text, /Tarefa traduzida/)
+        receivedAttachments = attachments
+        return { text: 'Resposta direta do Kiro.', stopReason: 'end_turn' }
+      },
+    },
+  })
+  ports.claude.runRound = async () => {
+    calls.push('claude')
+    throw new Error('Claude não deve responder quando Kiro é o cérebro do Chat')
+  }
+
+  const request = turnRequest({
+    mode: 'chat',
+    leader: 'kiro',
+      kiroBrain: {
+      runtime: 'kiro',
+      providerId: 'kiro',
+      modelId: 'kiro-chat',
+      seat: 0,
+      access: 'repo-write',
+        label: 'Kiro Chat',
+      },
+      attachments: [{ name: 'captura.png', mediaType: 'image/png', data: 'aW1hZ2U=' }],
+    })
+
+  const result = await runTurn(request, ports)
+
+  assert.equal(result.outcome, 'success')
+  assert.deepEqual(calls, ['kiro:Kiro Chat'])
+  assert.deepEqual(receivedAttachments, request.attachments)
+})
+
+test('runTurn lets Antigravity answer directly in chat without granting repository access', async () => {
+  const ports = fakePorts()
+  const calls: string[] = []
+  let received: TurnRequest['attachments'] | undefined
+  ports.antigravity.run = async ({ participant, text, attachments }) => {
+    calls.push(participant.label)
+    assert.equal(participant.access, 'opinion')
+    assert.match(text, /Tarefa traduzida/)
+    received = attachments
+    return { text: 'Resposta direta do Antigravity.', stopReason: 'end_turn' }
+  }
+  ports.claude.runRound = async () => {
+    throw new Error('Claude não deve responder quando Antigravity é o cérebro do Chat')
+  }
+
+  const request = turnRequest({
+    leader: 'antigravity',
+    antigravityBrain: {
+      runtime: 'antigravity',
+      providerId: 'antigravity',
+      modelId: 'gemini-3.7-flash-high',
+      seat: 0,
+      access: 'opinion',
+      label: 'Antigravity Chat',
+    },
+    attachments: [{ name: 'captura.png', mediaType: 'image/png', data: 'aW1hZ2U=' }],
+  })
+
+  const result = await runTurn(request, ports)
+
+  assert.equal(result.outcome, 'success')
+  assert.deepEqual(calls, ['Antigravity Chat'])
+  assert.deepEqual(received, request.attachments)
 })
 
 test('runTurn keeps brain context writes on the persistence port', async () => {
@@ -630,4 +825,32 @@ test('runTurn strips consensus markers from Codex brain message in chat mode', a
   const messageEvent = emitted.find(e => e.type === 'message') as { type: 'message'; text: string } | undefined
   assert.ok(messageEvent)
   assert.equal(messageEvent.text, 'Esta é a resposta direta.')
+})
+
+test('runTurn forwards Codex text deltas as the existing incremental chat stream', async () => {
+  const ports = fakePorts()
+  const emitted: TurnEvent[] = []
+  ports.stream.emit = event => emitted.push(event)
+  ports.codex.runTurn = async (_threadId, _prompt, onEvent) => {
+    onEvent({ type: 'message_delta', itemId: 'msg-1', delta: 'Resposta ' })
+    onEvent({ type: 'message_delta', itemId: 'msg-1', delta: 'incremental.' })
+    onEvent({ type: 'message', itemId: 'msg-1', text: 'Resposta incremental.' })
+    return { text: 'Resposta incremental.', reasoning: '', rawReasoning: '', status: 'completed' }
+  }
+
+  const turn = await runTurn(
+    turnRequest({
+      mode: 'chat',
+      leader: 'codex',
+      codexAvailable: true,
+    }),
+    ports,
+  )
+
+  assert.equal(turn.outcome, 'success')
+  assert.deepEqual(
+    emitted.filter(event => event.type === 'claude_delta').map(event => event.delta),
+    ['Resposta ', 'incremental.'],
+  )
+  assert.equal(emitted.some(event => event.type === 'message' && event.speakerRuntime === 'codex'), true)
 })

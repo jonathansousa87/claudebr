@@ -1,0 +1,68 @@
+{
+  "observedAt": "2026-08-31",
+  "scenario": "Chat + permissionMode=auto",
+  "runtime": {
+    "agent": "Antigravity ACP",
+    "executable": "managed cache (path omitted)",
+    "build": "agy_acp_server_20260818_01_RC01",
+    "authentication": "oauth-personal",
+    "model": "gemini-3.7-flash-medium",
+    "workspace": "<temporary>"
+  },
+  "request": {
+    "mode": "chat",
+    "permissionMode": "auto",
+    "task": "Create a workspace file with a fixed marker and run an allowlisted printf validation."
+  },
+  "discovery": {
+    "status": "available",
+    "authenticated": true,
+    "modelsObserved": 8
+  },
+  "protocol": {
+    "lifecycle": [
+      "initialize",
+      "authenticate",
+      "session/new",
+      "session/set_config_option",
+      "session/prompt"
+    ],
+    "streaming": "session/update mapped to activity and claude_delta events",
+    "stopReason": "end_turn",
+    "orphanResponseDiagnostics": 0,
+    "orphanResponseMessages": []
+  },
+  "policy": {
+    "permissionMode": "auto",
+    "interactionCards": 0,
+    "safeRead": "allow",
+    "safeWorkspaceWrite": "allow",
+    "allowlistedCommand": "allow",
+    "dangerousOrUnknownCommand": "deny by policy",
+    "externalPathOrSymlinkEscape": "deny by policy"
+  },
+  "activities": [
+    { "operation": "read", "effect": "workspace listing observed", "decision": "allow" },
+    { "operation": "edit", "effect": "file created", "decision": "allow" },
+    { "operation": "read", "effect": "created file read back", "decision": "allow" },
+    { "operation": "execute", "command": "printf <marker>", "exitCode": 0, "stdout": "<marker>", "decision": "allow" }
+  ],
+  "disk": {
+    "file": "<temporary>/antigravity-chat-web-auto-e2e.txt",
+    "content": "ANTIGRAVITY_CHAT_AUTO_OK\n"
+  },
+  "completion": {
+    "httpStatus": 200,
+    "assistantMessagePublished": true,
+    "done": true,
+    "providerFailure": false,
+    "evidenceRequired": ["completed write activity", "expected content observed in disk"]
+  },
+  "notes": [
+    "No auto_edit, yolo, manual approval, permission bypass, private endpoint, or credential extraction was used.",
+    "This runtime turn emitted no session/request_permission for the safe operations; automatic request handling remains covered by the policy and HTTP regressions.",
+    "The model text was not used as proof by itself.",
+    "A separate direct adapter observation returned stopReason=end_turn; the HTTP Chat run produced the corresponding successful message/done path.",
+    "The raw session/tool identifiers and host paths were sanitized or omitted."
+  ]
+}

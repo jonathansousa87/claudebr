@@ -85,6 +85,21 @@ if (config.translationCacheUrl) {
   }
 }
 const server = createWebServer(config)
+let shuttingDown = false
+const shutdown = (): void => {
+  if (shuttingDown) return
+  shuttingDown = true
+  void server.closeGracefully()
+    .then(() => {
+      process.exitCode = 0
+    })
+    .catch(error => {
+      process.stderr.write(`Não foi possível encerrar o claudebr: ${error instanceof Error ? error.message : String(error)}\n`)
+      process.exitCode = 1
+    })
+}
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)
 server.listen(config.port, config.host, () => {
   const url = `http://${config.host}:${config.port}`
   process.stdout.write(`claudebr aberto em ${url}\n`)

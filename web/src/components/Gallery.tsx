@@ -101,10 +101,21 @@ import { ModelPicker } from '@/components/composer/ModelPicker'
 import { ModeDropdown } from '@/components/composer/ModeDropdown'
 import { ParticipantsPopover } from '@/components/composer/ParticipantsPopover'
 import { PermissionPicker } from '@/components/composer/PermissionPicker'
+import { DiffPreview } from '@/components/DiffPreview'
+import { RichMarkdown } from '@/components/RichMarkdown'
 import { modelValue, type CodexModel, type ProviderCatalog } from '@/lib/models'
 import type { Mode } from './Composer'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
+
+import { FirstRunWelcome } from '@/components/FirstRunWelcome'
+import { TopBar } from '@/components/shell/TopBar'
+import { LeftSidebar } from '@/components/shell/LeftSidebar'
+import { RightPanel } from '@/components/shell/RightPanel'
+import { Composer } from '@/components/Composer'
+import { ConversationItemRenderer } from '@/components/ConversationItemRenderer'
+import { GenerationIndicator } from '@/components/GenerationIndicator'
+import { EMPTY_SELECTION } from '@/components/PromptLibrary'
 
 const DEMO_BUTTON =
   'gallery-demo-button inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-transparent px-4 text-sm text-ink-primary hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-45'
@@ -133,34 +144,521 @@ const GALLERY_CATALOG: ProviderCatalog = {
   ],
 }
 
+// The approval surface is a visual fixture, so relative timestamps must not
+// drift while a screenshot suite is running.
+const GALLERY_NOW = Date.parse('2026-08-28T18:00:00-03:00')
+
 const GALLERY_CODEX_MODELS: CodexModel[] = [
   { id: 'gpt-5', displayName: 'GPT-5', isDefault: true, supportedEfforts: ['low', 'medium', 'high'] },
 ]
 
 /**
- * Galeria de componentes (U1) — rota só de desenvolvimento (`/galeria`).
- * Cada componente que o produto vai usar, vestido com os tokens do projeto e
- * em todos os seus estados. As três decisões que restam fecham aqui, olhando:
- * quanta luminosidade a borda carrega antes de virar neon; quão curto é o
- * movimento padrão e onde ele não existe; qual face carrega número.
+ * Galeria de componentes e cenas canônicas — rota de desenvolvimento e verificação Playwright (`/galeria`).
+ * Todas as cenas canônicas utilizam a árvore de componentes reais de produção (TopBar, LeftSidebar,
+ * RightPanel, Composer, ConversationItemRenderer, etc.).
  */
 export function Gallery() {
   const [selectOpen, setSelectOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
   const [decisionText, setDecisionText] = useState('')
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [mobileInspectorScene, setMobileInspectorScene] = useState<'idle' | 'active' | 'resolved' | null>(null)
   const [galleryMode, setGalleryMode] = useState<Mode>('consensus')
   const beamContainerRef = useRef<HTMLDivElement>(null)
   const beamSourceRef = useRef<HTMLDivElement>(null)
   const beamTargetRef = useRef<HTMLDivElement>(null)
 
+  const toggleMobileInspector = (scene: 'idle' | 'active' | 'resolved') => {
+    setMobileInspectorScene(current => current === scene ? null : scene)
+  }
+
   return (
     <TooltipProvider delayDuration={0}>
-      <div className="gallery mx-auto min-w-0 max-w-[1080px] px-6 pb-24 pt-8 max-[480px]:px-3">
-      <h1 className="text-xl tracking-[0.02em] text-ink-primary">Galeria de componentes</h1>
-      <p className="gallery-subtitle mb-7 text-[13px] text-ink-secondary">
-        Referência viva do front do Consenso. Toda tela compõe a partir daqui.
-      </p>
+      <div className="gallery mx-auto min-w-0 max-w-[1240px] px-6 pb-24 pt-8 max-[480px]:px-3">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-ink-primary">Liquid Instrument · Consensus Lattice</h1>
+          <p className="gallery-subtitle text-[13px] text-ink-secondary">
+            Galeria viva e superfície de aprovação canônica do Consenso (componentes reais de produção).
+          </p>
+        </div>
+        <Badge variant="outline" className="font-mono text-xs text-consensus border-consensus/30 bg-consensus/10">
+          ● Mesa Operacional 2026
+        </Badge>
+      </div>
+
+      {/* Cenas canônicas de estado real */}
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Cenas Canônicas de Produção (Liquid Instrument)</h2>
+
+        {/* 1. Cena Ociosa (idle) - Shell real com FirstRunWelcome e Composer em repouso */}
+        <div className="mb-10">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">Cena 1 · Ociosa (idle)</span>
+            <Badge variant="secondary" className="font-mono text-[10px]">data-visual-state="idle"</Badge>
+          </div>
+          <div
+            data-visual-state="idle"
+            className="app-shell relative grid h-[640px] min-h-0 w-full grid-cols-[auto_minmax(0,1fr)_var(--right-w,280px)] grid-rows-[var(--topbar-h)_minmax(0,1fr)] rounded-xl border border-line bg-canvas overflow-hidden shadow-panel [--topbar-h:45px] max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:[--topbar-h:80px]"
+          >
+            <SidebarProvider defaultOpen={true} className="app-left row-start-2 h-full min-h-0 w-auto">
+              <LeftSidebar
+                workingDirectory="/repo/consenso"
+                recents={[]}
+                recentsLoading={false}
+                ledger={[]}
+                sessionState="idle"
+                sessionStatusText="Pronto"
+                onOpenSession={() => {}}
+                onOpenModels={() => {}}
+                onToggleGraph={() => {}}
+              />
+            </SidebarProvider>
+
+            <TopBar
+              workingDirectory="/repo/consenso"
+              activeSessionLabel="Nova conversa"
+              statusText="Pronto"
+              liveCostUsd={null}
+              contextTokens={null}
+              sessionState="idle"
+              onOpenSessions={() => {}}
+              onToggleRightDrawer={() => toggleMobileInspector('idle')}
+            />
+
+            <main className="app-center row-start-2 flex min-w-0 min-h-0 flex-col overflow-hidden">
+              <div className="workspace relative grid min-w-0 min-h-0 grid-cols-[minmax(0,1fr)_0] grid-rows-[minmax(0,1fr)_auto]">
+                <div className="relative col-start-1 row-start-1 min-w-0 min-h-0">
+                  <section
+                    className="conversation h-full min-w-0 min-h-0 overflow-y-auto px-[max(24px,calc((100%-var(--measure))/2))] pb-5 pt-6 text-sm max-[820px]:px-3"
+                    role="log"
+                    aria-label="Conversa"
+                  >
+                    <FirstRunWelcome />
+                  </section>
+                </div>
+                <Composer
+                  busy={false}
+                  taskCost={{ kind: 'hidden' }}
+                  codexAvailable={true}
+                  catalog={GALLERY_CATALOG}
+                  commands={[{ name: '/planejar', description: 'Investiga o repositório e elabora o plano' }]}
+                  models={[]}
+                  codexModels={GALLERY_CODEX_MODELS}
+                  selectedModelValue={modelValue('primary', 'claude-opus-4')}
+                  effort="medium"
+                  permissionMode="default"
+                  mode="consensus"
+                  onModeChange={() => {}}
+                  seats={[]}
+                  onSeatsChange={() => {}}
+                  groundProof="off"
+                  onGroundProofChange={() => {}}
+                  libraryOpen={false}
+                  librarySelection={EMPTY_SELECTION}
+                  onToggleLibrary={() => {}}
+                  onLibrarySelectionChange={() => {}}
+                  onModelChange={() => {}}
+                  onEffortChange={() => {}}
+                  onPermissionModeChange={() => {}}
+                  onSubmit={async () => {}}
+                  onStop={async () => {}}
+                  onError={() => {}}
+                />
+              </div>
+            </main>
+
+            <aside className={`app-right relative row-start-2 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface-subtle${mobileInspectorScene === 'idle' ? ' open' : ''}`}>
+              <div className="right-content flex min-h-0 flex-1 flex-col px-3 py-3.5">
+                <RightPanel
+                  seats={[{ seat: 0, label: 'Cérebro (Opus 4)', runtime: 'claude', access: 'repo', hasModel: true }]}
+                  statuses={{}}
+                  liveAvailable={false}
+                  round={null}
+                  contextTokens={null}
+                  costUsd={null}
+                  activityFeed={[]}
+                  touchedFiles={[]}
+                  mode="consensus"
+                />
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        {/* 2. Cena Ativa (active) - Shell real com rodada ativa, streaming e RightPanel ao vivo */}
+        <div className="mb-10">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">Cena 2 · Ativa (active)</span>
+            <Badge variant="secondary" className="font-mono text-[10px]">data-visual-state="active"</Badge>
+          </div>
+          <div
+            data-visual-state="active"
+            className="app-shell relative grid h-[640px] min-h-0 w-full grid-cols-[auto_minmax(0,1fr)_var(--right-w,280px)] grid-rows-[var(--topbar-h)_minmax(0,1fr)] rounded-xl border border-line bg-canvas overflow-hidden shadow-panel [--topbar-h:45px] max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:[--topbar-h:80px]"
+          >
+            <SidebarProvider defaultOpen={true} className="app-left row-start-2 h-full min-h-0 w-auto">
+              <LeftSidebar
+                workingDirectory="/repo/consenso"
+                recents={[
+                  { sessionId: 's1', title: 'Isolamento de Runtimes', lastModified: GALLERY_NOW - 1200000, active: true },
+                  { sessionId: 's2', title: 'Testes do SDK', lastModified: GALLERY_NOW - 86400000 },
+                ]}
+                recentsLoading={false}
+                ledger={[{ kind: 'decision', text: 'Preservar ambiente limpo', createdAt: GALLERY_NOW - 1800000 }]}
+                sessionState="active"
+                sessionStatusText="Debatando rodada 2"
+                onOpenSession={() => {}}
+                onOpenModels={() => {}}
+                onToggleGraph={() => {}}
+              />
+            </SidebarProvider>
+
+            <TopBar
+              workingDirectory="/repo/consenso"
+              activeSessionLabel="Isolamento de Runtimes"
+              statusText="Debatendo rodada 2"
+              liveCostUsd={0.42}
+              contextTokens={18400}
+              sessionState="active"
+              onOpenSessions={() => {}}
+              onToggleRightDrawer={() => toggleMobileInspector('active')}
+            />
+
+            <main className="app-center row-start-2 flex min-w-0 min-h-0 flex-col overflow-hidden">
+              <div className="workspace relative grid min-w-0 min-h-0 grid-cols-[minmax(0,1fr)_0] grid-rows-[minmax(0,1fr)_auto]">
+                <div className="relative col-start-1 row-start-1 min-w-0 min-h-0">
+                  <section
+                    className="conversation h-full min-w-0 min-h-0 overflow-y-auto px-[max(24px,calc((100%-var(--measure))/2))] pb-5 pt-6 text-sm max-[820px]:px-3"
+                    role="log"
+                    aria-label="Conversa"
+                  >
+                    <ConversationItemRenderer
+                      item={{
+                        kind: 'user',
+                        id: 1,
+                        text: 'Proponha uma arquitetura para isolar os perfis de ambiente Claude e Codex sem colisão.',
+                        attachments: [],
+                        instructions: [],
+                      }}
+                      richMarkdown={true}
+                      streamReveal={false}
+                      onInteractionReply={async () => {}}
+                    />
+
+                    <RoundSeparator
+                      round={1}
+                      participants={[
+                        { label: 'Claude (Opus 4)', role: 'Sintetizando proposta' },
+                        { label: 'Codex (GPT-5)', role: 'Lendo código' },
+                      ]}
+                    />
+
+                    <ConversationItemRenderer
+                      item={{
+                        kind: 'assistant',
+                        id: 2,
+                        origin: 'brain',
+                        model: 'claude-opus-4',
+                        html: '<p>A spec isola credenciais e configurações em diretórios dedicados (<code>~/.claude</code> e <code>~/.claudebr/profiles/implementer</code>). Nenhuma variável é compartilhada.</p>',
+                        text: 'A spec isola credenciais e configurações em diretórios dedicados (`~/.claude` e `~/.claudebr/profiles/implementer`). Nenhuma variável é compartilhada.',
+                      }}
+                      richMarkdown={true}
+                      streamReveal={false}
+                      onInteractionReply={async () => {}}
+                    />
+
+                    <RoundSeparator
+                      round={2}
+                      participants={[{ label: 'Codex (GPT-5)', role: 'Executando verificação' }]}
+                    />
+
+                    <ConversationItemRenderer
+                      item={{
+                        kind: 'codex-message',
+                        id: 3,
+                        speakerLabel: 'Codex (GPT-5)',
+                        model: 'gpt-5',
+                        html: '<p>Concordo com a separação. Realizando verificação estática das variáveis de ambiente e checagem de colisões nos testes.</p>',
+                        text: 'Concordo com a separação. Realizando verificação estática das variáveis de ambiente e checagem de colisões nos testes.',
+                      }}
+                      richMarkdown={true}
+                      streamReveal={false}
+                      onInteractionReply={async () => {}}
+                    />
+
+                    <GenerationIndicator busy={true} status="Codex executando rodada 2..." responseRevealing={true} />
+                  </section>
+                </div>
+                <Composer
+                  busy={true}
+                  taskCost={{ kind: 'hidden' }}
+                  codexAvailable={true}
+                  catalog={GALLERY_CATALOG}
+                  commands={[]}
+                  models={[]}
+                  codexModels={GALLERY_CODEX_MODELS}
+                  selectedModelValue={modelValue('primary', 'claude-opus-4')}
+                  effort="medium"
+                  permissionMode="default"
+                  mode="consensus"
+                  onModeChange={() => {}}
+                  seats={[{ model: modelValue('codex', 'gpt-5'), effort: 'medium', access: 'repo' }]}
+                  onSeatsChange={() => {}}
+                  groundProof="off"
+                  onGroundProofChange={() => {}}
+                  libraryOpen={false}
+                  librarySelection={EMPTY_SELECTION}
+                  onToggleLibrary={() => {}}
+                  onLibrarySelectionChange={() => {}}
+                  onModelChange={() => {}}
+                  onEffortChange={() => {}}
+                  onPermissionModeChange={() => {}}
+                  onSubmit={async () => {}}
+                  onStop={async () => {}}
+                  onError={() => {}}
+                />
+              </div>
+            </main>
+
+            <aside className={`app-right relative row-start-2 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface-subtle${mobileInspectorScene === 'active' ? ' open' : ''}`}>
+              <div className="right-content flex min-h-0 flex-1 flex-col px-3 py-3.5">
+                <RightPanel
+                  seats={[
+                    { seat: 0, label: 'Cérebro (Opus 4)', runtime: 'claude', access: 'repo', hasModel: true },
+                    { seat: 1, label: 'Codex (GPT-5)', runtime: 'codex', access: 'repo', hasModel: true },
+                  ]}
+                  statuses={{
+                    '0': { state: 'done', verdict: 'agreed' },
+                    '1': { state: 'running' },
+                  }}
+                  liveAvailable={true}
+                  round={2}
+                  contextTokens={18400}
+                  costUsd={0.42}
+                  activityFeed={[
+                    { agent: 'claude', text: 'Proposta inicial elaborada' },
+                    { agent: 'codex', text: 'Executando verificação de arquivos' },
+                  ]}
+                  touchedFiles={['src/provider-profiles.ts', 'src/provider-profiles.test.ts']}
+                  mode="consensus"
+                />
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        {/* 3. Cena Resolvida (resolved) - Shell real com consenso unânime, plano acordado e prova */}
+        <div className="mb-10">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-muted">Cena 3 · Resolvida (resolved)</span>
+            <Badge variant="secondary" className="font-mono text-[10px]">data-visual-state="resolved"</Badge>
+          </div>
+          <div
+            data-visual-state="resolved"
+            className="app-shell relative grid h-[640px] min-h-0 w-full grid-cols-[auto_minmax(0,1fr)_var(--right-w,280px)] grid-rows-[var(--topbar-h)_minmax(0,1fr)] rounded-xl border border-line bg-canvas overflow-hidden shadow-panel [--topbar-h:45px] max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:[--topbar-h:80px]"
+          >
+            <SidebarProvider defaultOpen={true} className="app-left row-start-2 h-full min-h-0 w-auto">
+              <LeftSidebar
+                workingDirectory="/repo/consenso"
+                recents={[
+                  { sessionId: 's1', title: 'Isolamento de Runtimes', lastModified: GALLERY_NOW - 3600000, active: true },
+                ]}
+                recentsLoading={false}
+                ledger={[{ kind: 'decision', text: 'Concluído com prova executável', createdAt: GALLERY_NOW - 600000 }]}
+                sessionState="resolved"
+                sessionStatusText="Consenso alcançado"
+                onOpenSession={() => {}}
+                onOpenModels={() => {}}
+                onToggleGraph={() => {}}
+              />
+            </SidebarProvider>
+
+            <TopBar
+              workingDirectory="/repo/consenso"
+              activeSessionLabel="Isolamento de Runtimes"
+              statusText="Consenso alcançado"
+              liveCostUsd={0.68}
+              contextTokens={24600}
+              sessionState="resolved"
+              onOpenSessions={() => {}}
+              onToggleRightDrawer={() => toggleMobileInspector('resolved')}
+            />
+
+            <main className="app-center row-start-2 flex min-w-0 min-h-0 flex-col overflow-hidden">
+              <div className="workspace relative grid min-w-0 min-h-0 grid-cols-[minmax(0,1fr)_0] grid-rows-[minmax(0,1fr)_auto]">
+                <div className="relative col-start-1 row-start-1 min-w-0 min-h-0">
+                  <section
+                    className="conversation h-full min-w-0 min-h-0 overflow-y-auto px-[max(24px,calc((100%-var(--measure))/2))] pb-5 pt-6 text-sm max-[820px]:px-3"
+                    role="log"
+                    aria-label="Conversa"
+                  >
+                    <ConversationItemRenderer
+                      item={{
+                        kind: 'user',
+                        id: 1,
+                        text: 'Proponha uma arquitetura para isolar os perfis de ambiente Claude e Codex sem colisão.',
+                        attachments: [],
+                        instructions: [],
+                      }}
+                      richMarkdown={true}
+                      streamReveal={false}
+                      onInteractionReply={async () => {}}
+                    />
+
+                    <RoundSeparator round={3} />
+
+                    <ConversationItemRenderer
+                      item={{
+                        kind: 'consensus-status',
+                        id: 2,
+                        phase: 'reached',
+                        label: 'Consenso alcançado na rodada 3',
+                      }}
+                      richMarkdown={true}
+                      streamReveal={false}
+                      onInteractionReply={async () => {}}
+                    />
+
+                    <ConversationItemRenderer
+                      item={{
+                        kind: 'plan',
+                        id: 3,
+                        agreed: true,
+                        round: 3,
+                        text: '## Plano de implementação: perfis isolados\n\n- [x] Tarefa 1: tipos e resolução\n- [x] Tarefa 2: validação segura\n- [x] Tarefa 3: integração no SDK\n\nPROVA: execute `npm test` para validar o isolamento.',
+                        improvements: ['Prova executável registrada no plano acordado.'],
+                      }}
+                      richMarkdown={true}
+                      streamReveal={false}
+                      onInteractionReply={async () => {}}
+                    />
+
+                    <ConversationItemRenderer
+                      item={{
+                        kind: 'notice',
+                        id: 4,
+                        variant: 'success',
+                        text: 'O plano técnico foi aprovado e a prova executável passou.',
+                      }}
+                      richMarkdown={true}
+                      streamReveal={false}
+                      onInteractionReply={async () => {}}
+                    />
+                  </section>
+                </div>
+                <Composer
+                  busy={false}
+                  taskCost={{ kind: 'hidden' }}
+                  codexAvailable={true}
+                  catalog={GALLERY_CATALOG}
+                  commands={[]}
+                  models={[]}
+                  codexModels={GALLERY_CODEX_MODELS}
+                  selectedModelValue={modelValue('primary', 'claude-opus-4')}
+                  effort="medium"
+                  permissionMode="default"
+                  mode="consensus"
+                  onModeChange={() => {}}
+                  seats={[{ model: modelValue('codex', 'gpt-5'), effort: 'medium', access: 'repo' }]}
+                  onSeatsChange={() => {}}
+                  groundProof="on"
+                  onGroundProofChange={() => {}}
+                  libraryOpen={false}
+                  librarySelection={EMPTY_SELECTION}
+                  onToggleLibrary={() => {}}
+                  onLibrarySelectionChange={() => {}}
+                  onModelChange={() => {}}
+                  onEffortChange={() => {}}
+                  onPermissionModeChange={() => {}}
+                  onSubmit={async () => {}}
+                  onStop={async () => {}}
+                  onError={() => {}}
+                />
+              </div>
+            </main>
+
+            <aside className={`app-right relative row-start-2 flex min-h-0 flex-col overflow-hidden border-l border-line bg-surface-subtle${mobileInspectorScene === 'resolved' ? ' open' : ''}`}>
+              <div className="right-content flex min-h-0 flex-1 flex-col px-3 py-3.5">
+                <RightPanel
+                  seats={[
+                    { seat: 0, label: 'Cérebro (Opus 4)', runtime: 'claude', access: 'repo', hasModel: true },
+                    { seat: 1, label: 'Codex (GPT-5)', runtime: 'codex', access: 'repo', hasModel: true },
+                  ]}
+                  statuses={{
+                    '0': { state: 'done', verdict: 'agreed' },
+                    '1': { state: 'done', verdict: 'agreed' },
+                  }}
+                  liveAvailable={true}
+                  round={3}
+                  contextTokens={24600}
+                  costUsd={0.68}
+                  activityFeed={[
+                    { agent: 'claude', text: 'Convergência técnica alcançada' },
+                    { agent: 'codex', text: 'Prova executada com exit code 0' },
+                  ]}
+                  touchedFiles={['src/provider-profiles.ts', 'src/provider-profiles.test.ts']}
+                  mode="consensus"
+                />
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        {/* Casos Auxiliares */}
+        <div className="grid gap-4 md:grid-cols-2">
+          {/* Objeção */}
+          <div data-visual-state="objected" className="rounded-xl border border-line bg-canvas p-4">
+            <div className="mb-2 flex items-center justify-between border-b border-line pb-1">
+              <span className="font-mono text-xs font-semibold text-warning">Caso Auxiliar · Objeção</span>
+              <Badge variant="outline" className="text-[10px] text-warning border-warning/30">objected</Badge>
+            </div>
+            <ParticipantCard label="Codex" runtime="codex" access="repo" state="done" verdict="objected" evidence={2} />
+            <p className="mt-2 text-xs text-ink-muted">A rota é interrompida com diagnóstico claro e contagem de evidências.</p>
+          </div>
+
+          {/* Comparação de Materiais */}
+          <div data-visual-state="materials-compare" className="rounded-xl border border-line bg-canvas p-4">
+            <div className="mb-2 flex items-center justify-between border-b border-line pb-1">
+              <span className="font-mono text-xs font-semibold text-ink-secondary">Comparação de Materiais</span>
+              <Badge variant="outline" className="text-[10px]">sólido vs chrome</Badge>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="material-solid rounded p-2 text-center">
+                <span className="block font-semibold text-ink-primary">Superfície Sólida</span>
+                <span className="text-[10px] text-ink-muted">Conversa, Markdown, Código</span>
+              </div>
+              <div className="material-chrome rounded p-2 text-center">
+                <span className="block font-semibold text-ink-primary">Chrome Flutuante</span>
+                <span className="text-[10px] text-ink-muted">TopBar, Composer, ⌘K</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Auditoria do conteúdo sólido em cada tema: markdown, código e diff são
+          superfícies reais de produção e devem permanecer legíveis sem blur. */}
+      <section className={GALLERY_SECTION}>
+        <h2 className={GALLERY_HEADING}>Auditoria de conteúdo · Markdown e diff</h2>
+        <div data-gallery-component="theme-content-audit" className="grid min-w-0 gap-4 md:grid-cols-2">
+          <div className="min-w-0 rounded-lg border border-line bg-surface p-4">
+            <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-muted">Markdown sólido</div>
+            <RichMarkdown
+              instant
+              text={'### Evidência do turno\n\nA alteração mantém o contrato e deixa a prova próxima da decisão.\n\n```ts\nconst theme = "apple"\nreturn theme\n```'}
+            />
+          </div>
+          <DiffPreview
+            diff={{
+              path: 'src/theme.css',
+              operation: 'edit',
+              removed: ['--color-canvas: oklch(0.12 0.01 260);'],
+              added: ['--color-canvas: oklch(0.17 0.008 255);'],
+              truncated: false,
+            }}
+          />
+        </div>
+      </section>
 
       {/* Botão */}
       <section className={GALLERY_SECTION}>
@@ -212,7 +710,7 @@ export function Gallery() {
             />
           </div>
           <div data-gallery-component="dropdown-menu" className="max-[480px]:w-full">
-            <ModeDropdown mode={galleryMode} codexAvailable onModeChange={setGalleryMode} />
+            <ModeDropdown mode={galleryMode} consensusAvailable onModeChange={setGalleryMode} />
           </div>
           <div className="max-[480px]:w-full">
             <PermissionPicker
@@ -230,10 +728,12 @@ export function Gallery() {
             models={[]}
             codexModels={GALLERY_CODEX_MODELS}
             disabled={false}
+            mode={galleryMode}
             showReviewer
             implementationReviewer=""
-            reviewerOptions={GALLERY_CODEX_MODELS}
+            implementationReviewerEffort=""
             onReviewerChange={() => undefined}
+            onReviewerEffortChange={() => undefined}
             fallback={{ model: '', effort: '' }}
             fallbackRuntime="codex"
             onFallbackChange={() => undefined}

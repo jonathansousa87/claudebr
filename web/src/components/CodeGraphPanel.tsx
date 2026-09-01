@@ -235,7 +235,7 @@ export function CodeGraphPanel({
               </div>
               <div className="border-l border-line py-2 pl-2.5">
                 <dt className="text-[10px] font-bold uppercase text-ink-muted">Risco</dt>
-                <dd className={`m-0 mt-0.5 font-mono text-xs font-semibold ${graphRisk(analysis?.riskScore).tone === 'high' ? 'text-[#fca5a5]' : graphRisk(analysis?.riskScore).tone === 'medium' ? 'text-[#fcd34d]' : 'text-[#6ee7b7]'}`}>
+                <dd className={`m-0 mt-0.5 font-mono text-xs font-semibold ${graphRisk(analysis?.riskScore).tone === 'high' ? 'text-danger' : graphRisk(analysis?.riskScore).tone === 'medium' ? 'text-warning' : 'text-consensus'}`}>
                   {graphRisk(analysis?.riskScore).label} · {(analysis?.riskScore ?? 0).toFixed(2)}
                 </dd>
               </div>
@@ -294,7 +294,7 @@ export function CodeGraphPanel({
                               {item.file}:{item.line}
                             </code>
                           </div>
-                          <span className={graphRisk(item.riskScore).tone === 'high' ? 'text-[#fca5a5]' : graphRisk(item.riskScore).tone === 'medium' ? 'text-[#fcd34d]' : 'text-[#6ee7b7]'}>{item.riskScore.toFixed(2)}</span>
+                          <span className={graphRisk(item.riskScore).tone === 'high' ? 'text-danger' : graphRisk(item.riskScore).tone === 'medium' ? 'text-warning' : 'text-consensus'}>{item.riskScore.toFixed(2)}</span>
                         </li>
                       ))}
                     </ol>

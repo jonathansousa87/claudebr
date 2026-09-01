@@ -10,6 +10,7 @@ import {
   resolveInteraction,
   expireInteractions,
   groupDebateItems,
+  type ConversationItem,
   type ConversationState,
   type InteractionStatus,
   type StreamEvent,
@@ -22,14 +23,17 @@ import { notifyError, notifyInfo, notifyWarning } from '@/lib/notifications'
 import { isTurnDisconnected, turnErrorMessage, TURN_INTERRUPTED_MESSAGE } from '@/lib/turn-status'
 import {
   effortKey,
+  effortKeyForSelection,
   EMPTY_CATALOG,
+  listModelsForRole,
   parseIdentity,
   preferredEffort,
-  providerLabelOf,
-  selectorOptions,
+  runtimeForProviderId,
+  runtimeLabel,
   supportedEffortsFor,
   type CodexModel,
   type ProviderCatalog,
+  type RuntimeName,
 } from '@/lib/models'
 import { useConversationScroll } from '@/hooks/useConversationScroll'
 import { usePersistentFlag } from '@/hooks/usePersistentFlag'
@@ -37,7 +41,8 @@ import { CodexReasoningCard, DebateRoundRow } from '@/components/cards'
 import { RoundSeparator } from '@/components/product/ParticipantCard'
 import { Composer, normalizeParticipantSeats, type Mode, type ParticipantSeat, type TurnPayload, type TaskCostState } from '@/components/Composer'
 import { TopBar } from '@/components/shell/TopBar'
-import { LeftSidebar } from '@/components/shell/LeftSidebar'
+import { LeftSidebar, type RuntimeStatuses } from '@/components/shell/LeftSidebar'
+import { deriveSessionVisualState } from '@/components/shell/session-state'
 import { RightPanel, type ParticipantStatusMap, type SeatSummary } from '@/components/shell/RightPanel'
 import { CommandPalette } from '@/components/shell/CommandPalette'
 import type { ReplyOutcome } from '@/components/InteractionCard'
@@ -57,8 +62,6 @@ import {
   ProviderModelsModal,
   SessionsModal,
 } from '@/components/modals'
-import type { RecentSession } from '@/components/shell/LeftSidebar'
-
 type ModalKind = 'sessions' | 'providerModels' | 'impeccable' | null
 
 /**
@@ -101,7 +104,6 @@ export function App() {
 
   const [sessionLoaded, setSessionLoaded] = useState(false)
   const [status, setStatus] = useState('Pronto para começar')
-  const [activeModelLabel, setActiveModelLabel] = useState('Inicializando…')
   const [workingDirectory, setWorkingDirectory] = useState('—')
   const [permissionMode, setPermissionMode] = useState('default')
   const [commands, setCommands] = useState<Array<{ name: string; description?: string; argumentHint?: string }>>([])
@@ -110,6 +112,23 @@ export function App() {
   const [codexModels, setCodexModels] = useState<CodexModel[]>([])
   const [codexStatus, setCodexStatus] = useState<'checking' | 'available' | 'unavailable'>('checking')
   const [codexError, setCodexError] = useState<string>('')
+  const [kiroStatus, setKiroStatus] = useState<'checking' | 'available' | 'unavailable'>('checking')
+  const [kiroError, setKiroError] = useState('')
+  const [kiroVersion, setKiroVersion] = useState('')
+  const [antigravityStatus, setAntigravityStatus] = useState<'checking' | 'available' | 'unavailable'>('checking')
+  const [antigravityError, setAntigravityError] = useState('')
+  const [antigravityVersion, setAntigravityVersion] = useState('')
+  const [antigravityAgentStatus, setAntigravityAgentStatus] = useState<'checking' | 'not-installed' | 'available' | 'update-available' | 'unsupported' | 'unavailable'>('checking')
+  const [antigravityAgentVersion, setAntigravityAgentVersion] = useState('')
+  const [antigravityAgentError, setAntigravityAgentError] = useState('')
+  const [antigravityAgentBusy, setAntigravityAgentBusy] = useState(false)
+  const [claudeStatus, setClaudeStatus] = useState<'checking' | 'available' | 'unavailable'>('checking')
+  const [claudeError, setClaudeError] = useState('')
+  const [claudeCodeStatus, setClaudeCodeStatus] = useState<'checking' | 'available' | 'unavailable'>('checking')
+  const [claudeCodeError, setClaudeCodeError] = useState('')
+  const [claudeCodeVersion, setClaudeCodeVersion] = useState('')
+  const [modelStatus, setModelStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [modelError, setModelError] = useState('')
   const [selectedModelValue, setSelectedModelValue] = useState('')
   const [effort, setEffort] = useState('')
   const [mode, setMode] = useState<Mode>('chat')
@@ -120,7 +139,7 @@ export function App() {
   const [taskCost, setTaskCost] = useState<TaskCostState>({ kind: 'hidden' })
   const [activeSessionLabel, setActiveSessionLabel] = useState('Nova conversa')
   const [ledger, setLedger] = useState<LedgerEntry[] | null>(null)
-  const [agentActivity, setAgentActivity] = useState({ claude: 'Aguardando nova tarefa', codex: 'Aguardando consenso' })
+  const [agentActivity, setAgentActivity] = useState({ claude: 'Aguardando nova tarefa', codex: 'Aguardando consenso', kiro: 'Aguardando opinião', antigravity: 'Aguardando opinião' })
   const [modal, setModal] = useState<ModalKind>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [librarySelection, setLibrarySelection] = useState<LibrarySelection>(EMPTY_SELECTION)
@@ -131,13 +150,11 @@ export function App() {
   // A sidebar esquerda lembra o próprio colapso (M4, cookie sidebar_state).
   const [rightCollapsed, setRightCollapsed] = usePersistentFlag('claudebr:right-collapsed')
   const [liveMetrics, setLiveMetrics] = useState<LiveMetrics>({ costUsd: null, contextTokens: null })
-  const [activityFeed, setActivityFeed] = useState<Array<{ agent: 'claude' | 'codex'; text: string }>>([])
+  const [activityFeed, setActivityFeed] = useState<Array<{ agent: RuntimeName; text: string }>>([])
   const [touchedFiles, setTouchedFiles] = useState<string[]>([])
   const [participantStatuses, setParticipantStatuses] = useState<ParticipantStatusMap>({})
   const [participantLiveAvailable, setParticipantLiveAvailable] = useState(false)
   const [currentRound, setCurrentRound] = useState<number | null>(null)
-  const [recents, setRecents] = useState<RecentSession[] | null>(null)
-  const [recentsLoading, setRecentsLoading] = useState(true)
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [seats, setSeats] = useState<ParticipantSeat[]>(() => {
@@ -187,7 +204,7 @@ export function App() {
     notifyError(message)
   }, [])
 
-  const updateAgentActivity = useCallback((agent: 'claude' | 'codex', text: string) => {
+  const updateAgentActivity = useCallback((agent: RuntimeName, text: string) => {
     setAgentActivity(current => ({ ...current, [agent]: text }))
     setActivityFeed(current => [...current.slice(-29), { agent, text }])
   }, [])
@@ -197,12 +214,6 @@ export function App() {
     optimisticRowId.current -= 1
     return id
   }, [])
-
-  /** Identidade composta do seletor principal. */
-  const selectedIdentity = useCallback(() => {
-    if (!selectedModelValue) return { providerId: 'primary', modelId: '' }
-    return parseIdentity(selectedModelValue)
-  }, [selectedModelValue])
 
   // ------------------------------------------------------------- codex state
 
@@ -228,6 +239,71 @@ export function App() {
     [],
   )
 
+  const applyKiroState = useCallback((snapshot: any): 'checking' | 'available' | 'unavailable' => {
+    const state: 'checking' | 'available' | 'unavailable' =
+      snapshot?.status === 'checking' || snapshot?.status === 'available' || snapshot?.status === 'unavailable'
+        ? snapshot.status
+        : snapshot?.available === true
+          ? 'available'
+          : 'unavailable'
+    setKiroStatus(state)
+    setKiroVersion(typeof snapshot?.version === 'string' ? snapshot.version : '')
+    // A model-list/auth issue is already named by the server and belongs to
+    // the Kiro model group; it does not make an installed CLI disappear.
+    setKiroError(state === 'available' && typeof snapshot?.version === 'string' ? '' : snapshot?.error ?? '')
+    return state
+  }, [])
+
+  const applyAntigravityState = useCallback((snapshot: any): 'checking' | 'available' | 'unavailable' => {
+    const state: 'checking' | 'available' | 'unavailable' =
+      snapshot?.status === 'checking' || snapshot?.status === 'available' || snapshot?.status === 'unavailable'
+        ? snapshot.status
+        : snapshot?.available === true
+          ? 'available'
+          : 'unavailable'
+    setAntigravityStatus(state)
+    setAntigravityVersion(typeof snapshot?.version === 'string' ? snapshot.version : '')
+    setAntigravityError(snapshot?.error ?? '')
+    return state
+  }, [])
+
+  const applyAntigravityAgentState = useCallback((snapshot: any): typeof antigravityAgentStatus => {
+    const state: typeof antigravityAgentStatus = snapshot?.status === 'not-installed'
+      || snapshot?.status === 'available'
+      || snapshot?.status === 'update-available'
+      || snapshot?.status === 'unsupported'
+      || snapshot?.status === 'unavailable'
+        ? snapshot.status
+        : 'unavailable'
+    setAntigravityAgentStatus(state)
+    setAntigravityAgentVersion(
+      typeof snapshot?.installed?.version === 'string'
+        ? snapshot.installed.version
+        : '',
+    )
+    setAntigravityAgentError(typeof snapshot?.error === 'string' ? snapshot.error : '')
+    return state
+  }, [])
+
+  const applyClaudeCodeState = useCallback((snapshot: any): 'checking' | 'available' | 'unavailable' => {
+    const state: 'checking' | 'available' | 'unavailable' =
+      snapshot?.status === 'checking' || snapshot?.status === 'available' || snapshot?.status === 'unavailable'
+        ? snapshot.status
+        : snapshot?.available === true
+          ? 'available'
+          : 'unavailable'
+    setClaudeCodeStatus(state)
+    setClaudeCodeVersion(typeof snapshot?.version === 'string' ? snapshot.version : '')
+    if (state === 'available') {
+      setClaudeCodeError(snapshot?.authenticated === false
+        ? 'autenticação será validada no primeiro turno'
+        : '')
+    } else {
+      setClaudeCodeError(typeof snapshot?.error === 'string' ? snapshot.error : '')
+    }
+    return state
+  }, [])
+
   useEffect(() => {
     if (codexStatus !== 'checking') return
     let cancelled = false
@@ -248,8 +324,123 @@ export function App() {
     }
   }, [codexStatus, applyCodexState])
 
+  useEffect(() => {
+    if (kiroStatus !== 'checking') return
+    let cancelled = false
+    ;(async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        if (cancelled) return
+        try {
+          const response = await fetch('/api/kiro')
+          const snapshot = await response.json()
+          if (!response.ok) throw new Error('Não foi possível verificar o kiro-cli.')
+          if (applyKiroState(snapshot) !== 'checking') return
+        } catch {
+          if (!cancelled) {
+            setKiroStatus('unavailable')
+            setKiroError('Não foi possível verificar o kiro-cli.')
+          }
+          return
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [kiroStatus, applyKiroState])
+
+  useEffect(() => {
+    if (antigravityStatus !== 'checking') return
+    let cancelled = false
+    ;(async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        if (cancelled) return
+        try {
+          const response = await fetch('/api/antigravity')
+          const snapshot = await response.json()
+          if (!response.ok) throw new Error('Não foi possível verificar o Antigravity.')
+          if (applyAntigravityState(snapshot) !== 'checking') return
+        } catch {
+          if (!cancelled) {
+            setAntigravityStatus('unavailable')
+            setAntigravityError('Não foi possível verificar o Antigravity.')
+          }
+          return
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [antigravityStatus, applyAntigravityState])
+
+  useEffect(() => {
+    let cancelled = false
+    const wait = () => new Promise(resolve => setTimeout(resolve, 1000))
+
+    ;(async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        try {
+          const response = await fetch('/api/providers')
+          const body = await response.json()
+          if (!response.ok) throw new Error(body.error || 'Não foi possível verificar o Claude.')
+          const primary = Array.isArray(body.profiles)
+            ? body.profiles.find((profile: { id?: string }) => profile.id === 'primary')
+            : undefined
+          if (body.status !== 'settled' || !primary) {
+            if (!cancelled) setClaudeStatus('checking')
+            await wait()
+            continue
+          }
+          if (!cancelled) {
+            setClaudeStatus(primary.ready === true ? 'available' : 'unavailable')
+            setClaudeError(typeof primary.issue === 'string' ? primary.issue : '')
+          }
+          return
+        } catch (error) {
+          if (!cancelled) {
+            setClaudeStatus('checking')
+            setClaudeError(error instanceof Error ? error.message : 'Não foi possível verificar o Claude.')
+          }
+          return
+        }
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (claudeCodeStatus !== 'checking') return
+    let cancelled = false
+    ;(async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        if (cancelled) return
+        try {
+          const response = await fetch('/api/claude-code')
+          const snapshot = await response.json()
+          if (!response.ok) throw new Error(snapshot.error || 'Não foi possível verificar o Claude Code CLI.')
+          if (applyClaudeCodeState(snapshot) !== 'checking') return
+        } catch (error) {
+          if (!cancelled) {
+            setClaudeCodeStatus('unavailable')
+            setClaudeCodeError(error instanceof Error ? error.message : 'Não foi possível verificar o Claude Code CLI.')
+          }
+          return
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [claudeCodeStatus, applyClaudeCodeState])
+
   const codexAvailable = codexStatus === 'available'
-  const defaultCodexModel = codexModels.find(model => model.isDefault)
 
   // ------------------------------------------------------------ catálogo
 
@@ -261,6 +452,47 @@ export function App() {
     return body as ProviderCatalog
   }, [])
 
+  const refreshAntigravityAgent = useCallback(async () => {
+    const response = await fetch('/api/antigravity/agent')
+    const body = await response.json()
+    if (!response.ok) throw new Error(body.error || 'Não foi possível verificar a instalação do Antigravity.')
+    applyAntigravityAgentState(body)
+    return body
+  }, [applyAntigravityAgentState])
+
+  const runAntigravityAgentAction = useCallback(async (action: 'install' | 'update' | 'remove') => {
+    if (antigravityAgentBusy) return
+    setAntigravityAgentBusy(true)
+    try {
+      const response = await fetch(`/api/antigravity/agent/${action}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          confirmation: `${action}-antigravity`,
+          ...(action === 'remove' && antigravityAgentVersion ? { version: antigravityAgentVersion } : {}),
+        }),
+      })
+      const body = await response.json()
+      if (!response.ok) throw new Error(body.error || `Não foi possível ${action === 'install' ? 'instalar' : action === 'update' ? 'atualizar' : 'remover'} o Antigravity.`)
+      if (body.agent) applyAntigravityAgentState(body.agent)
+      if (body.antigravity) applyAntigravityState(body.antigravity)
+      if (action !== 'remove') await refreshProviderCatalog()
+      notifyInfo(action === 'install' ? 'Antigravity instalado.' : action === 'update' ? 'Antigravity atualizado.' : 'Antigravity removido.')
+    } catch (error) {
+      notifyError(error instanceof Error ? error.message : String(error))
+      await refreshAntigravityAgent().catch(() => undefined)
+    } finally {
+      setAntigravityAgentBusy(false)
+    }
+  }, [antigravityAgentBusy, antigravityAgentVersion, applyAntigravityAgentState, applyAntigravityState, refreshAntigravityAgent, refreshProviderCatalog])
+
+  useEffect(() => {
+    void refreshAntigravityAgent().catch(error => {
+      setAntigravityAgentStatus('unavailable')
+      setAntigravityAgentError(error instanceof Error ? error.message : 'Não foi possível verificar o agente ACP.')
+    })
+  }, [refreshAntigravityAgent])
+
   useEffect(() => {
     void refreshProviderCatalog().catch(error => {
       /* O estado da barra lateral mostra a falha; sem erro duplicado na conversa. */
@@ -268,7 +500,34 @@ export function App() {
     })
   }, [refreshProviderCatalog])
 
-  // Esforço pertence ao modelo: ao trocar de modelo, restaura o nível de lá.
+  // O discovery do Kiro termina em background. Quando ele deixa de estar em
+  // `checking`, republique o catálogo para que os assentos recebam os modelos
+  // reais, não apenas o estado atualizado da sidebar.
+  useEffect(() => {
+    if (kiroStatus === 'checking') return
+    void refreshProviderCatalog().catch(error => {
+      console.warn(error instanceof Error ? error.message : String(error))
+    })
+  }, [kiroStatus, refreshProviderCatalog])
+
+  useEffect(() => {
+    if (antigravityStatus === 'checking') return
+    void refreshProviderCatalog().catch(error => {
+      console.warn(error instanceof Error ? error.message : String(error))
+    })
+  }, [antigravityStatus, refreshProviderCatalog])
+
+  useEffect(() => {
+    if (codexStatus === 'checking') return
+    // `/api/state` can arrive before the App Server discovery settles. Refresh
+    // the authoritative catalog when that snapshot changes so the UI does not
+    // rely only on the legacy Codex model fallback.
+    void refreshProviderCatalog().catch(error => {
+      console.warn(error instanceof Error ? error.message : String(error))
+    })
+  }, [codexStatus, refreshProviderCatalog])
+
+  // Esforço pertence à família: ao trocar de modelo, restaura o nível de lá.
   useEffect(() => {
     const identity = parseIdentity(selectedModelValue)
     if (!identity.modelId) {
@@ -280,18 +539,10 @@ export function App() {
       setEffort('')
       return
     }
-    setEffort(preferredEffort(supported, localStorage.getItem(effortKey(identity.modelId))))
-  }, [selectedModelValue, catalog, codexModels])
-
-  const nextTurnLabel = useMemo(() => {
-    const identity = selectedIdentity()
-    const label = identity.modelId
-      ? catalog.groups
-          ?.find(group => group.providerId === identity.providerId)
-          ?.options?.find(option => option.modelId === identity.modelId)?.label || identity.modelId
-      : 'Padrão do settings.json'
-    return `${providerLabelOf(catalog, identity.providerId)} / ${label}`
-  }, [catalog, selectedIdentity])
+    const savedLevel = localStorage.getItem(effortKeyForSelection(catalog, codexModels, identity))
+      ?? localStorage.getItem(effortKey(identity.modelId))
+    setEffort(preferredEffort(supported, savedLevel ?? effort))
+  }, [selectedModelValue, catalog, codexModels, effort])
 
   // ---------------------------------------------------------------- eventos
 
@@ -301,7 +552,6 @@ export function App() {
       turnStreamStateRef.current = nextTurnStreamState
       switch (event.type) {
         case 'metadata': {
-          setActiveModelLabel(event.model || '—')
           if (event.permissionMode) setPermissionMode(event.permissionMode)
           setWorkingDirectory(event.cwd)
           setCommands(event.commands ?? [])
@@ -310,12 +560,14 @@ export function App() {
         }
         case 'message': {
           dispatch({ ...event, live: true })
-          updateAgentActivity('claude', 'Resposta recebida')
+          const runtime = runtimeForProviderId(event.speakerRuntime ?? 'primary') ?? 'claude'
+          updateAgentActivity(runtime, 'Resposta recebida')
           break
         }
         case 'activity': {
           dispatch(event)
-          updateAgentActivity('claude', `Usando ${event.toolName}`)
+          const runtime = runtimeForProviderId(event.speakerRuntime ?? 'primary') ?? 'claude'
+          updateAgentActivity(runtime, `Usando ${event.toolName}`)
           if (event.diff?.path) {
             setTouchedFiles(current =>
               current.includes(event.diff.path) ? current : [...current, String(event.diff.path)],
@@ -379,27 +631,41 @@ export function App() {
             setCurrentRound(typeof event.round === 'number' ? event.round : null)
           }
           if (event.phase === 'claude') updateAgentActivity('claude', `Revendo posição · rodada ${event.round}`)
+          if (event.phase === 'kiro') {
+            updateAgentActivity('kiro', `Revendo posição · rodada ${event.round}`)
+            setCurrentRound(typeof event.round === 'number' ? event.round : null)
+          }
+          if (event.phase === 'antigravity') {
+            updateAgentActivity('antigravity', `Revendo posição · rodada ${event.round}`)
+            setCurrentRound(typeof event.round === 'number' ? event.round : null)
+          }
           if (event.phase === 'reached') {
             updateAgentActivity('claude', 'Consenso alcançado')
             updateAgentActivity('codex', 'Consenso alcançado')
+            updateAgentActivity('kiro', 'Consenso alcançado')
+            updateAgentActivity('antigravity', 'Consenso alcançado')
           }
           if (event.phase === 'implementing') {
-            // O Codex implementa no próprio runtime, não numa perna: só os
-            // executores Claude movem o seletor ativo.
+            // ACP implementers also run in their own runtime. The selector is
+            // moved only when the catalog confirms the selected identity.
             if (event.runtime !== 'codex' && event.providerId) {
               const target = `${event.providerId}${IDENTITY_SEPARATOR}${event.modelId}`
-              const exists = selectorOptions(catalogRef.current, [], []).some(({ options }) =>
+              const exists = listModelsForRole('implementer', {
+                catalog: catalogRef.current,
+                models: [],
+                codexModels: [],
+              }).some(({ options }) =>
                 options.some(option => `${option.providerId}${IDENTITY_SEPARATOR}${option.modelId}` === target),
               )
               if (exists) setSelectedModelValue(target)
             }
             setMode('chat')
             localStorage.setItem('claudebr:mode', 'chat')
+            const implementingRuntime: RuntimeName = runtimeForProviderId(String(event.runtime ?? 'primary')) ?? 'claude'
             updateAgentActivity(
-              'claude',
+              implementingRuntime,
               `Implementando com ${event.modelLabel || event.providerLabel || 'Codex'}`,
             )
-            updateAgentActivity('codex', event.runtime === 'codex' ? 'Implementando' : 'Consenso concluído')
           }
           break
         }
@@ -478,11 +744,6 @@ export function App() {
         }
         case 'done': {
           if (!receivedTaskCost.current) setTaskCost({ kind: 'unavailable' })
-          if (event.providerId) {
-            setActiveModelLabel(
-              `${providerLabelOf(catalogRef.current, event.providerId)} / ${event.modelId ?? 'padrão'}`,
-            )
-          }
           if (event.sessionId) {
             setActiveSessionLabel(`Sessão ${String(event.sessionId).slice(0, 8)}`)
           }
@@ -490,6 +751,8 @@ export function App() {
           if (compactionInProgress.current) dispatch({ type: 'compaction', phase: 'completed' })
           updateAgentActivity('claude', 'Turno concluído')
           updateAgentActivity('codex', 'Aguardando conseno'.replace('conseno', 'consenso'))
+          updateAgentActivity('kiro', 'Aguardando opinião')
+          updateAgentActivity('antigravity', 'Aguardando opinião')
           break
         }
         default:
@@ -532,19 +795,20 @@ export function App() {
   const sendPayload = useCallback(
     async (payload: TurnPayload) => {
       const isCompaction = /^\/compact(?:\s|$)/i.test(payload.prompt)
+      const activeRuntime = runtimeForProviderId(payload.providerId)
       stopRequestedRef.current = false
       receivedTaskCost.current = false
       setTaskCost({ kind: 'hidden' })
       turnStreamStateRef.current = initialTurnStreamState
       setBusy(true)
-      setStatus('Claude está trabalhando…')
+      setStatus(`${runtimeLabel(activeRuntime)} está trabalhando…`)
       // O turno novo abre seus próprios medidores.
       setLiveMetrics({ costUsd: null, contextTokens: null })
       setCurrentRound(null)
       setParticipantStatuses({})
       setParticipantLiveAvailable(false)
       setTouchedFiles([])
-      updateAgentActivity('claude', 'Analisando a solicitação')
+      updateAgentActivity(activeRuntime, 'Analisando a solicitação')
 
       // Mensagem do usuário otimista, fora do intervalo de ids do redutor.
       const rowId = nextOptimisticId()
@@ -591,6 +855,8 @@ export function App() {
         setStatus(wasStopped ? 'Execução interrompida · resposta parcial preservada' : finalStatus)
         updateAgentActivity('claude', 'Aguardando nova tarefa')
         updateAgentActivity('codex', 'Aguardando consenso')
+        updateAgentActivity('kiro', 'Aguardando opinião')
+        updateAgentActivity('antigravity', 'Aguardando opinião')
         stopRequestedRef.current = false
       }
     },
@@ -617,6 +883,7 @@ export function App() {
             prompt: payload.prompt,
             instructions: payload.instructions,
             attachments: payload.attachments,
+            ...(typeof payload.translate === 'boolean' ? { translate: payload.translate } : {}),
           }),
         })
         const body = await response.json()
@@ -651,6 +918,9 @@ export function App() {
     stopRequestedRef.current = true
     setStatus('Solicitando interrupção…')
     updateAgentActivity('claude', 'Interrupção solicitada')
+    updateAgentActivity('codex', 'Interrupção solicitada')
+    updateAgentActivity('kiro', 'Interrupção solicitada')
+    updateAgentActivity('antigravity', 'Interrupção solicitada')
     dispatch({ type: 'notice', variant: 'warning', text: TURN_INTERRUPTED_MESSAGE })
     notifyWarning(TURN_INTERRUPTED_MESSAGE)
     try {
@@ -664,7 +934,11 @@ export function App() {
   // Ação do aviso de falha de provedor: foca a opção OmniRoute, sem trocar sozinho.
   useEffect(() => {
     const onContinue = () => {
-      const implementerOption = selectorOptions(catalogRef.current, [], [])
+      const implementerOption = listModelsForRole('implementer', {
+        catalog: catalogRef.current,
+        models: [],
+        codexModels: [],
+      })
         .flatMap(({ options }) => options)
         .find(option => option.providerId === 'implementer')
       if (implementerOption) {
@@ -702,28 +976,35 @@ export function App() {
 
   // ---------------------------------------------------------------- boot
 
+  const loadAppState = useCallback(async () => {
+    setModelStatus('loading')
+    setModelError('')
+    try {
+      const response = await fetch('/api/state')
+      const state = await response.json()
+      if (!response.ok) throw new Error(state.error || 'Não foi possível carregar os modelos.')
+      setCatalog(state.providerCatalog ?? EMPTY_CATALOG)
+      setWorkingDirectory(state.cwd)
+      setCommands(state.commands ?? [])
+      setModels(state.models ?? [])
+      setPermissionMode(state.permissionMode || 'default')
+      setModelError(typeof state.catalogError === 'string' ? state.catalogError : '')
+      setModelStatus(state.catalogError ? 'error' : 'ready')
+      applyCodexState(state.codex)
+      applyKiroState(state.kiro)
+      applyAntigravityState(state.antigravity)
+      applyClaudeCodeState(state.claudeCode)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setModelStatus('error')
+      setModelError(message)
+      addError(message)
+    }
+  }, [applyCodexState, applyKiroState, applyAntigravityState, applyClaudeCodeState, addError])
+
   useEffect(() => {
-    ;(async () => {
-      try {
-        const state = await fetch('/api/state').then(response => response.json())
-        setCatalog(state.providerCatalog ?? EMPTY_CATALOG)
-        setActiveModelLabel(
-          state.activeProviderId
-            ? `${providerLabelOf(state.providerCatalog ?? EMPTY_CATALOG, state.activeProviderId)} / ${state.activeModelId ?? 'padrão'}`
-            : (state.activeModel ?? '—'),
-        )
-        setWorkingDirectory(state.cwd)
-        setCommands(state.commands ?? [])
-        setModels(state.models ?? [])
-        setPermissionMode(state.permissionMode || 'default')
-        if (applyCodexState(state.codex) === 'checking') {
-          // o efeito de polling assume
-        }
-      } catch (error) {
-        addError(error instanceof Error ? error.message : String(error))
-      }
-    })()
-  }, [applyCodexState, addError])
+    void loadAppState()
+  }, [loadAppState])
 
   useEffect(() => {
     let cancelled = false
@@ -782,46 +1063,8 @@ export function App() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [libraryOpen, modal])
 
-  const codexStatusLabel = codexAvailable
-    ? `Disponível · ${defaultCodexModel ? `${defaultCodexModel.displayName || defaultCodexModel.id} · padrão` : 'padrão'} · somente leitura`
-    : codexStatus === 'checking'
-      ? 'Verificando…'
-      : 'Indisponível · use Chat ou configure o Codex'
-  const codexTitle = codexAvailable
-    ? 'A mesma thread do Codex será retomada junto com a sessão do Claude.'
-    : codexStatus === 'checking'
-      ? 'Procurando o Codex; o modo Somente Claude já está disponível.'
-      : codexError || 'Codex não encontrado.'
-
   const showWelcome = !sessionLoaded && conversation.items.length === 0
   const conversationGroups = useMemo(() => groupDebateItems(conversation.items), [conversation.items])
-
-  // Conversas recentes da barra lateral (ponto de estado colorido por linha).
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const response = await fetch('/api/sessions')
-        const body = await response.json()
-        if (!response.ok) throw new Error(body.error || '')
-        const list: RecentSession[] = (body.sessions ?? []).slice(0, 10).map((session: any) => ({
-          sessionId: session.sessionId,
-          conversationId: session.conversationId,
-          title: session.customTitle || session.summary || session.firstPrompt || 'Sessão sem título',
-          lastModified: session.lastModified,
-          active: session.sessionId === body.activeSessionId,
-        }))
-        if (!cancelled) setRecents(list)
-      } catch {
-        if (!cancelled) setRecents([])
-      } finally {
-        if (!cancelled) setRecentsLoading(false)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   // Painel direito colapsável, com atalho de teclado. A sidebar esquerda usa
   // o próprio ⌘B do Sidebar (M4).
@@ -851,48 +1094,96 @@ export function App() {
         ?.options?.find(option => option.modelId === identity.modelId)?.label ?? identity.modelId
     )
   }
+  const orchestrationRuntime = (providerId: string): RuntimeName => {
+    return runtimeForProviderId(providerId) ?? 'claude'
+  }
+  const mainIdentity = parseIdentity(selectedModelValue)
+  const mainAccess: SeatSummary['access'] = mainIdentity.providerId === 'kiro'
+    ? mode === 'consensus' ? 'repo-read' : 'repo-write'
+    : mainIdentity.providerId === 'antigravity'
+      ? 'opinion'
+      : 'repo'
   const orchestrationSeats: SeatSummary[] = [
     {
       seat: 0,
       label: orchestrationLabel(selectedModelValue),
-      runtime: parseIdentity(selectedModelValue).providerId === 'codex' ? 'codex' : 'claude',
-      access: 'repo',
-      hasModel: Boolean(parseIdentity(selectedModelValue).modelId),
+      runtime: orchestrationRuntime(mainIdentity.providerId),
+      access: mainAccess,
+      hasModel: Boolean(mainIdentity.modelId),
     },
     ...seats.map((seat, index) => {
       const identity = parseIdentity(seat.model)
       return {
         seat: index + 1,
         label: orchestrationLabel(seat.model),
-        runtime: identity.providerId === 'codex' ? ('codex' as const) : ('claude' as const),
-        access: seat.access || 'repo',
+        runtime: orchestrationRuntime(identity.providerId),
+        access: (
+          identity.providerId === 'kiro'
+            ? mode === 'consensus' && seat.access === 'repo-read' ? 'repo-read' : 'opinion'
+            : identity.providerId === 'antigravity'
+              ? 'opinion'
+              : seat.access === 'opinion' ? 'opinion' : 'repo'
+        ) as SeatSummary['access'],
         hasModel: Boolean(identity.modelId),
       }
     }),
   ]
 
-  async function openRecent(session: { sessionId: string; conversationId?: string | null }) {
-    setStatus('Carregando e traduzindo o histórico…')
-    try {
-      const response = await fetch('/api/sessions/resume', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: session.conversationId ?? session.sessionId,
-          sessionId: session.sessionId,
-        }),
-      })
-      const body = await response.json()
-      if (!response.ok) throw new Error(body.error || 'Não foi possível retomar a sessão.')
-      window.dispatchEvent(new CustomEvent('consenso:resume-session', { detail: body }))
-    } catch (error) {
-      addError(error instanceof Error ? error.message : String(error))
-    }
-  }
-
   // Em tela estreita o painel direito é uma gaveta independente do colapso
   // persistido do desktop; assim uma preferência antiga não abre uma gaveta vazia.
   const desktopRightCollapsed = rightCollapsed && !narrow
+  const sessionVisualState = deriveSessionVisualState({ busy, statusText: status })
+  const runtimeStatuses: RuntimeStatuses = {
+    claude: { status: claudeStatus, ...(claudeError ? { detail: claudeError } : {}) },
+    claudeCode: {
+      status: claudeCodeStatus,
+      ...(claudeCodeVersion ? { detail: `claude ${claudeCodeVersion}` } : {}),
+      ...(claudeCodeError && !claudeCodeVersion ? { detail: claudeCodeError } : {}),
+    },
+    codex: { status: codexStatus, ...(codexError ? { detail: codexError } : {}) },
+    kiro: {
+      status: kiroStatus,
+      ...(
+        kiroStatus === 'available'
+          ? (kiroVersion ? { detail: `kiro-cli ${kiroVersion}` } : {})
+          : (kiroError ? { detail: kiroError } : {})
+      ),
+    },
+    antigravity: {
+      status: antigravityAgentStatus === 'not-installed' || antigravityAgentStatus === 'unsupported'
+        ? 'unavailable'
+        : antigravityStatus,
+      ...(
+        antigravityAgentStatus === 'not-installed'
+          ? { label: 'Não instalado' }
+          : antigravityAgentStatus === 'update-available'
+            ? { label: 'Atualização disponível' }
+            : antigravityAgentStatus === 'available'
+              ? { label: 'Disponível' }
+              : {}
+      ),
+      ...(
+        antigravityAgentStatus === 'not-installed'
+          ? { detail: 'Não instalado' }
+          : antigravityAgentStatus === 'update-available'
+            ? { detail: `Antigravity ${antigravityAgentVersion || antigravityVersion || 'instalado'} · atualização disponível` }
+            : antigravityAgentStatus === 'available'
+              ? (antigravityAgentVersion || antigravityVersion
+                ? { detail: `Antigravity ${antigravityAgentVersion || antigravityVersion}${antigravityStatus === 'unavailable' && antigravityError ? ` · ${antigravityError}` : ''}` }
+                : (antigravityError ? { detail: antigravityError } : {}))
+            : antigravityStatus === 'available'
+              ? (antigravityVersion ? { detail: `Antigravity ${antigravityVersion}` } : {})
+              : (antigravityAgentError || antigravityError ? { detail: antigravityAgentError || antigravityError } : {})
+      ),
+      ...(
+        antigravityAgentStatus === 'not-installed'
+          ? { action: { label: antigravityAgentBusy ? 'Instalando…' : 'Instalar Antigravity', onClick: () => void runAntigravityAgentAction('install'), disabled: antigravityAgentBusy } }
+          : antigravityAgentStatus === 'update-available'
+            ? { action: { label: antigravityAgentBusy ? 'Atualizando…' : 'Atualizar', onClick: () => void runAntigravityAgentAction('update'), disabled: antigravityAgentBusy } }
+            : {}
+      ),
+    },
+  }
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -910,16 +1201,10 @@ export function App() {
       <SidebarProvider defaultOpen={getInitialSidebarOpen()} className="app-left row-start-2 h-full min-h-0 w-auto">
         <LeftSidebar
           workingDirectory={workingDirectory}
-          recents={recents}
-          recentsLoading={recentsLoading}
           ledger={ledger}
-          onNewSession={async () => {
-            const response = await fetch('/api/sessions/new', { method: 'POST' })
-            if (response.ok) window.location.reload()
-          }}
-          onOpenSession={session => {
-            void openRecent(session)
-          }}
+          sessionState={sessionVisualState}
+          sessionStatusText={status}
+          runtimeStatuses={runtimeStatuses}
           onOpenModels={() => setModal('providerModels')}
           onToggleGraph={() => setGraphOpen(open => !open)}
         />
@@ -930,13 +1215,9 @@ export function App() {
         workingDirectory={workingDirectory}
         activeSessionLabel={activeSessionLabel}
         statusText={status}
-        codexAvailable={codexAvailable}
-        codexStatusLabel={codexStatusLabel}
-        codexTitle={codexTitle}
-        activeModelLabel={activeModelLabel}
-        nextTurnLabel={nextTurnLabel}
         liveCostUsd={liveMetrics.costUsd}
         contextTokens={liveMetrics.contextTokens}
+        sessionState={sessionVisualState}
         onOpenSessions={() => setModal('sessions')}
         onToggleRightDrawer={() => setRightDrawerOpen(open => !open)}
       />
@@ -974,14 +1255,17 @@ export function App() {
               }
               // Fila de debate: separador de rodada + posições lado a lado.
               const key = `debate:${group.main[0]!.id}`
+              const activeDebate = group.main.some(item => item.live === true || item.streamed === true)
               return (
-                <ConversationItemMotion key={key}>
+                <ConversationItemMotion key={key} active={activeDebate}>
                   <Fragment>
                     {group.round !== null && <RoundSeparator round={group.round} />}
                     <DebateRoundRow main={group.main} richMarkdown={richMarkdown} streamReveal={streamReveal} />
-                    {group.aside.map(entry => (
-                      <CodexReasoningCard key={entry.key} item={entry} />
-                    ))}
+                    {group.aside
+                      .filter((entry): entry is Extract<ConversationItem, { kind: 'codex-reasoning' }> => entry.kind === 'codex-reasoning')
+                      .map(entry => (
+                        <CodexReasoningCard key={entry.key} item={entry} />
+                      ))}
                   </Fragment>
                 </ConversationItemMotion>
               )
@@ -1022,6 +1306,9 @@ export function App() {
             busy={busy}
             taskCost={taskCost}
             codexAvailable={codexAvailable}
+            modelStatus={modelStatus}
+            modelError={modelError}
+            onRetryModels={() => { void loadAppState() }}
             catalog={catalog}
             commands={commands}
             models={models}
@@ -1045,7 +1332,9 @@ export function App() {
             onModelChange={value => setSelectedModelValue(value)}
             onEffortChange={level => {
               const identity = parseIdentity(selectedModelValue)
-              if (identity.modelId) localStorage.setItem(effortKey(identity.modelId), level)
+              if (identity.modelId) {
+                localStorage.setItem(effortKeyForSelection(catalog, codexModels, identity), level)
+              }
               setEffort(level)
             }}
             onPermissionModeChange={async requested => {

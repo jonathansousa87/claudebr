@@ -1,0 +1,2264 @@
+{
+  "generatedAt": "2026-08-31T21:00:49.447Z",
+  "phase": "Fase 2.5 — benchmark final de consumo five_hour: stateless × --resume",
+  "classification": "RESUME IMPROVES BUT DOES NOT SOLVE",
+  "gate": "HUMAN GATE — produção inalterada",
+  "runtime": {
+    "command": "claude",
+    "version": "2.1.251 (Claude Code)",
+    "model": "haiku",
+    "effort": "low",
+    "authentication": "autenticação oficial já presente no Claude Code; nenhum OAuth/token foi lido ou copiado",
+    "tools": [],
+    "mcp": [],
+    "workspace": "<temporary-workspace>"
+  },
+  "methodology": {
+    "sameWorkspace": true,
+    "sameModel": true,
+    "sameEffort": true,
+    "sameLogicalTask": true,
+    "maxTurnsPerProfile": 6,
+    "task": "seis ciclos determinísticos: o modelo calcula n + n; o executor registra line-n=result; o próximo prompt recebe somente o resultado necessário",
+    "actionsPerProfile": 6,
+    "actionExecutor": "runner do spike atuando como PlatformActionExecutor determinístico; nenhuma operação foi delegada ao Claude",
+    "profileA": "ClaudeCliTransport de produção atual: seis processos novos, --no-session-persistence e histórico de prompts/respostas retransmitido pelo Consenso",
+    "profileB": "runner isolado do spike: primeiro processo cria sessão; cinco processos seguintes usam --resume e recebem somente o prompt/result atual",
+    "noOtherClaudeTestsBetweenAAndB": true,
+    "noCancellationExtraTurn": "não executado neste benchmark para preservar exatamente seis ciclos por perfil; cancelamento já foi comprovado no experimento --resume anterior",
+    "noProductionChanges": true
+  },
+  "profiles": {
+    "A": {
+      "id": "A",
+      "label": "ClaudeCliTransport stateless atual",
+      "configuration": "produção atual: --safe-mode; --tools \"\"; --no-session-persistence; processo novo por turno; histórico explícito",
+      "turns": [
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89095,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 3969.39
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-1>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "O resultado de 1 + 1 é **2**.",
+              "truncated": false
+            },
+            "expectedText": "2",
+            "answer": "2",
+            "totalCostUSD": 0.005762999999999999
+          },
+          "officialUsage": {
+            "inputTokens": 3597,
+            "outputTokens": 221,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3597,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 221,
+              "output_tokens_details": {
+                "thinking_tokens": 201
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 3,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.08,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-1>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.005762999999999999,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 4588,
+                  "outputTokens": 235,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.005762999999999999
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 316,
+              "bytes": 326,
+              "sha256": "0e5c0fe2d28afc8af83038145b791d323e8b2d75b8600fefde2523974a7f28fd"
+            },
+            "context": {
+              "source": "novo processo; primeiro prompt sem histórico manual",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 326
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 326,
+              "receivedStdoutBytes": 12970,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 29,
+              "eventCount": 21,
+              "eventTypes": {
+                "system": 5,
+                "stream_event": 12,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "2",
+              "result": "line-1-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 0,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              "after": {
+                "bytes": 9,
+                "sha256": "b1a316a31224a6683d20c44d91582e11f494ea1eeafc98f9b87b29407f92d536"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89178,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 3127.23
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-2>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "O resultado de 2 + 2 é **4**.",
+              "truncated": false
+            },
+            "expectedText": "4",
+            "answer": "4",
+            "totalCostUSD": 0.005641
+          },
+          "officialUsage": {
+            "inputTokens": 3776,
+            "outputTokens": 128,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3776,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 128,
+              "output_tokens_details": {
+                "thinking_tokens": 108
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 3,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.08,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-2>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.005641,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 4946,
+                  "outputTokens": 139,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.005641
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "14cc0d8af1d0117c0325ebb643a9071faabda2170c25f1d26cd080158eb77369"
+            },
+            "context": {
+              "source": "novo processo; histórico de prompts/respostas retransmitido explicitamente pelo Consenso",
+              "historyMessagesSent": 3,
+              "manuallyRetransmitted": true,
+              "manualHistoryContentBytes": 389,
+              "composedPromptBytes": 860
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 860,
+              "receivedStdoutBytes": 11386,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 29,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "4",
+              "result": "line-2-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 9,
+                "sha256": "b1a316a31224a6683d20c44d91582e11f494ea1eeafc98f9b87b29407f92d536"
+              },
+              "after": {
+                "bytes": 18,
+                "sha256": "0e7eb26cf7ad94227dc42aa6048599b046a7a20edca1db0e03ab825c27562014"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89250,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 3049.83
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-3>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "O resultado de 3 + 3 é **6**.",
+              "truncated": false
+            },
+            "expectedText": "6",
+            "answer": "6",
+            "totalCostUSD": 0.005834
+          },
+          "officialUsage": {
+            "inputTokens": 3920,
+            "outputTokens": 104,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3920,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 104,
+              "output_tokens_details": {
+                "thinking_tokens": 84
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 3,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.08,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-3>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.005834,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 5234,
+                  "outputTokens": 120,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.005834
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "964b567fd7bccd4766f11bda124fb7efbf01ad13ef2c29e908a92dd255a730e8"
+            },
+            "context": {
+              "source": "novo processo; histórico de prompts/respostas retransmitido explicitamente pelo Consenso",
+              "historyMessagesSent": 6,
+              "manuallyRetransmitted": true,
+              "manualHistoryContentBytes": 773,
+              "composedPromptBytes": 1282
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 1282,
+              "receivedStdoutBytes": 11312,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 29,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "6",
+              "result": "line-3-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 18,
+                "sha256": "0e7eb26cf7ad94227dc42aa6048599b046a7a20edca1db0e03ab825c27562014"
+              },
+              "after": {
+                "bytes": 27,
+                "sha256": "80ea988e2d37135bb950f7b96cdb7e2aedbf4506477673138e10981d4a678f64"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89322,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 3227.1
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-4>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "O resultado de 4 + 4 é **8**.",
+              "truncated": false
+            },
+            "expectedText": "8",
+            "answer": "8",
+            "totalCostUSD": 0.0066170000000000005
+          },
+          "officialUsage": {
+            "inputTokens": 4064,
+            "outputTokens": 203,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 4064,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 203,
+              "output_tokens_details": {
+                "thinking_tokens": 183
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 3,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.08,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-4>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.0066170000000000005,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 5522,
+                  "outputTokens": 219,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.0066170000000000005
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "d0da3332fadb6834c4592ae3ce3e09079962807c35c527cda503afaf8ea54281"
+            },
+            "context": {
+              "source": "novo processo; histórico de prompts/respostas retransmitido explicitamente pelo Consenso",
+              "historyMessagesSent": 9,
+              "manuallyRetransmitted": true,
+              "manualHistoryContentBytes": 1157,
+              "composedPromptBytes": 1704
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 1704,
+              "receivedStdoutBytes": 11935,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 29,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "8",
+              "result": "line-4-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 27,
+                "sha256": "80ea988e2d37135bb950f7b96cdb7e2aedbf4506477673138e10981d4a678f64"
+              },
+              "after": {
+                "bytes": 36,
+                "sha256": "40d07066e03a599b155c371e5dc672c4eee77f3de995a63aae3076a99423d88c"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89378,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 3241.07
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-5>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "O resultado de 5 + 5 é **10**.",
+              "truncated": false
+            },
+            "expectedText": "10",
+            "answer": "10",
+            "totalCostUSD": 0.010708
+          },
+          "officialUsage": {
+            "inputTokens": 10,
+            "outputTokens": 124,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 4198,
+            "raw": {
+              "input_tokens": 10,
+              "cache_creation_input_tokens": 4198,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 124,
+              "output_tokens_details": {
+                "thinking_tokens": 104
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 4198,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 4,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.08,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-5>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.010708,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 1612,
+                  "outputTokens": 140,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 4198,
+                  "costUSD": 0.010708
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "86d2643c788644b66db39db00eae723148e494b01430082bc27dfa822feeb644"
+            },
+            "context": {
+              "source": "novo processo; histórico de prompts/respostas retransmitido explicitamente pelo Consenso",
+              "historyMessagesSent": 12,
+              "manuallyRetransmitted": true,
+              "manualHistoryContentBytes": 1541,
+              "composedPromptBytes": 2129
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 2129,
+              "receivedStdoutBytes": 11646,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 2,
+              "textDeltaChars": 30,
+              "eventCount": 20,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 12,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "10",
+              "result": "line-5-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 36,
+                "sha256": "40d07066e03a599b155c371e5dc672c4eee77f3de995a63aae3076a99423d88c"
+              },
+              "after": {
+                "bytes": 46,
+                "sha256": "155486ba9151dfdd7f5f18da270e97134af693b557f2268ab8fe14d1f74b5bba"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89437,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2795.54
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-6>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "O resultado de 6 + 6 é **12**.",
+              "truncated": false
+            },
+            "expectedText": "12",
+            "answer": "12",
+            "totalCostUSD": 0.01123
+          },
+          "officialUsage": {
+            "inputTokens": 10,
+            "outputTokens": 142,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 4342,
+            "raw": {
+              "input_tokens": 10,
+              "cache_creation_input_tokens": 4342,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 142,
+              "output_tokens_details": {
+                "thinking_tokens": 122
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 4342,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 3,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.08,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-6>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.01123,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 1756,
+                  "outputTokens": 158,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 4342,
+                  "costUSD": 0.01123
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "9356ca60840047f9d56d7435201c2e6eb114c7470c7636ed90959067400e2cc2"
+            },
+            "context": {
+              "source": "novo processo; histórico de prompts/respostas retransmitido explicitamente pelo Consenso",
+              "historyMessagesSent": 15,
+              "manuallyRetransmitted": true,
+              "manualHistoryContentBytes": 1926,
+              "composedPromptBytes": 2555
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 2555,
+              "receivedStdoutBytes": 11735,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 30,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "12",
+              "result": "line-6-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 46,
+                "sha256": "155486ba9151dfdd7f5f18da270e97134af693b557f2268ab8fe14d1f74b5bba"
+              },
+              "after": {
+                "bytes": 56,
+                "sha256": "334788e6836e260267c78a96244ea73a50ff255f504fc00ced11bd885782926f"
+              }
+            }
+          }
+        }
+      ],
+      "quotaGuardTriggered": false,
+      "outcome": {
+        "success": true,
+        "status": "success",
+        "distinctProcesses": true,
+        "sessionIds": [
+          "<session-1>",
+          "<session-2>",
+          "<session-3>",
+          "<session-4>",
+          "<session-5>",
+          "<session-6>"
+        ],
+        "sameSession": false
+      }
+    },
+    "B": {
+      "id": "B",
+      "label": "Claude CLI com --resume",
+      "configuration": "spike-only: --safe-mode; --tools \"\"; primeiro processo persistente; turnos seguintes --resume; sem --no-session-persistence",
+      "turns": [
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89495,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 3106.56
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-7>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "1 + 1 = 2\n\nA próxima linha será a linha 2 de 6.",
+              "truncated": false
+            },
+            "expectedText": "2",
+            "answer": "2",
+            "totalCostUSD": 0.005398
+          },
+          "officialUsage": {
+            "inputTokens": 3597,
+            "outputTokens": 146,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3597,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 146,
+              "output_tokens_details": {
+                "thinking_tokens": 115
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 3,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.09,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-7>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.005398,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 4588,
+                  "outputTokens": 162,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.005398
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 316,
+              "bytes": 326,
+              "sha256": "0e5c0fe2d28afc8af83038145b791d323e8b2d75b8600fefde2523974a7f28fd"
+            },
+            "context": {
+              "source": "primeiro processo persistente oficial; nenhum histórico manual",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 326
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 326,
+              "receivedStdoutBytes": 11710,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 2,
+              "textDeltaChars": 47,
+              "eventCount": 20,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 12,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "2",
+              "result": "line-1-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 0,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              "after": {
+                "bytes": 9,
+                "sha256": "b1a316a31224a6683d20c44d91582e11f494ea1eeafc98f9b87b29407f92d536"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--resume",
+            "<session-7>",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89554,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2708.48
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-7>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "2 + 2 = 4\n\nA próxima linha será a linha 3 de 6.",
+              "truncated": false
+            },
+            "expectedText": "4",
+            "answer": "4",
+            "totalCostUSD": 0.004411
+          },
+          "officialUsage": {
+            "inputTokens": 3881,
+            "outputTokens": 106,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3881,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 106,
+              "output_tokens_details": {
+                "thinking_tokens": 75
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 18,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.09,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-7>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.004411,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 3881,
+                  "outputTokens": 106,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.004411
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "14cc0d8af1d0117c0325ebb643a9071faabda2170c25f1d26cd080158eb77369"
+            },
+            "context": {
+              "source": "novo processo com --resume; somente a informação/resultados do ciclo atual foram enviados",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 321
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 321,
+              "receivedStdoutBytes": 11259,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 2,
+              "textDeltaChars": 47,
+              "eventCount": 20,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 12,
+                "assistant": 2,
+                "rate_limit_event": 1,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "4",
+              "result": "line-2-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 9,
+                "sha256": "b1a316a31224a6683d20c44d91582e11f494ea1eeafc98f9b87b29407f92d536"
+              },
+              "after": {
+                "bytes": 18,
+                "sha256": "0e7eb26cf7ad94227dc42aa6048599b046a7a20edca1db0e03ab825c27562014"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--resume",
+            "<session-7>",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89614,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2544.08
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-7>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "3 + 3 = 6\n\nA próxima linha será a linha 4 de 6.",
+              "truncated": false
+            },
+            "expectedText": "6",
+            "answer": "6",
+            "totalCostUSD": 0.008705
+          },
+          "officialUsage": {
+            "inputTokens": 10,
+            "outputTokens": 93,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 4115,
+            "raw": {
+              "input_tokens": 10,
+              "cache_creation_input_tokens": 4115,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 93,
+              "output_tokens_details": {
+                "thinking_tokens": 62
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 4115,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 17,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.09,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-7>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.008705,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 10,
+                  "outputTokens": 93,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 4115,
+                  "costUSD": 0.008705
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "964b567fd7bccd4766f11bda124fb7efbf01ad13ef2c29e908a92dd255a730e8"
+            },
+            "context": {
+              "source": "novo processo com --resume; somente a informação/resultados do ciclo atual foram enviados",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 321
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 321,
+              "receivedStdoutBytes": 10947,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 47,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "assistant": 2,
+                "rate_limit_event": 1,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "6",
+              "result": "line-3-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 18,
+                "sha256": "0e7eb26cf7ad94227dc42aa6048599b046a7a20edca1db0e03ab825c27562014"
+              },
+              "after": {
+                "bytes": 27,
+                "sha256": "80ea988e2d37135bb950f7b96cdb7e2aedbf4506477673138e10981d4a678f64"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--resume",
+            "<session-7>",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89672,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2453.79
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-7>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "4 + 4 = 8\n\nA próxima linha será a linha 5 de 6.",
+              "truncated": false
+            },
+            "expectedText": "8",
+            "answer": "8",
+            "totalCostUSD": 0.0013484999999999999
+          },
+          "officialUsage": {
+            "inputTokens": 10,
+            "outputTokens": 93,
+            "cacheReadTokens": 4115,
+            "cacheWriteTokens": 231,
+            "raw": {
+              "input_tokens": 10,
+              "cache_creation_input_tokens": 231,
+              "cache_read_input_tokens": 4115,
+              "output_tokens": 93,
+              "output_tokens_details": {
+                "thinking_tokens": 62
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 231,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 17,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.09,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-7>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.0013484999999999999,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 10,
+                  "outputTokens": 93,
+                  "cacheReadTokens": 4115,
+                  "cacheWriteTokens": 231,
+                  "costUSD": 0.0013484999999999999
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "d0da3332fadb6834c4592ae3ce3e09079962807c35c527cda503afaf8ea54281"
+            },
+            "context": {
+              "source": "novo processo com --resume; somente a informação/resultados do ciclo atual foram enviados",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 321
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 321,
+              "receivedStdoutBytes": 10983,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 47,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "assistant": 2,
+                "rate_limit_event": 1,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "8",
+              "result": "line-4-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 27,
+                "sha256": "80ea988e2d37135bb950f7b96cdb7e2aedbf4506477673138e10981d4a678f64"
+              },
+              "after": {
+                "bytes": 36,
+                "sha256": "40d07066e03a599b155c371e5dc672c4eee77f3de995a63aae3076a99423d88c"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--resume",
+            "<session-7>",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89731,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2470.53
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-7>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "5 + 5 = 10\n\nA próxima linha será a linha 6 de 6.",
+              "truncated": false
+            },
+            "expectedText": "10",
+            "answer": "10",
+            "totalCostUSD": 0.0013716
+          },
+          "officialUsage": {
+            "inputTokens": 10,
+            "outputTokens": 93,
+            "cacheReadTokens": 4346,
+            "cacheWriteTokens": 231,
+            "raw": {
+              "input_tokens": 10,
+              "cache_creation_input_tokens": 231,
+              "cache_read_input_tokens": 4346,
+              "output_tokens": 93,
+              "output_tokens_details": {
+                "thinking_tokens": 62
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 231,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 17,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.09,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-7>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.0013716,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 10,
+                  "outputTokens": 93,
+                  "cacheReadTokens": 4346,
+                  "cacheWriteTokens": 231,
+                  "costUSD": 0.0013716
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "86d2643c788644b66db39db00eae723148e494b01430082bc27dfa822feeb644"
+            },
+            "context": {
+              "source": "novo processo com --resume; somente a informação/resultados do ciclo atual foram enviados",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 321
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 321,
+              "receivedStdoutBytes": 10962,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 48,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "assistant": 2,
+                "rate_limit_event": 1,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "10",
+              "result": "line-5-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 36,
+                "sha256": "40d07066e03a599b155c371e5dc672c4eee77f3de995a63aae3076a99423d88c"
+              },
+              "after": {
+                "bytes": 46,
+                "sha256": "155486ba9151dfdd7f5f18da270e97134af693b557f2268ab8fe14d1f74b5bba"
+              }
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--resume",
+            "<session-7>",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "pid": 89788,
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2632.11
+          },
+          "outcome": {
+            "status": "model_success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-7>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "6 + 6 = 12\n\nLista completa - todas as 6 linhas foram preenchidas.",
+              "truncated": false
+            },
+            "expectedText": "12",
+            "answer": "12",
+            "totalCostUSD": 0.0014247
+          },
+          "officialUsage": {
+            "inputTokens": 10,
+            "outputTokens": 99,
+            "cacheReadTokens": 4577,
+            "cacheWriteTokens": 231,
+            "raw": {
+              "input_tokens": 10,
+              "cache_creation_input_tokens": 231,
+              "cache_read_input_tokens": 4577,
+              "output_tokens": 99,
+              "output_tokens_details": {
+                "thinking_tokens": 67
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 231,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "model": "claude-haiku-4-5-20251001",
+                "tools": [],
+                "mcpServers": [],
+                "permissionMode": "default",
+                "claudeCodeVersion": "2.1.251"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "eventIndex": 18,
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.09,
+                  "resetsAt": 1788225000
+                },
+                "weekly": "NOT EXPOSED"
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-7>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.0014247,
+              "isError": false,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 10,
+                  "outputTokens": 99,
+                  "cacheReadTokens": 4577,
+                  "cacheWriteTokens": 231,
+                  "costUSD": 0.0014247
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 311,
+              "bytes": 321,
+              "sha256": "9356ca60840047f9d56d7435201c2e6eb114c7470c7636ed90959067400e2cc2"
+            },
+            "context": {
+              "source": "novo processo com --resume; somente a informação/resultados do ciclo atual foram enviados",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 321
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 321,
+              "receivedStdoutBytes": 11292,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 2,
+              "textDeltaChars": 65,
+              "eventCount": 20,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 12,
+                "assistant": 2,
+                "rate_limit_event": 1,
+                "result": 1
+              },
+              "invalidJsonLines": 0
+            },
+            "action": {
+              "success": true,
+              "request": "12",
+              "result": "line-6-recorded",
+              "executor": "PlatformActionExecutor determinístico do spike; operação executada pelo runner, não pelo Claude",
+              "effect": "append",
+              "before": {
+                "bytes": 46,
+                "sha256": "155486ba9151dfdd7f5f18da270e97134af693b557f2268ab8fe14d1f74b5bba"
+              },
+              "after": {
+                "bytes": 56,
+                "sha256": "334788e6836e260267c78a96244ea73a50ff255f504fc00ced11bd885782926f"
+              }
+            }
+          }
+        }
+      ],
+      "quotaGuardTriggered": false,
+      "sessionBehavior": {
+        "firstSessionId": "<session-7>",
+        "sessionIds": [
+          "<session-7>",
+          "<session-7>",
+          "<session-7>",
+          "<session-7>",
+          "<session-7>",
+          "<session-7>"
+        ],
+        "sameSession": true,
+        "firstAndFollowingAreSeparateProcesses": true,
+        "resumeUsedAfterFirst": true,
+        "noContinue": true,
+        "noNoSessionPersistence": true
+      },
+      "security": {
+        "toolsEmpty": true,
+        "mcpServersEmpty": true,
+        "noClaudeFilesystemOrTerminal": true,
+        "platformActionExecutorOnly": true,
+        "claudeSettings": "NOT EXPOSED",
+        "claudeMemory": "NOT EXPOSED",
+        "claudeMd": "NOT EXPOSED",
+        "systemPrompt": "NOT EXPOSED"
+      },
+      "outcome": {
+        "success": true,
+        "status": "success",
+        "stopReason": "end_turn"
+      }
+    }
+  },
+  "comparison": {
+    "profiles": [
+      {
+        "id": "A",
+        "label": "ClaudeCliTransport stateless atual",
+        "success": true,
+        "turns": 6,
+        "stopReasons": [
+          "end_turn",
+          "end_turn",
+          "end_turn",
+          "end_turn",
+          "end_turn",
+          "end_turn"
+        ],
+        "model": "claude-haiku-4-5-20251001",
+        "effort": "low",
+        "costUSD": 0.045793,
+        "inputTokens": 15377,
+        "outputTokens": 922,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 8540,
+        "durationMs": 19410.160000000003,
+        "promptBytes": 1931,
+        "composedPromptBytes": 8856,
+        "manuallyRetransmittedHistoryBytes": 5786,
+        "receivedStdoutBytes": 70984,
+        "receivedStderrBytes": 0,
+        "modelTurns": 6,
+        "toolCalls": 0,
+        "actions": 6,
+        "sessionIds": [
+          "<session-1>",
+          "<session-2>",
+          "<session-3>",
+          "<session-4>",
+          "<session-5>",
+          "<session-6>"
+        ]
+      },
+      {
+        "id": "B",
+        "label": "Claude CLI com --resume",
+        "success": true,
+        "turns": 6,
+        "stopReasons": [
+          "end_turn",
+          "end_turn",
+          "end_turn",
+          "end_turn",
+          "end_turn",
+          "end_turn"
+        ],
+        "model": "claude-haiku-4-5-20251001",
+        "effort": "low",
+        "costUSD": 0.0226588,
+        "inputTokens": 7518,
+        "outputTokens": 630,
+        "cacheReadTokens": 13038,
+        "cacheWriteTokens": 4808,
+        "durationMs": 15915.550000000001,
+        "promptBytes": 1931,
+        "composedPromptBytes": 1931,
+        "manuallyRetransmittedHistoryBytes": 0,
+        "receivedStdoutBytes": 67153,
+        "receivedStderrBytes": 0,
+        "modelTurns": 6,
+        "toolCalls": 0,
+        "actions": 6,
+        "sessionIds": [
+          "<session-7>",
+          "<session-7>",
+          "<session-7>",
+          "<session-7>",
+          "<session-7>",
+          "<session-7>"
+        ]
+      }
+    ],
+    "quotaWindow": {
+      "five_hour": {
+        "beforeA": {
+          "eventIndex": 3,
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.08,
+            "resetsAt": 1788225000
+          },
+          "weekly": "NOT EXPOSED"
+        },
+        "afterA": {
+          "eventIndex": 3,
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.08,
+            "resetsAt": 1788225000
+          },
+          "weekly": "NOT EXPOSED"
+        },
+        "beforeB": {
+          "eventIndex": 3,
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.08,
+            "resetsAt": 1788225000
+          },
+          "weekly": "NOT EXPOSED",
+          "boundarySource": "último rate_limit_event oficial de A carregado para a fronteira sem novo turno"
+        },
+        "afterB": {
+          "eventIndex": 18,
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.09,
+            "resetsAt": 1788225000
+          },
+          "weekly": "NOT EXPOSED"
+        },
+        "firstObservableInB": {
+          "eventIndex": 3,
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.09,
+            "resetsAt": 1788225000
+          },
+          "weekly": "NOT EXPOSED"
+        },
+        "sameDisplayedUtilizationA": true,
+        "sameDisplayedUtilizationB": false,
+        "exactNoTurnPrePostEndpoint": "NOT EXPOSED",
+        "note": "O binário não oferece comando documentado de consulta de quota sem turno. Os valores são rate_limit_event oficiais observados nos processos; beforeB reutiliza afterA para não executar um turno extra entre os perfis. A precisão observada é a do campo utilization anunciado pelo runtime."
+      },
+      "weekly": {
+        "beforeA": "NOT EXPOSED",
+        "afterA": "NOT EXPOSED",
+        "beforeB": "NOT EXPOSED",
+        "afterB": "NOT EXPOSED"
+      }
+    },
+    "primaryMetric": "consumo de cota por tarefa concluída; five_hour oficial quando exposto e total_cost_usd/usage sem estimativas",
+    "costDeltaBMinusA": -0.0231342,
+    "cacheTotalA": 8540,
+    "cacheTotalB": 17846,
+    "promptBytesDeltaBMinusA": -6925,
+    "manuallyRetransmittedBytesA": 5786,
+    "manuallyRetransmittedBytesB": 0
+  },
+  "quotaGuard": {
+    "stopThreshold": 0.95,
+    "stopsWhenStatusIsNotAllowed": true,
+    "abnormalRunStoppedBeforeFollowingProfile": false,
+    "noAdditionalTurnForQuotaRead": true
+  },
+  "security": {
+    "noClaudeTools": true,
+    "noMcp": true,
+    "noClaudeFilesystemOrTerminal": true,
+    "platformActionsOnly": true,
+    "settingsMemoryClaudeMdSystemPrompt": "NOT EXPOSED"
+  },
+  "workspaceEffect": {
+    "path": "<temporary-workspace>/platform-actions.txt",
+    "bytes": 56,
+    "sha256": "334788e6836e260267c78a96244ea73a50ff255f504fc00ced11bd885782926f",
+    "expectedBytes": 56,
+    "expectedSha256": "334788e6836e260267c78a96244ea73a50ff255f504fc00ced11bd885782926f",
+    "content": "line-1=2\nline-2=4\nline-3=6\nline-4=8\nline-5=10\nline-6=12\n",
+    "matchesExpectedForCompletedProfile": true
+  },
+  "workspaceLifecycle": {
+    "before": [],
+    "after": [
+      "platform-actions.txt"
+    ],
+    "removedAfterReport": true,
+    "cleanup": "temporário removido no finally; nenhum arquivo do repositório foi usado como alvo"
+  },
+  "evidence": {
+    "stream": "stream_event/content_block_delta/text_delta e result foram coletados por turno",
+    "stopReason": "result.stop_reason foi coletado por turno; sucesso exige end_turn",
+    "usage": "input/output/cache/cost são copiados somente quando o evento oficial os expõe; nenhum token é inferido de bytes",
+    "process": "cada ciclo cria processo separado; A sem persistência; B retoma o mesmo session_id após o primeiro processo",
+    "rateLimit": "rate_limit_event oficial sanitizado por turno, incluindo five_hour e weekly quando fornecidos"
+  },
+  "limitations": [
+    "O CLI não expõe comando documentado de consulta de five_hour sem iniciar um turno; beforeB é a última observação oficial de A carregada para a fronteira e a precisão do utilization pode ocultar diferenças menores.",
+    "A comparação é uma única tarefa de seis ciclos por perfil; não é um estudo estatístico.",
+    "O cache e o custo publicados pelo runtime podem variar entre execuções.",
+    "CLAUDE.md, settings, memória e system prompt internos permanecem NOT EXPOSED."
+  ],
+  "baselineReferences": [
+    "./reports/phase2-5-benchmark-20260830.md",
+    "./reports/phase2-5-resume-20260831.md",
+    "./README.md"
+  ]
+}

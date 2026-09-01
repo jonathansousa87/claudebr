@@ -1,0 +1,50 @@
+{
+  "date": "2026-08-31",
+  "scope": "arquivos centrais da integração Claude CLI; o worktree já continha outras alterações do usuário",
+  "baseline": {
+    "capturedAt": "antes das correções finais do transport/adapter e da execução E2E desta integração",
+    "check": "PASS"
+  },
+  "after": {
+    "check": "PASS",
+    "checkCommand": "npm run check",
+    "vitest": "38 files / 237 tests",
+    "buildWarning": "chunk web acima de 500 kB; sem falha"
+  },
+  "files": {
+    "package.json": {
+      "before": "76026424531257a43dfc3466bfdc8ea43b6b190ea16817d8494e9cc68245ab22",
+      "after": "f8c98512b618f7896182cf9c050283c2e343f975ee79705fab63c7102771c2f5"
+    },
+    "src/web-server.ts": {
+      "before": "d0ca4a01ce3eefe69482c91187212cbbcff77e9acab7619be5c907e6612ec12c",
+      "after": "eae23de894b001fb43bdcb3a715975f4d90f75758044a8e43daa4f8edc3ce928"
+    },
+    "src/claude-cli-transport.ts": {
+      "before": "483998e48809ed69869259fe879acd5ce33fe3c84bab9faf6a24fd1229bc372e",
+      "after": "e39f1a96440583794ee0a7e4754b2cdceef15f893631a9e3d52a869556ded96b"
+    },
+    "src/claude-code-cli-adapter.ts": {
+      "before": "c8529fb8bfb9d5a5a5a78d59556ff9763b7aeba5ab3228d0225f8bcf7d12e019",
+      "after": "55d16f7998aae51b988507c71756430c4a108e64f1fdd3d058a92ad2deb059df"
+    },
+    "src/role-models.ts": {
+      "before": "40a46be63f8d1e126fcc37a60735143f7f3ddcda32ada2876f8915641bd2d49f",
+      "after": "74c67fbe17f8feaf50eb7eff818d73ede512e40bc41a0622596045cc6196bd2d"
+    },
+    "web/src/App.tsx": {
+      "before": "1890a542639345f53500262f70ae93075c4fd6648a4a211a5d0679703d1345e1",
+      "after": "302eb236da73b8c519485612ccbb4999b299ca018b1b87408ac2e19e809d1a21"
+    },
+    "scripts/claude-code-platform-integration-e2e.mjs": {
+      "after": "32e002dd78a1a9f63014617c815e0d3f607e81d05e4e4f9ff76f40b36d548ce4"
+    }
+  },
+  "finalization": {
+    "report": "claude-code-platform-finalization-e2e-20260831.json",
+    "reviewer": "PASS",
+    "simpleTurn": "PASS",
+    "finalCheck": "PASS: npm run check; 38 files / 237 tests"
+  },
+  "note": "Os hashes before/after não representam um checkout limpo: o repositório já estava sujo por fases anteriores. O fingerprint é uma comparação contextual dos arquivos-alvo e não inclui o spike ACP congelado. O hash do script E2E registra o harness de fechamento, não um arquivo de produção."
+}

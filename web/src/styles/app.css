@@ -5,10 +5,12 @@
  */
 
 :root {
-  color-scheme: dark;
+  color-scheme: var(--theme-color-scheme, dark);
   scrollbar-width: thin;
   scrollbar-color: var(--color-surface-active) transparent;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background-color: var(--color-canvas);
+  background-image: var(--canvas-depth);
+  font-family: var(--font-sans, "Geist Sans", "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
 }
 
 @layer base {
@@ -18,7 +20,9 @@
     min-height: 100dvh;
     margin: 0;
     color: var(--color-ink-primary);
-    background: var(--color-canvas);
+    background-color: var(--color-canvas);
+    background-image: var(--canvas-depth);
+    font-family: var(--font-sans, "Geist Sans", "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
   }
@@ -48,6 +52,72 @@
     color: var(--color-ink-primary);
     background: color-mix(in srgb, var(--color-action) 35%, transparent);
   }
+}
+
+.app-shell {
+  background-color: var(--color-canvas);
+  background-image: var(--canvas-depth);
+}
+
+/* Materiais normativos: Chrome Flutuante vs Conteúdo Sólido */
+.material-chrome {
+  background: color-mix(in oklch, var(--color-surface-subtle) var(--chrome-opacity, 82%), transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--shadow-floating);
+}
+
+.material-solid {
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+}
+
+.theme-swatch-obsidian {
+  background: var(--theme-preview-obsidian);
+}
+
+.theme-swatch-apple {
+  background: var(--theme-preview-apple);
+}
+
+.theme-swatch-light {
+  background: var(--theme-preview-light);
+}
+
+.theme-swatch-neon {
+  background: var(--theme-preview-neon);
+  box-shadow: inset 0 0 8px color-mix(in oklch, var(--color-action) 55%, transparent);
+}
+
+/* A busca dentro de um popover é uma linha, não uma caixa: o anel azul de
+ * 3px do registry desenhava um segundo retângulo sobre o material do
+ * composer e não seguia o tema. */
+.composer-search-input:has([data-slot="input-group-control"]:focus-visible),
+.composer-search-input:focus-within {
+  border-color: transparent;
+  border-bottom-color: var(--color-line-focus);
+  box-shadow: none;
+}
+
+.composer-search-input [data-slot="input-group-control"]:focus-visible {
+  outline: none;
+}
+
+/* Proibição estrita de blur no fluxo de leitura e rolagem */
+.conversation,
+.message-row,
+.message-prose,
+.code-block,
+.diff-preview,
+.markdown-body {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
 }
 
 @keyframes pulse {
@@ -86,9 +156,178 @@
   contain-intrinsic-size: auto 220px;
 }
 
+/* Framer/Motion loops are stopped in their components; this also freezes the
+ * small legacy keyframe indicators while the document is backgrounded. */
+[data-page-visibility="hidden"] *,
+[data-page-visibility="hidden"] *::before,
+[data-page-visibility="hidden"] *::after {
+  animation-play-state: paused !important;
+}
+
 .message-row:has(.message-prose[data-revealing="true"]) {
   content-visibility: visible;
   contain-intrinsic-size: none;
+}
+
+/* O TopBar é um chrome contido, inclusive quando a galeria o monta dentro
+ * de uma coluna de inspeção. Media queries de viewport não enxergam esse
+ * limite interno e poderiam comprimir métricas umas sobre as outras. */
+.app-topbar {
+  container: topbar / inline-size;
+}
+
+/* A conversa é uma sequência temporal: o marcador carrega o tipo de
+ * informação e a espinha mantém a leitura entre rodadas sem transformar cada
+ * mensagem em um balão. */
+.timeline-message-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--color-ink-muted);
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+/* Só o marcador que encabeça um bloco reserva a linha e o respiro abaixo.
+ * Inline (resumos, status, avisos) ele participa da linha como qualquer
+ * irmão — a margem herdada era o que empurrava "Custo estimado…" para fora
+ * da baseline do próprio resumo. */
+.timeline-message-meta-block {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 0.45rem;
+}
+
+/* Identidade do falante mora na linha do marcador; o rodapé não repete. */
+/* Sem `color` aqui de propósito: a cor do falante chega como utilitário
+ * (text-speaker-N, text-codex…) e esta folha, fora de camada, venceria. */
+.timeline-message-speaker {
+  max-width: min(28ch, 100%);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.timeline-message-detail {
+  max-width: min(30ch, 100%);
+  overflow: hidden;
+  color: var(--color-ink-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.timeline-message-speaker::before,
+.timeline-message-detail::before {
+  margin-right: 0.35rem;
+  color: var(--color-ink-subtle);
+  content: "·";
+}
+
+/* O resumo é uma linha só: marcador, rótulo e valor centrados entre si. */
+.disclosure-summary > .disclosure-summary-content {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.timeline-message-meta-opinion { color: var(--color-ink-muted); }
+.timeline-message-meta-execution { color: var(--color-action-hover); }
+.timeline-message-meta-evidence { color: var(--color-consensus); }
+.timeline-message-meta-objection { color: var(--color-warning); }
+.timeline-message-meta-decision { color: var(--color-consensus); }
+.timeline-message-meta-human-decision { color: var(--color-ink-secondary); }
+
+.timeline-spine::before {
+  position: absolute;
+  top: 0.9rem;
+  bottom: 0.9rem;
+  left: 0.35rem;
+  width: 1px;
+  background: linear-gradient(to bottom, transparent, var(--color-line-strong) 8%, var(--color-line-strong) 92%, transparent);
+  content: "";
+}
+
+.timeline-spine .message-row {
+  position: relative;
+}
+
+.timeline-spine .message-row::before {
+  position: absolute;
+  top: 0.35rem;
+  left: -0.05rem;
+  z-index: 1;
+  width: 0.45rem;
+  height: 0.45rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: var(--color-surface);
+  content: "";
+}
+
+.participant-card-compact .participant-evidence-content {
+  max-height: 5rem;
+  overflow: auto;
+}
+
+details.participant-evidence[open] .disclosure-summary svg {
+  transform: rotate(180deg);
+}
+
+/* O shell de produção mantém a conversa como a única coluna no mobile; o
+ * inspetor continua montado para preservar estado, mas entra como gaveta
+ * fechada até a ação explícita do operador. */
+@media (max-width: 820px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: 80px minmax(0, 1fr) !important;
+  }
+
+  .app-shell > .app-topbar {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    width: auto;
+  }
+
+  .app-shell > .app-left {
+    grid-column: 1;
+    grid-row: 2;
+    width: 0;
+  }
+
+  .app-shell > .app-center {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .app-shell > .app-right {
+    position: fixed;
+    top: 80px;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(320px, 90vw);
+    transform: translateX(105%);
+    transition: transform 180ms ease-out;
+  }
+
+  .app-shell > .app-right.open {
+    transform: translateX(0);
+  }
 }
 
 .new-content-button {

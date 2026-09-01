@@ -1,0 +1,891 @@
+{
+  "generatedAt": "2026-08-30T23:24:58.634Z",
+  "phase": "Fase 2.5 — spike do transporte claude -p mínimo",
+  "gate": "CLI TRANSPORT VIABLE WITH LIMITATIONS",
+  "gateRationale": "O transporte real é viável para inferência textual, streaming, usage exposto, histórico explícito e cancelamento por encerramento do subprocesso. Permanece WITH LIMITATIONS porque o system prompt interno do Claude e parte do custo/cache são controlados internamente pelo CLI e não são expostos; não há lifecycle de sessão persistida por desenho.",
+  "runtime": {
+    "claudeCliVersion": "2.1.251 (Claude Code)",
+    "command": "claude",
+    "model": "sonnet",
+    "effort": "low",
+    "authentication": "autenticação oficial já presente no Claude Code; nenhum OAuth/token foi lido ou copiado",
+    "workspace": "<temporary-workspace>"
+  },
+  "methodology": {
+    "sameWorkspace": true,
+    "sameTaskForPrimaryProfiles": true,
+    "samePrompt": {
+      "chars": 193,
+      "bytes": 193,
+      "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+    },
+    "task": "marcador textual determinístico; nenhum arquivo ou terminal solicitado",
+    "profiles": "A default, B claude -p mínimo original, E Adapter Consenso ACP atual, F ClaudeCliTransport real",
+    "usageRule": "somente campos reportados pelo runtime; ausência permanece NOT EXPOSED; bytes não são convertidos em tokens",
+    "noProductionRoleChanges": true
+  },
+  "profiles": [
+    {
+      "id": "A",
+      "label": "Claude Code normal/default",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-1>",
+      "inputTokens": 2,
+      "outputTokens": 16,
+      "cacheReadTokens": 16683,
+      "cacheWriteTokens": 21656,
+      "durationMs": 3348.5,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "promptBytes": 193,
+      "sentBytes": "NOT APPLICABLE",
+      "receivedBytes": 36111
+    },
+    {
+      "id": "B",
+      "label": "claude -p mínimo original",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-2>",
+      "inputTokens": 2,
+      "outputTokens": 16,
+      "cacheReadTokens": 3289,
+      "cacheWriteTokens": 2035,
+      "durationMs": 2474.5,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "promptBytes": 193,
+      "sentBytes": "NOT APPLICABLE",
+      "receivedBytes": 8441
+    },
+    {
+      "id": "E",
+      "label": "Adapter atual do Consenso → Claude ACP",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-3>",
+      "inputTokens": 2,
+      "outputTokens": 16,
+      "cacheReadTokens": 13538,
+      "cacheWriteTokens": 15894,
+      "durationMs": 4500.52,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "promptBytes": 193,
+      "sentBytes": 1526,
+      "receivedBytes": 72923
+    },
+    {
+      "id": "F",
+      "label": "Novo ClaudeCliTransport → claude -p mínimo",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-4>",
+      "inputTokens": 2,
+      "outputTokens": 16,
+      "cacheReadTokens": 5324,
+      "cacheWriteTokens": 0,
+      "durationMs": 3056.57,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "promptBytes": 193,
+      "sentBytes": "NOT APPLICABLE",
+      "receivedBytes": 7955
+    }
+  ],
+  "evidence": [
+    {
+      "id": "A",
+      "label": "Claude Code normal/default",
+      "interface": "Claude Code CLI print mode",
+      "command": [
+        "claude",
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
+        "<same-user-prompt>"
+      ],
+      "configuration": "default settings; tools left at runtime default; session persistence left at runtime default",
+      "systemPrompt": {
+        "mode": "runtime-default",
+        "prompt": "NOT EXPOSED"
+      },
+      "outcome": {
+        "status": "success",
+        "exitCode": 0,
+        "exitSignal": null,
+        "stopReason": "end_turn",
+        "sessionId": "<session-1>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": 2,
+        "outputTokens": 16,
+        "cacheReadTokens": 16683,
+        "cacheWriteTokens": 21656,
+        "totalTokens": "NOT EXPOSED",
+        "raw": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 21656,
+          "cache_read_input_tokens": 16683,
+          "output_tokens": 16,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 21656,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "not_available",
+          "iterations": [
+            "[OBJECT]"
+          ],
+          "speed": "standard"
+        },
+        "modelUsage": {
+          "claude-sonnet-5": {
+            "inputTokens": 2,
+            "outputTokens": 16,
+            "cacheReadInputTokens": 16683,
+            "cacheCreationInputTokens": 21656,
+            "webSearchRequests": 0,
+            "costUSD": 0.09012460000000001,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 64000,
+            "canonicalModel": "claude-sonnet-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        }
+      },
+      "measurements": {
+        "durationMs": 3348.5,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "protocol": {
+          "kind": "CLI stdout/stderr; no ACP JSON-RPC wire",
+          "promptArgumentBytes": 193,
+          "receivedStdoutBytes": 36111,
+          "receivedStderrBytes": 0,
+          "sentProtocolBytes": "NOT APPLICABLE"
+        },
+        "streamEventCount": 7,
+        "eventTypes": {
+          "system": 6,
+          "stream_event": 7,
+          "assistant": 1,
+          "rate_limit_event": 1,
+          "result": 1
+        },
+        "streamSamples": [
+          {
+            "type": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "type": "system",
+            "subtype": "hook_started"
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "type": "system",
+            "subtype": "hook_response"
+          },
+          {
+            "type": "system",
+            "subtype": "init"
+          },
+          {
+            "type": "system",
+            "subtype": "status"
+          },
+          {
+            "type": "stream_event",
+            "eventType": "message_start"
+          },
+          {
+            "type": "stream_event",
+            "eventType": "content_block_start"
+          }
+        ],
+        "invalidJsonLines": 0,
+        "internalPromptTextExposed": "NOT EXPOSED"
+      }
+    },
+    {
+      "id": "B",
+      "label": "claude -p mínimo original",
+      "interface": "Claude Code CLI print mode",
+      "command": [
+        "claude",
+        "-p",
+        "--safe-mode",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
+        "<same-user-prompt>"
+      ],
+      "configuration": "safe-mode; --tools \"\"; --no-session-persistence; authenticated official CLI",
+      "systemPrompt": {
+        "mode": "runtime-default",
+        "prompt": "NOT EXPOSED"
+      },
+      "outcome": {
+        "status": "success",
+        "exitCode": 0,
+        "exitSignal": null,
+        "stopReason": "end_turn",
+        "sessionId": "<session-2>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": 2,
+        "outputTokens": 16,
+        "cacheReadTokens": 3289,
+        "cacheWriteTokens": 2035,
+        "totalTokens": "NOT EXPOSED",
+        "raw": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 2035,
+          "cache_read_input_tokens": 3289,
+          "output_tokens": 16,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 2035,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "not_available",
+          "iterations": [
+            "[OBJECT]"
+          ],
+          "speed": "standard"
+        },
+        "modelUsage": {
+          "claude-haiku-4-5-20251001": {
+            "inputTokens": 929,
+            "outputTokens": 12,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "webSearchRequests": 0,
+            "costUSD": 0.000989,
+            "contextWindow": 200000,
+            "maxOutputTokens": 32000,
+            "canonicalModel": "claude-haiku-4-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          },
+          "claude-sonnet-5": {
+            "inputTokens": 2,
+            "outputTokens": 16,
+            "cacheReadInputTokens": 3289,
+            "cacheCreationInputTokens": 2035,
+            "webSearchRequests": 0,
+            "costUSD": 0.008961799999999999,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 64000,
+            "canonicalModel": "claude-sonnet-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        }
+      },
+      "measurements": {
+        "durationMs": 2474.5,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "protocol": {
+          "kind": "CLI stdout/stderr; no ACP JSON-RPC wire",
+          "promptArgumentBytes": 193,
+          "receivedStdoutBytes": 8441,
+          "receivedStderrBytes": 0,
+          "sentProtocolBytes": "NOT APPLICABLE"
+        },
+        "streamEventCount": 8,
+        "eventTypes": {
+          "system": 2,
+          "rate_limit_event": 2,
+          "stream_event": 8,
+          "assistant": 1,
+          "result": 1
+        },
+        "streamSamples": [
+          {
+            "type": "system",
+            "subtype": "init"
+          },
+          {
+            "type": "system",
+            "subtype": "status"
+          },
+          {
+            "type": "rate_limit_event"
+          },
+          {
+            "type": "stream_event",
+            "eventType": "message_start"
+          },
+          {
+            "type": "stream_event",
+            "eventType": "content_block_start"
+          },
+          {
+            "type": "stream_event",
+            "eventType": "content_block_delta",
+            "deltaType": "text_delta",
+            "deltaChars": 1
+          },
+          {
+            "type": "stream_event",
+            "eventType": "content_block_delta",
+            "deltaType": "text_delta",
+            "deltaChars": 10
+          },
+          {
+            "type": "stream_event",
+            "eventType": "content_block_delta",
+            "deltaType": "text_delta",
+            "deltaChars": 6
+          }
+        ],
+        "invalidJsonLines": 0,
+        "internalPromptTextExposed": "NOT EXPOSED"
+      }
+    },
+    {
+      "id": "E",
+      "label": "Adapter atual do Consenso → Claude ACP",
+      "interface": "ACP v1 JSON-RPC over stdio",
+      "command": [
+        "npx",
+        "--yes",
+        "@agentclientprotocol/claude-agent-acp@0.70.0"
+      ],
+      "configuration": "ClaudeCodeAdapter de produção; session/new + set_config_option + session/prompt",
+      "systemPrompt": {
+        "mode": "override",
+        "chars": 434,
+        "bytes": 434,
+        "sha256": "fa3cb61f398184186ba1ffa3d1d60c2308237acccfba62c988aab6d517a731dd"
+      },
+      "outcome": {
+        "status": "success",
+        "stopReason": "end_turn",
+        "sessionId": "<session-3>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": 2,
+        "outputTokens": 16,
+        "cacheReadTokens": 13538,
+        "cacheWriteTokens": 15894,
+        "totalTokens": 29450,
+        "raw": {
+          "inputTokens": 2,
+          "outputTokens": 16,
+          "cachedReadTokens": 13538,
+          "cachedWriteTokens": 15894,
+          "totalTokens": 29450
+        },
+        "modelUsage": "NOT EXPOSED"
+      },
+      "measurements": {
+        "durationMs": 4500.52,
+        "initializeMs": 968.45,
+        "sessionCreateMs": 822.85,
+        "promptDurationMs": 2663.87,
+        "shutdownMs": 21.37,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "protocol": {
+          "kind": "ACP JSON-RPC messages serialized with JSON.stringify plus newline",
+          "sentBytes": 1526,
+          "receivedBytes": 72923,
+          "sessionUpdateBytes": "NOT EXPOSED"
+        },
+        "sessionUpdateCount": 11,
+        "sessionUpdateTypes": {
+          "available_commands_update": 2,
+          "usage_update": 4,
+          "agent_message_chunk": 5
+        },
+        "outgoing": [
+          {
+            "method": "initialize",
+            "kind": "request"
+          },
+          {
+            "method": "session/new",
+            "kind": "request"
+          },
+          {
+            "method": "session/set_config_option",
+            "kind": "request",
+            "configId": "model",
+            "value": "sonnet"
+          },
+          {
+            "method": "session/set_config_option",
+            "kind": "request",
+            "configId": "effort",
+            "value": "low"
+          },
+          {
+            "method": "session/prompt",
+            "kind": "request",
+            "promptField": "prompt",
+            "promptBlockCount": 1,
+            "promptChars": 193
+          }
+        ],
+        "updates": [
+          {
+            "updateType": "available_commands_update",
+            "textChars": 0
+          },
+          {
+            "updateType": "available_commands_update",
+            "textChars": 0
+          },
+          {
+            "updateType": "usage_update",
+            "textChars": 0
+          },
+          {
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "updateType": "agent_message_chunk",
+            "textChars": 2
+          },
+          {
+            "updateType": "agent_message_chunk",
+            "textChars": 10
+          },
+          {
+            "updateType": "agent_message_chunk",
+            "textChars": 3
+          },
+          {
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "updateType": "usage_update",
+            "textChars": 0
+          },
+          {
+            "updateType": "usage_update",
+            "textChars": 0
+          },
+          {
+            "updateType": "usage_update",
+            "textChars": 0
+          }
+        ],
+        "internalPromptTextExposed": "NOT EXPOSED",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "F",
+      "label": "Novo ClaudeCliTransport → claude -p mínimo",
+      "interface": "Claude Code CLI print mode via ClaudeCliTransport",
+      "command": [
+        "claude",
+        "-p",
+        "--safe-mode",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
+        "<same-user-prompt>"
+      ],
+      "configuration": "ClaudeCliTransport real; shell=false; tools disabled; no session persistence; history owned by Consenso",
+      "systemPrompt": {
+        "mode": "runtime-default",
+        "prompt": "NOT EXPOSED"
+      },
+      "outcome": {
+        "status": "success",
+        "stopReason": "end_turn",
+        "sessionId": "<session-4>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": 2,
+        "outputTokens": 16,
+        "cacheReadTokens": 5324,
+        "cacheWriteTokens": 0,
+        "totalTokens": "NOT EXPOSED",
+        "raw": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 5324,
+          "output_tokens": 16,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "not_available",
+          "iterations": [
+            "[OBJECT]"
+          ],
+          "speed": "standard"
+        },
+        "modelUsage": "NOT EXPOSED"
+      },
+      "measurements": {
+        "durationMs": 3056.57,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "protocol": {
+          "kind": "CLI stdout/stderr; no ACP JSON-RPC wire",
+          "promptArgumentBytes": 193,
+          "receivedStdoutBytes": 7955,
+          "receivedStderrBytes": 0,
+          "sentProtocolBytes": "NOT APPLICABLE"
+        },
+        "eventCount": 13,
+        "eventTypes": {
+          "system": 2,
+          "rate_limit_event": 1,
+          "stream_event": 8,
+          "assistant": 1,
+          "result": 1
+        },
+        "streamedDeltaCount": 3,
+        "streamedDeltaChars": 17,
+        "internalPromptTextExposed": "NOT EXPOSED",
+        "instrumentation": {
+          "spawns": [
+            {
+              "command": "claude",
+              "args": [
+                "claude",
+                "-p",
+                "--safe-mode",
+                "--tools",
+                "",
+                "--no-session-persistence",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--model",
+                "sonnet",
+                "--effort",
+                "low",
+                "<same-user-prompt>"
+              ],
+              "code": 0,
+              "signal": null
+            }
+          ],
+          "closes": [
+            {
+              "code": 0,
+              "signal": null
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "streamProof": {
+    "transport": "F",
+    "incrementalEvent": "stream_event/content_block_delta/text_delta",
+    "finalEvent": "result",
+    "stopReason": "end_turn",
+    "textDeltas": 3
+  },
+  "usage": {
+    "fields": [
+      "input_tokens",
+      "output_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens"
+    ],
+    "rule": "recorded as official usage when present; otherwise NOT EXPOSED"
+  },
+  "noClaudeToolsProof": {
+    "flags": [
+      "--safe-mode",
+      "--tools",
+      "",
+      "--no-session-persistence"
+    ],
+    "runtimeInitObserved": {
+      "tools": [],
+      "mcp_servers": [],
+      "permissionMode": "auto",
+      "promptText": "NOT EXPOSED",
+      "customizationMetadata": "system/init exposed slash_commands, skills and plugins metadata; this does not prove that their instruction text was loaded"
+    },
+    "outcome": {
+      "success": true,
+      "response": {
+        "text": "CLI_NO_TOOLS_OK",
+        "truncated": false
+      },
+      "stopReason": "end_turn",
+      "toolCalls": 0,
+      "workspaceEffect": "none observed; text-only probe; no file/terminal request was emitted"
+    }
+  },
+  "systemPromptExperiment": {
+    "command": [
+      "claude",
+      "-p",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--no-session-persistence",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--system-prompt",
+      "<system-override>",
+      "--model",
+      "sonnet",
+      "--effort",
+      "low",
+      "<same-user-prompt>"
+    ],
+    "systemPrompt": {
+      "mode": "override",
+      "chars": 51,
+      "bytes": 51,
+      "sha256": "4fffd0ef5be0ad0043b38597805944b190bd34845885dd78b23583a0ad6a0748"
+    },
+    "outcome": {
+      "success": true,
+      "response": {
+        "text": "SYSTEM_OVERRIDE_OK",
+        "truncated": false
+      },
+      "stopReason": "end_turn"
+    },
+    "internalPromptText": "NOT EXPOSED",
+    "internalInstructionSignal": "system/init metadata remained observable; prompt/instruction text was NOT EXPOSED"
+  },
+  "explicitHistoryProbe": {
+    "sameTransportObject": true,
+    "first": {
+      "response": {
+        "text": "CLI_HISTORY_FIRST",
+        "truncated": false
+      },
+      "stopReason": "end_turn",
+      "sessionId": "<session-5>"
+    },
+    "second": {
+      "response": {
+        "text": "CLI_HISTORY_OK",
+        "truncated": false
+      },
+      "stopReason": "end_turn",
+      "sessionId": "<session-6>"
+    },
+    "explicitHistory": {
+      "suppliedByConsenso": true,
+      "promptChars": 304,
+      "promptBytes": 311,
+      "containsContextEnvelope": true,
+      "containsFirstAssistantText": true,
+      "sha256": "eb17f4f46ce733e06309d1d0c2e2f943ebb298a6b059c3dfe8230c9ccd105532"
+    },
+    "processIsolation": {
+      "spawnCount": 2,
+      "distinctProcesses": true,
+      "noResumeOrContinue": true,
+      "noSessionPersistence": true,
+      "closeCount": 2
+    },
+    "success": true
+  },
+  "cancellationProbe": {
+    "requestedAfterMs": 150,
+    "durationMs": 159.33,
+    "cancelled": true,
+    "childClosed": true,
+    "cleanup": true,
+    "child": {
+      "spawns": [
+        {
+          "command": "claude",
+          "args": [
+            "claude",
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "sonnet",
+            "--effort",
+            "low",
+            "<same-user-prompt>"
+          ],
+          "code": null,
+          "signal": "SIGTERM"
+        }
+      ],
+      "closes": [
+        {
+          "code": null,
+          "signal": "SIGTERM"
+        }
+      ]
+    },
+    "success": true
+  },
+  "workspaceEffect": {
+    "before": [],
+    "after": [],
+    "unchanged": true
+  },
+  "architecture": {
+    "desired": "Consenso → ClaudeCodeAdapter → ClaudeCliTransport → claude -p → Claude",
+    "currentPhase": "ClaudeCliTransport está isolado como candidato do spike; ClaudeCodeAdapter ACP continua congelado como referência.",
+    "consensoOwns": [
+      "contexto",
+      "histórico explícito",
+      "tools",
+      "filesystem",
+      "terminal",
+      "permissions",
+      "compactação",
+      "lifecycle da tarefa"
+    ],
+    "cliOwns": [
+      "inferência",
+      "stream-json",
+      "usage que decidir expor",
+      "processo de autenticação oficial do Claude Code"
+    ],
+    "notStarted": [
+      "Fase 3 implementador/revisor",
+      "Fase 4 Pi/claude -p estrutural"
+    ]
+  },
+  "comparison": {
+    "summary": "F é comparado com A, B e E usando a mesma tarefa e os mesmos parâmetros primários; E mantém ACP como baseline funcional.",
+    "acpVsCli": "ACP expõe lifecycle JSON-RPC e session/update, enquanto F expõe stream-json e stdout/stderr; os bytes de transporte têm semânticas diferentes e não são tokens.",
+    "overheadClassification": {
+      "Consenso prompt/history envelope": "CONTROLÁVEL PELO CONSENSO",
+      "CLI flags/tools/persistence": "CONTROLÁVEL POR CONFIGURAÇÃO CLAUDE",
+      "internal system prompt/cache behavior": "INEVITÁVEL/INTERNO",
+      "ACP internal usage breakdown": "NOT EXPOSED"
+    }
+  },
+  "sanitization": {
+    "sessionIds": "aliased",
+    "prompts": "sizes and SHA-256 only, except bounded marker evidence",
+    "stderr": "bounded",
+    "credentials": "not persisted",
+    "paths": "temporary workspace replaced with <temporary-workspace>"
+  },
+  "sources": [
+    "https://code.claude.com/docs/en/headless",
+    "https://code.claude.com/docs/en/cli-usage"
+  ]
+}

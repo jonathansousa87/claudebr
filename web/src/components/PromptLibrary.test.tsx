@@ -20,8 +20,9 @@ const baseComposerProps = {
   codexAvailable: true,
   catalog: EMPTY_CATALOG,
   models: [],
-  codexModels: [],
-  selectedModelValue: '',
+  codexModels: [{ id: 'gpt-5', displayName: 'GPT-5', isDefault: true }],
+  selectedModelValue: 'codex\u001fgpt-5',
+  modelStatus: 'ready' as const,
   effort: '',
   permissionMode: 'default',
   mode: 'chat' as const,
@@ -121,7 +122,6 @@ describe('U7 — skills por etapa', () => {
       <Composer
         {...baseComposerProps}
         librarySelection={{ templates: [], skills: [FIXTURE_SKILLS[0]!] }}
-        skills={FIXTURE_SKILLS}
         onLibrarySelectionChange={() => {}}
         onSubmit={onSubmit}
       />,

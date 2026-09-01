@@ -1,0 +1,59 @@
+{
+  "phase": "2",
+  "capturedAt": "2026-08-30",
+  "checkBefore": {
+    "command": "npm run check",
+    "status": "passed",
+    "nodeTestSuites": 31,
+    "vitestFiles": 38,
+    "vitestTests": 235,
+    "baselineReference": "phase1-final-fingerprint-20260830.json"
+  },
+  "checkAfter": {
+    "command": "npm run check",
+    "status": "passed",
+    "nodeTestSuites": 31,
+    "vitestFiles": 38,
+    "vitestTests": 235
+  },
+  "worktree": {
+    "beforePhase2Reference": {
+      "statusLines": 135,
+      "statusSha256": "f664f6760fe03d589604f8ce36ab966edbf75b8cc1de70e42999f90f0496fb70"
+    },
+    "snapshotBeforeFingerprint": {
+      "statusLines": 142,
+      "statusSha256": "eec57fe0a5b751af5d647b747570e1bad488cff6d0f73d5eba67a065ac892fa2"
+    },
+    "snapshotAfterFingerprint": {
+      "statusLines": 142,
+      "statusSha256": "eec57fe0a5b751af5d647b747570e1bad488cff6d0f73d5eba67a065ac892fa2"
+    },
+    "note": "O worktree já continha alterações de fases anteriores. O fingerprint de status é contextual; os hashes dos arquivos-alvo registram a superfície desta fase. O próprio fingerprint não entra no snapshot de status anterior."
+  },
+  "e2e": {
+    "command": "node spikes/claude-code-acp/phase2-e2e.mjs",
+    "runtime": "@agentclientprotocol/claude-agent-acp@0.70.0",
+    "model": "sonnet",
+    "effort": "low",
+    "scenarios": 8,
+    "result": "passed-with-limitations",
+    "report": "phase2-e2e-20260830.json"
+  },
+  "fileSha256": {
+    "src/acp/permission-policy.ts": "b8878ade1cd8c6370f588b70b96000a2b5f78874b95583322fe6a2fbe6b2f4e1",
+    "src/antigravity-permissions.ts": "5da91a0d09345413050ce54493137a0a67e4d981f1a55c8181e9f53616109da1",
+    "src/claude-code-permissions.ts": "9d767361a35ded46c26ef62f19d5a3f5b4ed453ff922fac82f4d6d8a17eae637",
+    "src/claude-code-permissions.test.ts": "81e414357e7355a61c8e2e1da0a5134c1857aa019299ce2514b73f0ede0cf91a",
+    "src/claude-code-adapter.ts": "8d7a4baf332eb543161ab2a3219cf6e9e2cc9eae2682daef8cbf48dfe82a12c7",
+    "src/claude-code-adapter.test.ts": "2a51d5086f78b7b90fd3916642c2b6588163e79cf7f23196eced6455ce0fbe82",
+    "src/web-server.ts": "1e0c1e24638b47358ceb8f18aef7531f4494e1b460d9b968795424d6277e0c61",
+    "src/web-server.test.ts": "90de9530dd4af048605d46d6a6de367e29607a5dba4a48268aef8e0dd9c6e0e5",
+    "docs/PLANO-claude-code-adapter-chat.md": "d95384e5f09e40a4104b4cca6cc14cfed41fd6aa227bb7a02cca3e2bf4177633",
+    "tasks/plan-claude-code-phase2.md": "5f6d72a18defa5489ac7cb47933774bbaa25005b27aef2e452f328bc0a77120a",
+    "spikes/claude-code-acp/phase2-e2e.mjs": "ed382423be5a72bb2b73ca0eb0b30ac7c1b2ac3c9ed706520bdf40e22221fd2a",
+    "spikes/claude-code-acp/reports/phase2-e2e-20260830.json": "95c1582866e74208815c02a3a18c4b5574bf6daa6fcf936e7a68fa0054238618",
+    "spikes/claude-code-acp/reports/phase2-e2e-20260830.md": "6ca9f0599ab3e9addb8943a55d1375856ed89086a2d7683f1a64d6d1ad65d932",
+    "spikes/claude-code-acp/README.md": "5301f2821fd720762cbf59244e12cd8e2dc37b8173f61564b4583b5ebc52cb18"
+  }
+}

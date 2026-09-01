@@ -1,0 +1,34 @@
+{
+  "phase": "1",
+  "capturedAt": "2026-08-30T20:01:17.339Z",
+  "check": {
+    "command": "npm run check",
+    "status": "passed",
+    "vitestFiles": 38,
+    "vitestTests": 234
+  },
+  "worktree": {
+    "statusLines": 129,
+    "statusSha256": "19850bf37ba10c8a4517bafa7a94feb09e658bc09091b58e10e77d87f7bf643e"
+  },
+  "fileSha256": {
+    "package.json": "5f91749f932297405e05a3086ed45dedffe52b3e27601e24688c4e2f194561db",
+    "package-lock.json": "ea2ddfaa8fa2f178f2f783dfe43b5148fa31d530ecededbf68b1a98ace0ffb88",
+    "tsconfig.json": "ae1c8e6b7e6abbb97e61c2aedb8d40b5812d65f8ca041193420d52997cc0b4fe",
+    "tsconfig.test.json": "08b65f00eac4ca1efdce537999cc72bcd09eac5d9873e764398e282767fa93f9",
+    "src/acp/acp-client.ts": "d53e7c21e6a2adc3a12dddf4ab2423b9476d79b26f3e3badb033cd2d39f06736",
+    "src/acp/acp-client.test.ts": "1c6fa3a0c20552e055bae83715d3513a88b11082d3957d952cf7d8e72e2d5ac1",
+    "src/role-models.ts": "4f9fa9a9831408adf6d30fa910b3a3c8732a6150196ad32766ebcfcba29d42ac",
+    "src/role-models.test.ts": "6d933838fd2c5b13242a288d177043565d0871c8e462aaf1926335d5ad07cdbd",
+    "src/turn-orchestrator.ts": "3a47b463bbf241e379f933723b4dbad36e7d42432ae37bd39687dcf2092a506a",
+    "src/turn-orchestrator.test.ts": "ea32f2a7c53bd6203dbdfe57ae9bb2870e8ff1aa0a3f215e73ffbb4ec7f84100",
+    "src/web-server.ts": "73223b84dd76cf926c91f9a0ad90c32e00999f4da71b0724eb7db27db3687cf3",
+    "src/web-server.test.ts": "4f91c2195c9a5c5927cdc0a1847cbfe8cc08082d3957d952cf7d8e2d5ad07cdbd",
+    "src/web-protocol.ts": "2a88e3c99cd1060332183e3ad76a2864ed91b76d9e57e97815106ee38c3b8913",
+    "web/src/lib/models.ts": "ce77d5d2e433c308c9f959c5cc76e759ac67187b15c258a3831e0d6ad04cc9a3",
+    "web/src/components/composer/ModelPicker.tsx": "f5e484a0dcc744a597c9a6200d33b2af13d615ca4142daa1471ba9ae9a608728",
+    "README.md": "7a67519e92faf901d47db21705ee30c2a1c37f4417e57828102d369ed43751f5",
+    "docs/PLANO-claude-code-adapter-chat.md": "76120404fea02459cad7328151029c76a37e5ce35bc24b636bce9fbff7a731e3"
+  },
+  "note": "The worktree was already dirty before Phase 1. The status fingerprint is contextual; final comparison must use the target-file hashes and the functional diff."
+}

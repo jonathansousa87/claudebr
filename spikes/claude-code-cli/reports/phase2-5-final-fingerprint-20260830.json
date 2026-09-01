@@ -1,0 +1,53 @@
+{
+  "phase": "2.5",
+  "capturedAt": "2026-08-30",
+  "checkBefore": {
+    "command": "npm run check",
+    "status": "passed",
+    "nodeTestSuites": 31,
+    "vitestFiles": 38,
+    "vitestTests": 235,
+    "baselineReference": "../../claude-code-acp/reports/phase2-final-fingerprint-20260830.json",
+    "note": "Baseline de verificação herdado do gate GO WITH LIMITATIONS da Fase 2; nenhum backend ACP foi removido."
+  },
+  "checkAfter": {
+    "command": "npm run check",
+    "status": "passed",
+    "nodeTestSuites": 31,
+    "vitestFiles": 38,
+    "vitestTests": 235
+  },
+  "worktree": {
+    "beforePhase2-5Reference": {
+      "statusLines": 142,
+      "statusSha256": "eec57fe0a5b751af5d647b747570e1bad488cff6d0f73d5eba67a065ac892fa2",
+      "source": "../../claude-code-acp/reports/phase2-final-fingerprint-20260830.json"
+    },
+    "snapshotAfterFingerprint": {
+      "statusLinesExcludingThisFile": 147,
+      "statusSha256ExcludingThisFile": "be38c7562efe744c5fbee8d8af00bdcf7847aa11b84fd51aa3334d9d1ccc2c46"
+    },
+    "note": "O worktree contém mudanças anteriores de produto e fases ACP/Kiro/Antigravity. O fingerprint é contextual; os hashes abaixo registram os artefatos desta fase. Este arquivo não entra no próprio snapshot."
+  },
+  "realRun": {
+    "command": "npm run spike:claude-cli-phase2-5",
+    "network": "require_escalated somente para serviço oficial do Claude Code e pacote ACP de referência",
+    "status": "passed",
+    "model": "sonnet",
+    "effort": "low",
+    "profiles": ["A", "B", "E", "F"],
+    "probes": ["stream", "usage", "no-tools", "systemPrompt", "explicit-history", "cancel"]
+  },
+  "fileSha256": {
+    "src/claude-cli-transport.ts": "0081949cc12f8329095826d0bc4429edf02ca9d52760ce20ef998d1199c500fb",
+    "src/claude-cli-transport.test.ts": "1ea96764f576f5c4fe56499dd0a27ba58a760b21e22ef5eb047e5eeb485a5d9f",
+    "spikes/claude-code-cli/phase2-5-benchmark.mjs": "0d22e78d22835ae206b9c21fb3fbe911980e70fe6eff23d30299d9ca866ca1b0",
+    "spikes/claude-code-cli/README.md": "2cd8026f2173358785dec664ae79983c35be4ac1d76c98b14c9abc5df5216f81",
+    "spikes/claude-code-cli/reports/phase2-5-benchmark-20260830.json": "d81c207f385c1b128c478ba747b5c6f76e28b077aa43e0cc065771ef72b26f19",
+    "spikes/claude-code-cli/reports/phase2-5-benchmark-20260830.md": "136e83ed2dfb1b9822156e57adeb2db1848dc7c104fdc30bc0fa02237f5d890f",
+    "tasks/plan-claude-code-phase2-5.md": "b718ea4fb116449417aa198fcf775e0baafa62bf119b1dbd58b95b633c0c68d2",
+    "docs/PLANO-claude-code-adapter-chat.md": "0602fb7e6b7bfd05e6156f5b91d35e8f022aa8dd4ef43d99431c41d7bb47da15",
+    "README.md": "b61b4a43e28cae0088648a938d7b3bd47ba1e2c2eb3a97db65b294891457587e",
+    "package.json": "9b7753ac9a11fc9431828731340def160e036c9da043aaab8dce6a225c4f3a36"
+  }
+}

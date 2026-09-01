@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { readFile, realpath } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import MarkdownIt from 'markdown-it'
@@ -26,9 +26,11 @@ import {
 import { executePlanProof } from './plan-proof.js'
 import { createTranslationCache, type TranslationCache } from './translation-cache.js'
 import {
-  CodexAppServer,
   DEFAULT_CODEX_CHAT_INSTRUCTIONS,
+  CONSENSO_CODEX_APPROVAL_POLICY,
+  CONSENSO_CODEX_SANDBOX_POLICY,
   extractConsensus,
+  type CodexAttachment,
   type CodexImplementationPolicy,
   type CodexModelInfo,
   type CodexServerRequest,
@@ -36,6 +38,44 @@ import {
   type CodexStreamEvent,
   type CodexTurnResult,
 } from './codex-app-server.js'
+import { CodexAdapter } from './codex-adapter.js'
+import { CodexPermissionBridge, type CodexPermissionContext, type CodexPermissionDenial } from './codex-permissions.js'
+import {
+  KiroAdapter,
+  type KiroAdapterOptions,
+  type KiroAdapterPort,
+  type KiroPermissionRequest,
+} from './kiro-adapter.js'
+import {
+  AntigravityAdapter,
+  type AntigravityAgentEvent,
+  type AntigravityAdapterOptions,
+  type AntigravityAdapterRunInput,
+  type AntigravityAdapterRunResult,
+} from './antigravity-adapter.js'
+import type { AntigravityPermissionContext } from './antigravity-permissions.js'
+import {
+  checkingKiroDiscovery,
+  discoverKiroCli,
+  type KiroDiscovery,
+} from './kiro-discovery.js'
+import {
+  checkingAntigravityDiscovery,
+  discoverAntigravity,
+  type AntigravityDiscovery,
+} from './antigravity-discovery.js'
+import {
+  checkingClaudeCodeDiscovery,
+  discoverClaudeCode,
+  type ClaudeCodeDiscovery,
+  type ClaudeCodeModelInfo,
+} from './claude-code-discovery.js'
+import { discoverClaudeCli } from './claude-cli-discovery.js'
+import {
+  AcpAgentManager,
+  ANTIGRAVITY_AGENT_ID,
+  type AcpAgentManagerPort,
+} from './acp/agent-manager.js'
 import {
   detectImpeccable,
   installImpeccable,
@@ -61,20 +101,44 @@ import {
   type ProviderProfileStatuses,
 } from './provider-profiles.js'
 import {
+  buildImplementerChoices,
   buildProviderModelCatalog,
   chosenImplementer,
   chosenImplementerEffort,
-  implementerChoices,
   localModelsPath,
   publishPrimaryModels,
   readLocalModels,
-  resolveProviderModelSelection,
+  resolveRoleSelection,
+  runtimeForProviderId,
   validateLocalModelInput,
   writeLocalModels,
   type LocalModelEntry,
   type ProviderId,
   type ProviderModelCatalog,
+  type RoleId,
 } from './role-models.js'
+import {
+  ClaudeCodeAdapter,
+  type ClaudeCodeAdapterOptions,
+  type ClaudeCodeAdapterRunInput,
+  type ClaudeCodeAdapterRunResult,
+  type PermissionDecisionResult,
+} from './claude-code-adapter.js'
+import {
+  ClaudeCodeCliAdapter,
+  type ClaudeCodeCliAdapterEvent,
+  type ClaudeCodeCliAdapterOptions,
+  type ClaudeCodeCliAdapterRunInput,
+  type ClaudeCodeCliAdapterRunResult,
+} from './claude-code-cli-adapter.js'
+import {
+  PlatformActionExecutor,
+  type PlatformActionDecision,
+  type PlatformActionKind,
+  type PlatformActionRequest,
+} from './platform-actions.js'
+import type { ClaudeCliHistoryMessage } from './claude-cli-transport.js'
+import type { ClaudeCodePermissionContext } from './claude-code-permissions.js'
 import {
   MemoryWorkflowSessionStore,
   SqliteWorkflowSessionStore,
@@ -96,6 +160,11 @@ import {
   type WorkflowSessionStore,
 } from './workflow-sessions.js'
 import {
+  createUserPreferencesStore,
+  isThemeId,
+  type UserPreferencesStore,
+} from './user-preferences.js'
+import {
   askUserQuestionPermissionHook,
   cancelledQuestionResult,
   clearCodexThreadMapping,
@@ -107,6 +176,7 @@ import {
   normalizeMode,
   parseAttachments,
   parseFallback,
+  parseImplementationReviewer,
   parseInstructions,
   parseParticipants,
   parseReviewers,
@@ -114,10 +184,11 @@ import {
   permissionRules,
   promptWithAttachments,
   readClaudeConsultSession,
+  clearClaudeCliSession,
+  readClaudeCliSession,
   readCodexConsultThread,
   readCodexThreadMapping,
   readPersistedSessionHistory,
-  requestedCodexModel,
   sessionHistoryBlocks,
   sessionMessageText,
   codexChangedPaths,
@@ -127,6 +198,7 @@ import {
   PLAN_PROOF_MARKER,
   webPermissionMode,
   writeClaudeConsultSession,
+  writeClaudeCliSession,
   writeCodexConsultThread,
   writeCodexThreadMapping,
   writePersistedSessionHistory,
@@ -158,6 +230,7 @@ import {
   CONSENSUS_IMPLEMENTATION_LIMITS,
   CONSENSUS_REVIEWER_POLICY,
   isEffortLevel,
+  peerPositionsBlock,
   resolveEffort,
   type DebateParticipant,
   type ConsensusToolObserver,
@@ -214,6 +287,20 @@ export type {
   SessionHistoryBlock,
 } from './web-protocol.js'
 
+/**
+ * Isolated Claude rounds replace the preset, so they must carry the product's
+ * language rule explicitly. Keep a policy's own instructions intact and add
+ * the rule after them; an empty policy gets the rule as its complete prompt.
+ */
+export function isolatedRoundSystemPrompt(
+  policy?: Pick<ClaudeConsensusPolicy, 'systemPrompt'>,
+): string {
+  const ownPrompt = policy?.systemPrompt?.trim()
+  return ownPrompt
+    ? `${ownPrompt}\n\n${PORTUGUESE_RESPONSE_INSTRUCTIONS}`
+    : PORTUGUESE_RESPONSE_INSTRUCTIONS
+}
+
 const WEB_ROOT = fileURLToPath(new URL('../web/dist/', import.meta.url))
 
 const STATIC_CONTENT_TYPES: Record<string, string> = {
@@ -231,12 +318,15 @@ const STATIC_CONTENT_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 }
 const MAX_BODY_BYTES = 25 * 1024 * 1024 * 1.4 + 1_000_000
+const DEFAULT_ANTIGRAVITY_PERMISSION_TIMEOUT_MS = 5 * 60 * 1_000
+const DEFAULT_CLAUDE_CODE_PERMISSION_TIMEOUT_MS = 5 * 60 * 1_000
+const DEFAULT_CODEX_PERMISSION_TIMEOUT_MS = 5 * 60 * 1_000
 
 /** The part of CodexAppServer the web server actually depends on. */
 export type CodexClient = {
   probe(signal?: AbortSignal): Promise<{ available: boolean; error?: string }>
   listModels(signal?: AbortSignal): Promise<CodexModelInfo[]>
-  startOrResumeThread(threadId?: string, signal?: AbortSignal): Promise<string>
+  startOrResumeThread(threadId?: string, signal?: AbortSignal, instructions?: string): Promise<string>
   runTurn(
     threadId: string,
     prompt: string,
@@ -245,9 +335,10 @@ export type CodexClient = {
     model?: string,
     onRequest?: CodexServerRequestHandler,
     effort?: string,
+    attachments?: CodexAttachment[],
   ): Promise<CodexTurnResult>
   /** A separate, writable thread for implementing an agreed plan. */
-  startImplementationThread(signal?: AbortSignal): Promise<string>
+  startImplementationThread(signal?: AbortSignal, policy?: CodexImplementationPolicy): Promise<string>
   /** A read-only thread for judging an implementation already written. */
   startReviewThread(signal?: AbortSignal): Promise<string>
   runImplementationTurn(
@@ -260,7 +351,7 @@ export type CodexClient = {
     onRequest?: CodexServerRequestHandler,
     effort?: string,
   ): Promise<CodexTurnResult>
-  close(): void
+  close(): void | Promise<void>
 }
 
 /**
@@ -280,12 +371,22 @@ const CODEX_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 export function codexImplementationPolicy(mode: PermissionMode): CodexImplementationPolicy {
   switch (mode) {
     case 'acceptEdits':
-      // File changes are accepted in the handler below; commands still ask.
-      return { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspace-write', networkAccess: true } }
+      return {
+        approvalPolicy: CONSENSO_CODEX_APPROVAL_POLICY,
+        sandboxPolicy: CONSENSO_CODEX_SANDBOX_POLICY,
+        automaticWorkspaceWrites: true,
+      }
     case 'auto':
-      return { approvalPolicy: 'never', sandboxPolicy: { type: 'workspace-write', networkAccess: true } }
+      return {
+        approvalPolicy: CONSENSO_CODEX_APPROVAL_POLICY,
+        sandboxPolicy: CONSENSO_CODEX_SANDBOX_POLICY,
+        automaticWorkspaceWrites: true,
+      }
     case 'default':
-      return { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspace-write', networkAccess: true } }
+      return {
+        approvalPolicy: CONSENSO_CODEX_APPROVAL_POLICY,
+        sandboxPolicy: CONSENSO_CODEX_SANDBOX_POLICY,
+      }
     case 'plan':
       throw new Error(
         'O modo Planejamento é somente leitura: o Codex não pode implementar o plano nele. ' +
@@ -312,6 +413,21 @@ export type CodexDiscovery = {
   models: CodexModelInfo[]
 }
 
+function codexCatalogInput(state: CodexDiscovery) {
+  const issue = state.status === 'checking'
+    ? 'codex-checking' as const
+    : !state.available
+      ? 'codex-unavailable' as const
+      : state.models.length === 0
+        ? 'codex-models-empty' as const
+        : undefined
+  return {
+    ready: state.available && state.status === 'available',
+    models: state.models,
+    ...(issue ? { issue } : {}),
+  }
+}
+
 export type ImpeccableService = {
   detect(cwd: string): Promise<ImpeccableStatus>
   install(cwd: string, options: ImpeccableInstallOptions): Promise<void>
@@ -322,16 +438,60 @@ export type CodeGraphService = {
   update(cwd: string, options: UpdateCodeGraphOptions): Promise<void>
 }
 
-type WebConfig = {
+/** Antigravity conversational surface plus optional runtime reconfiguration. */
+export type AntigravityAdapterPort = {
+  run(input: AntigravityAdapterRunInput): Promise<AntigravityAdapterRunResult>
+  /** Uses ACP `session/set_config_option` when the adapter supports it. */
+  setModel?(model: string): Promise<void> | void
+  close(): Promise<void>
+}
+
+export type ClaudeCodeAdapterPort = {
+  run(input: ClaudeCodeAdapterRunInput): Promise<ClaudeCodeAdapterRunResult>
+  setModel?(model: string): Promise<void> | void
+  setEffort?(effort: string): Promise<void> | void
+  readonly sessionId?: string
+  close(): Promise<void>
+}
+
+/** Production Claude CLI adapter port; session ownership stays in the web turn/cache. */
+export type ClaudeCodeCliAdapterPort = {
+  run(input: ClaudeCodeCliAdapterRunInput): Promise<ClaudeCodeCliAdapterRunResult>
+  setModel?(model: string): Promise<void> | void
+  setEffort?(effort: string): Promise<void> | void
+  readonly sessionId?: string
+  close(): Promise<void>
+}
+
+export type WebConfig = {
   cwd: string
   model?: string
   translationCacheUrl?: string
+  /** Test seam; production keeps the persistent cache selected by the URL. */
+  translationCache?: TranslationCache
   translate: boolean
   // Seams for tests: all default to the real Codex and Claude integrations.
   createCodex?: (cwd: string) => CodexClient
+  createKiroAdapter?: (options: KiroAdapterOptions) => KiroAdapterPort
+  discoverKiro?: (cwd: string) => Promise<KiroDiscovery>
+  createAntigravityAdapter?: (options: AntigravityAdapterOptions) => AntigravityAdapterPort
+  discoverAntigravity?: (cwd: string) => Promise<AntigravityDiscovery>
+  createClaudeCodeAdapter?: (options: ClaudeCodeAdapterOptions) => ClaudeCodeAdapterPort
+  createClaudeCodeCliAdapter?: (options: ClaudeCodeCliAdapterOptions) => ClaudeCodeCliAdapterPort
+  /** Explicit test seam for the production Claude CLI executable probe. */
+  discoverClaudeCodeCli?: (cwd: string) => Promise<ClaudeCodeDiscovery>
+  discoverClaudeCode?: (cwd: string) => Promise<ClaudeCodeDiscovery>
+  acpAgentManager?: AcpAgentManagerPort
   translateFetch?: FetchLike
   fetchClaudeCatalog?: () => Promise<ClaudeCatalog>
+  listClaudeSessions?: typeof listSessions
+  getClaudeSessionMessages?: typeof getSessionMessages
   resolvePermissionMode?: () => Promise<PermissionMode>
+  /** Test seam; production uses a finite five-minute Antigravity timeout. */
+  antigravityPermissionTimeoutMs?: number
+  /** Test seam; production uses a finite five-minute Claude ACP timeout. */
+  claudeCodePermissionTimeoutMs?: number
+  codexPermissionTimeoutMs?: number
   providerProfiles?: ClaudeProviderProfiles
   validateProviderProfiles?: () => Promise<ProviderProfileStatuses>
   probeClaudeProfile?: (
@@ -342,16 +502,547 @@ type WebConfig = {
   impeccable?: ImpeccableService
   codeGraph?: CodeGraphService
   workflowStore?: WorkflowSessionStore
+  preferencesStore?: UserPreferencesStore
   readImplementerModels?: () => Promise<{ entries: LocalModelEntry[]; issue?: 'invalid-models-file' }>
   writeImplementerModels?: (entries: LocalModelEntry[]) => Promise<void>
   createQuery?: typeof query
 }
 
+export type WebServer = Server & {
+  /** Closes HTTP and all runtime children before resolving. */
+  closeGracefully(): Promise<void>
+}
+
 type PendingInteraction = {
   resolve: (value: InteractionResponse) => void
+  telemetry?: InteractionTelemetry
+}
+
+type InteractionTelemetry = {
+  turnId: string
+  emitted: number
+  resolved: number
+  expired: number
 }
 
 type StreamEvent = Record<string, unknown> & { type: string }
+
+type ClaudeCliTelemetryMetric = number | 'NOT EXPOSED'
+
+type ClaudeCliTelemetryBucket = {
+  role: string
+  models: Set<string>
+  efforts: Set<string>
+  sessionIds: Set<string>
+  calls: number
+  newSessions: number
+  resumes: number
+  resumeFallbacks: number
+  processes: number
+  modelTurns: number
+  inputTokens: ClaudeCliTelemetryMetric
+  outputTokens: ClaudeCliTelemetryMetric
+  cacheReadTokens: ClaudeCliTelemetryMetric
+  cacheWriteTokens: ClaudeCliTelemetryMetric
+  reportedCostUsd: ClaudeCliTelemetryMetric
+  durationMs: number
+  actionCount: number
+  promptBytes: number
+  contextBytes: number
+}
+
+function addClaudeCliTelemetryMetric(
+  current: ClaudeCliTelemetryMetric,
+  next: number | 'NOT EXPOSED' | undefined,
+): ClaudeCliTelemetryMetric {
+  if (current === 'NOT EXPOSED' || next === undefined || next === 'NOT EXPOSED') return 'NOT EXPOSED'
+  return current + next
+}
+
+function sumClaudeCliTelemetryMetric(
+  buckets: readonly ClaudeCliTelemetryBucket[],
+  key: 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens' | 'reportedCostUsd',
+): ClaudeCliTelemetryMetric {
+  let total: ClaudeCliTelemetryMetric = 0
+  for (const bucket of buckets) total = addClaudeCliTelemetryMetric(total, bucket[key])
+  return total
+}
+
+const KIRO_ACTIVITY_PATH_KEYS = new Set([
+  'path',
+  'paths',
+  'file',
+  'files',
+  'file_path',
+  'filePath',
+  'targetFile',
+  'TargetFile',
+  'absolutePath',
+  'AbsolutePath',
+  'directory',
+  'directory_path',
+  'directoryPath',
+  'workingDirectory',
+  'workingDir',
+  'Cwd',
+])
+const KIRO_WRITE_TOOL_NAMES = new Set([
+  'write',
+  'write_file',
+  'writefile',
+  'create_file',
+  'createfile',
+  'file_write',
+  'file_create',
+  'fs_write',
+  'edit',
+  'edit_file',
+  'editfile',
+  'file_edit',
+  'fs_write_file',
+  'fs_edit',
+  'replace_in_file',
+  'str_replace',
+  'insert_edit_into_file',
+  'apply_patch',
+  'applypatch',
+  'apply_diff',
+  'patch',
+  'git_add',
+  'gitadd',
+])
+
+function kiroActivityRecord(details: unknown): Record<string, unknown> | undefined {
+  if (details && typeof details === 'object' && !Array.isArray(details)) {
+    return details as Record<string, unknown>
+  }
+  if (typeof details !== 'string') return undefined
+  try {
+    const parsed: unknown = JSON.parse(details)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function kiroActivityPaths(details: unknown): string[] {
+  const root = kiroActivityRecord(details)
+  if (!root) return []
+  const paths: string[] = []
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 4 || !value || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1)
+      return
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (KIRO_ACTIVITY_PATH_KEYS.has(key)) {
+        if (typeof child === 'string' && child.trim()) paths.push(child.trim())
+        else if (Array.isArray(child)) {
+          for (const item of child) {
+            if (typeof item === 'string' && item.trim()) paths.push(item.trim())
+          }
+        }
+      }
+      if (child && typeof child === 'object') visit(child, depth + 1)
+    }
+  }
+  visit(root, 0)
+  return [...new Set(paths)]
+}
+
+function kiroActivityCommand(details: unknown): string | undefined {
+  const root = kiroActivityRecord(details)
+  if (!root) return undefined
+  const visit = (value: unknown, depth: number): string | undefined => {
+    if (depth > 4 || !value || typeof value !== 'object') return undefined
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = visit(item, depth + 1)
+        if (found) return found
+      }
+      return undefined
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if ((key === 'command' || key === 'cmd' || key === 'shellCommand' || key === 'shell_command' ||
+        key === 'commandLine' || key === 'CommandLine') &&
+        typeof child === 'string' && child.trim()) {
+        return child.trim()
+      }
+      const found = visit(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  return visit(root, 0)
+}
+
+function kiroActivityToolCallId(details: unknown): string | undefined {
+  const root = kiroActivityRecord(details)
+  if (!root) return undefined
+  const visit = (value: unknown, depth: number): string | undefined => {
+    if (depth > 5 || !value || typeof value !== 'object') return undefined
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = visit(item, depth + 1)
+        if (found) return found
+      }
+      return undefined
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if ((key === 'toolCallId' || key === 'tool_call_id') && typeof child === 'string' && child.trim()) {
+        return child.trim()
+      }
+      const found = visit(child, depth + 1)
+      if (found) return found
+    }
+    return undefined
+  }
+  return visit(root, 0)
+}
+
+function kiroActivityIsWrite(toolName: string): boolean {
+  const trimmed = toolName.trim()
+  const normalized = trimmed.toLowerCase().replace(/[\s./:-]+/g, '_')
+  return KIRO_WRITE_TOOL_NAMES.has(normalized) ||
+    /^(?:create|creating|write|writing|edit|editing|update|updating|modify|modifying|overwrite|overwriting)\b/i.test(trimmed)
+}
+
+const ANTIGRAVITY_WRITE_MARKERS = new Set([
+  ...KIRO_WRITE_TOOL_NAMES,
+])
+
+function antigravityActivityIsWrite(
+  toolName: string,
+  details: unknown,
+  activities: readonly StreamEvent[] = [],
+): boolean {
+  const root = kiroActivityRecord(details)
+  if (!root) return false
+  if (root.authorizationStatus === 'AUTHORIZED') return false
+  const operation = antigravityActivityOperation(toolName, details, activities)
+  if (operation !== 'unknown') return operation === 'write'
+  const operationToolName = toolName.trim().replace(/^[^:]+:\s*/, '')
+  const normalizedToolName = operationToolName.toLowerCase().replace(/[\s./:-]+/g, '_')
+  if (!/(?:^|_)(?:tool_call|activity)(?:_update)?$/.test(normalizedToolName) && kiroActivityIsWrite(operationToolName)) return true
+  // Generic ACP wrappers are not write evidence. Their nested `kind` is
+  // authoritative when available; without it, remain conservative.
+  if (/(?:^|_)(?:tool_call|activity)(?:_update)?$/.test(normalizedToolName)) return false
+  const isWriteMarker = (value: string): boolean => {
+    const trimmed = value.trim()
+    const operation = trimmed.replace(/^[^:]+:\s*/, '')
+    const normalized = operation.toLowerCase().replace(/[\s./:-]+/g, '_')
+    return ANTIGRAVITY_WRITE_MARKERS.has(normalized) ||
+      /^(?:create|creating|write|writing|edit|editing|update|updating|modify|modifying|overwrite|overwriting)\b/i.test(operation)
+  }
+  const visit = (value: unknown, depth: number): boolean => {
+    if (depth > 5 || value === null || value === undefined) return false
+    if (typeof value === 'string') {
+      // ACP tool calls can carry rawInput as a serialized JSON string. Parse
+      // only bounded objects here; permission authorization remains in the
+      // adapter and this helper only accounts for observed write activity.
+      if (value.length <= 64 * 1024 && /^[\s]*[\[{]/.test(value)) {
+        try {
+          return visit(JSON.parse(value) as unknown, depth + 1)
+        } catch {
+          return false
+        }
+      }
+      return isWriteMarker(value)
+    }
+    if (Array.isArray(value)) return value.some(item => visit(item, depth + 1))
+    if (typeof value !== 'object') return false
+    for (const [key, child] of Object.entries(value)) {
+      if (
+        (key === 'operation' || key === 'kind' || key === 'tool' || key === 'toolName' ||
+          key === 'name' || key === 'title' || key === 'sessionUpdate' || key === 'type') &&
+        typeof child === 'string' &&
+        isWriteMarker(child)
+      ) return true
+      if (visit(child, depth + 1)) return true
+    }
+    return false
+  }
+  return visit(root, 0)
+}
+
+type AntigravityAuthorizedOperation = {
+  requestId: string
+  operation: 'read' | 'write' | 'delete' | 'execute' | 'network' | 'unknown'
+  toolName: string | null
+  paths: string[]
+  canonicalPaths: string[]
+  command: string | string[] | null
+}
+
+function antigravityAuthorizationFromActivity(activity: StreamEvent): AntigravityAuthorizedOperation | undefined {
+  const root = kiroActivityRecord(activity.details)
+  if (!root || root.authorizationStatus !== 'AUTHORIZED') return undefined
+  const operation = root.operation
+  if (
+    operation !== 'read' && operation !== 'write' && operation !== 'delete'
+    && operation !== 'execute' && operation !== 'network' && operation !== 'unknown'
+  ) return undefined
+  const paths = Array.isArray(root.paths)
+    ? root.paths.filter((path): path is string => typeof path === 'string')
+    : []
+  const canonicalPaths = Array.isArray(root.canonicalPaths)
+    ? root.canonicalPaths.filter((path): path is string => typeof path === 'string')
+    : []
+  const command = typeof root.command === 'string' || Array.isArray(root.command) || root.command === null
+    ? root.command
+    : null
+  return {
+    requestId: typeof root.requestId === 'string' ? root.requestId : 'unknown',
+    operation,
+    toolName: typeof root.toolName === 'string' ? root.toolName : null,
+    paths,
+    canonicalPaths,
+    command,
+  }
+}
+
+function antigravityActivityOperation(
+  toolName: string,
+  details: unknown,
+  activities: readonly StreamEvent[] = [],
+): AntigravityAuthorizedOperation['operation'] {
+  const wrapper = /(?:^|_)(?:tool_call|activity)(?:_update)?$/i
+  const classify = (candidateToolName: string, candidateDetails: unknown): AntigravityAuthorizedOperation['operation'] => {
+    const root = kiroActivityRecord(candidateDetails)
+    const explicit: string[] = []
+    const descriptive: string[] = []
+    const secondary: string[] = []
+    const visit = (value: unknown, depth: number): void => {
+      if (depth > 5 || !value || typeof value !== 'object') return
+      if (Array.isArray(value)) {
+        for (const item of value) visit(item, depth + 1)
+        return
+      }
+      for (const [key, child] of Object.entries(value)) {
+        if (typeof child === 'string') {
+          const normalized = child.trim().toLowerCase().replace(/[\s./:-]+/g, '_')
+          if (key === 'operation' || key === 'kind' || key === 'tool' || key === 'toolName') {
+            if (!wrapper.test(normalized)) explicit.push(child)
+          } else if (key === 'name' || key === 'title') {
+            if (!wrapper.test(normalized)) descriptive.push(child)
+          } else if (key === 'sessionUpdate' || key === 'type') {
+            if (!wrapper.test(normalized)) secondary.push(child)
+          }
+        }
+        visit(child, depth + 1)
+      }
+    }
+    if (root) visit(root, 0)
+    const candidates = [...explicit, ...secondary, ...descriptive, candidateToolName]
+    for (const candidate of candidates) {
+      const normalized = candidate.toLowerCase().replace(/[\s./:-]+/g, '_')
+      if (/delete|remove|unlink|erase|destroy/.test(normalized)) return 'delete'
+      if (/write|create|edit|update|modify|overwrite|patch/.test(normalized)) return 'write'
+      if (/read|view|list|search|glob|grep|find/.test(normalized)) return 'read'
+      if (/execute|command|terminal|shell|run|bash|script/.test(normalized)) return 'execute'
+    }
+    return 'unknown'
+  }
+
+  const direct = classify(toolName, details)
+  if (!wrapper.test(toolName.trim().toLowerCase().replace(/[\s./:-]+/g, '_'))) return direct
+  const explicit = classify('', details)
+  if (explicit !== 'unknown') return explicit
+  const toolCallId = kiroActivityToolCallId(details)
+  if (toolCallId) {
+    for (const candidate of activities) {
+      if (kiroActivityToolCallId(candidate.details) !== toolCallId) continue
+      const related = classify('', candidate.details)
+      if (related !== 'unknown') return related
+    }
+  }
+  return 'unknown'
+}
+
+function antigravityRelatedActivityPaths(
+  activity: StreamEvent,
+  activities: readonly StreamEvent[],
+): string[] {
+  const direct = kiroActivityPaths(activity.details)
+  if (direct.length) return direct
+  const toolCallId = kiroActivityToolCallId(activity.details)
+  if (!toolCallId) return []
+  return [...new Set(activities.flatMap(candidate =>
+    kiroActivityToolCallId(candidate.details) === toolCallId
+      ? kiroActivityPaths(candidate.details)
+      : [],
+  ))]
+}
+
+function antigravityRelatedActivityCommand(
+  activity: StreamEvent,
+  activities: readonly StreamEvent[],
+): string | undefined {
+  const direct = kiroActivityCommand(activity.details)
+  if (direct) return direct
+  const toolCallId = kiroActivityToolCallId(activity.details)
+  if (!toolCallId) return undefined
+  for (const candidate of activities) {
+    if (kiroActivityToolCallId(candidate.details) !== toolCallId) continue
+    const command = kiroActivityCommand(candidate.details)
+    if (command) return command
+  }
+  return undefined
+}
+
+function antigravityActivityTargetsOverlap(
+  left: StreamEvent,
+  right: StreamEvent,
+  activities: readonly StreamEvent[],
+): boolean {
+  const leftId = kiroActivityToolCallId(left.details)
+  const rightId = kiroActivityToolCallId(right.details)
+  if (leftId && rightId && leftId === rightId) return true
+  const leftPaths = antigravityRelatedActivityPaths(left, activities)
+  const rightPaths = antigravityRelatedActivityPaths(right, activities)
+  if (leftPaths.length && rightPaths.length) {
+    const rightSet = new Set(rightPaths)
+    if (leftPaths.some(path => rightSet.has(path))) return true
+  }
+  const leftCommand = antigravityRelatedActivityCommand(left, activities)
+  const rightCommand = antigravityRelatedActivityCommand(right, activities)
+  return Boolean(leftCommand && rightCommand && leftCommand === rightCommand)
+}
+
+function antigravityActivityMatchesAuthorization(
+  authorization: AntigravityAuthorizedOperation,
+  activity: StreamEvent,
+  activities: readonly StreamEvent[],
+): boolean {
+  if (antigravityAuthorizationFromActivity(activity)) return false
+  if (!activity.lifecycle || activity.lifecycle === 'started') return false
+  if (antigravityActivityFailed(activity.details)) return false
+  if (antigravityActivityOperation(String(activity.toolName ?? ''), activity.details, activities) !== authorization.operation) return false
+
+  const activityPaths = antigravityRelatedActivityPaths(activity, activities)
+  if (authorization.canonicalPaths.length) {
+    if (!activityPaths.length) return false
+    const authorized = new Set([...authorization.paths, ...authorization.canonicalPaths])
+    if (!activityPaths.some(path => authorized.has(path))) return false
+  } else if (authorization.operation === 'execute' && authorization.command !== null) {
+    const activityCommand = antigravityRelatedActivityCommand(activity, activities)
+    const requestedCommand = Array.isArray(authorization.command)
+      ? authorization.command.join(' ')
+      : authorization.command
+    if (!activityCommand || activityCommand !== requestedCommand) return false
+  }
+  return true
+}
+
+function antigravityAuthorizedNotExecuted(
+  authorizations: readonly AntigravityAuthorizedOperation[],
+  activities: readonly StreamEvent[],
+): AntigravityAuthorizedOperation[] {
+  return authorizations.filter(authorization => !activities.some(activity =>
+    antigravityActivityMatchesAuthorization(authorization, activity, activities),
+  ))
+}
+
+function antigravityActivityRecoveryReason(
+  error: unknown,
+  activities: readonly StreamEvent[],
+  implementationRequested: boolean,
+  attemptActivityStart = 0,
+): string | undefined {
+  const attemptActivities = activities.slice(attemptActivityStart)
+  const denied = activities.some(activity =>
+    /permissão\s+negada/i.test(String(activity.toolName ?? ''))
+      || /permissão\s+antigravity\s+negada/i.test(String(activity.details ?? '')),
+  )
+  if (denied) return undefined
+  const authorized = activities.flatMap(activity => {
+    const operation = antigravityAuthorizationFromActivity(activity)
+    return operation ? [operation] : []
+  })
+  const missing = antigravityAuthorizedNotExecuted(authorized, activities)
+  if (missing.length) {
+    return `AUTHORIZED_NOT_EXECUTED: ${missing.map(item => item.toolName ?? item.operation).join(', ')}`
+  }
+
+  // A failed proposal from an earlier attempt must not poison a later,
+  // successful recovery in the same ACP session. Authorization matching stays
+  // global so an approval from attempt one can be paired with execution from
+  // attempt two; failure diagnostics are scoped to the current attempt.
+  const failed = attemptActivities.find(activity => {
+    if (!antigravityActivityFailed(activity.details)) return false
+    const operation = antigravityActivityOperation(String(activity.toolName ?? ''), activity.details, attemptActivities)
+    if (operation === 'unknown') return false
+    // Some builds first authorize a high-level create/edit proposal, execute
+    // an equivalent lower-level call, and then emit a stale "approved but
+    // never executed" update for the proposal. Keep the failed evidence, but
+    // do not trigger recovery after the same target has succeeded.
+    return !attemptActivities.some(candidate =>
+      candidate !== activity
+      && antigravityActivityExecutionEvidence(String(candidate.toolName ?? ''), candidate.details, candidate.lifecycle, attemptActivities)
+      && antigravityActivityOperation(String(candidate.toolName ?? ''), candidate.details, attemptActivities) === operation
+      && antigravityActivityTargetsOverlap(activity, candidate, attemptActivities),
+    )
+  })
+  if (failed) {
+    return `a operação segura falhou: ${String(failed.toolName ?? 'ferramenta')}`
+  }
+
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  if (/(?:invalid\s+tool|malformed|unsupported\s+(?:tool|strategy)|artifact|sem resposta ACP.*stopReason|without.*stopReason)/i.test(message)) {
+    return message
+  }
+  if (attemptActivities.some(activity => /(?:invalid\s+tool|malformed|unsupported\s+(?:tool|strategy)|artifact)/i.test(String(activity.details ?? '')))) {
+    return 'a estratégia de ferramenta/artifact não foi suportada pelo runtime'
+  }
+  if (implementationRequested && !activities.some(activity =>
+    antigravityActivityExecutionEvidence(String(activity.toolName ?? ''), activity.details, activity.lifecycle, activities)
+      && antigravityActivityIsWrite(String(activity.toolName ?? ''), activity.details, activities),
+  )) {
+    return 'o turno terminou sem evidência de execução da alteração'
+  }
+  return undefined
+}
+
+function antigravityActivityExecutionEvidence(
+  toolName: string,
+  details: unknown,
+  lifecycle: unknown,
+  activities: readonly StreamEvent[] = [],
+): boolean {
+  if (lifecycle !== 'completed' || antigravityAuthorizationFromActivity({ type: 'activity', toolName, details: String(details ?? '') })) {
+    return false
+  }
+  return !antigravityActivityFailed(details) && antigravityActivityOperation(toolName, details, activities) !== 'unknown'
+}
+
+function antigravityActivityFailed(details: unknown): boolean {
+  const root = kiroActivityRecord(details)
+  if (!root) return false
+  const visit = (value: unknown, depth: number): boolean => {
+    if (depth > 5 || value === null || value === undefined) return false
+    if (typeof value === 'string') {
+      return /(?:approved but never executed|\b(?:failed|failure|error|cancelled|rejected)\b)/i.test(value)
+    }
+    if (Array.isArray(value)) return value.some(item => visit(item, depth + 1))
+    if (typeof value !== 'object') return false
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'status' && typeof child === 'string' &&
+        /^(?:failed|error|cancelled|rejected)$/i.test(child.trim())) return true
+      if (visit(child, depth + 1)) return true
+    }
+    return false
+  }
+  return visit(root, 0)
+}
+
+function antigravityImplementationRequested(prompt: string): boolean {
+  const action = /\b(?:implemente|implementar|implementação|crie|criar|edite|editar|altere|alterar|modifique|modificar|escreva|escrever|create|edit|modify|implement|write)\b/iu.test(prompt)
+  const codeTarget = /\b(?:arquivo|arquivos|file|files|código|codigo|code|workspace|projeto|repositório|repositorio|repo|html|css|javascript|typescript|teste|tests?)\b/iu.test(prompt)
+  return action && codeTarget
+}
 
 function compactFailedBeyondContextLimit(prompt: string, message: string): boolean {
   if (!/^\s*\/compact(?:\s|$)/i.test(prompt)) return false
@@ -500,6 +1191,70 @@ type TurnSelection = {
   providerLabel: string
 }
 
+function claudeProviderId(providerId: string): ProviderId {
+  if (providerId === 'primary' || providerId === 'implementer' || providerId === 'claude-code') return providerId
+  throw new Error(`O provedor ${providerId} não pode ocupar uma perna Claude.`)
+}
+
+/** Claude Code has its own catalog identity but shares the authenticated
+ * Claude installation; it must never be looked up as a Claude SDK profile. */
+function claudeProfileFor(profiles: ClaudeProviderProfiles, providerId: ProviderId): ClaudeProviderProfile {
+  return profiles[providerId === 'claude-code' ? 'primary' : providerId]
+}
+
+function claudeStatusFor(statuses: ProviderProfileStatuses, providerId: ProviderId) {
+  return statuses[providerId === 'claude-code' ? 'primary' : providerId]
+}
+
+/**
+ * The official CLI has no catalog endpoint. Its selected model is still an
+ * explicit Claude catalog entry, so the current platform catalog is reused for
+ * the CLI picker without inventing ids or effort levels. The executable probe
+ * only contributes availability/version; the model rows remain runtime data.
+ */
+function claudeCliModelsFromCatalog(models: readonly ModelInfo[]): ClaudeCodeModelInfo[] {
+  return models.flatMap(model => {
+    const id = model.value.trim()
+    if (!id || id === 'default') return []
+    return [{
+      id,
+      displayName: model.displayName?.trim() || id,
+      ...(model.supportsEffort && model.supportedEffortLevels?.length
+        ? { supportedEfforts: [...new Set(model.supportedEffortLevels.filter(level => Boolean(level.trim())))] }
+        : {}),
+    }]
+  })
+}
+
+const ANTIGRAVITY_SESSION_CACHE_VERSION = 1
+
+function antigravitySessionCacheKey(conversationId: string, participantKey: string): string {
+  return JSON.stringify([
+    'claudebr-antigravity-session',
+    ANTIGRAVITY_SESSION_CACHE_VERSION,
+    conversationId,
+    participantKey,
+  ])
+}
+
+async function readAntigravitySession(
+  cache: TranslationCache,
+  conversationId: string,
+  participantKey: string,
+): Promise<string | undefined> {
+  const value = await cache.get(antigravitySessionCacheKey(conversationId, participantKey))
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+async function writeAntigravitySession(
+  cache: TranslationCache,
+  conversationId: string,
+  participantKey: string,
+  sessionId: string,
+): Promise<void> {
+  await cache.set(antigravitySessionCacheKey(conversationId, participantKey), sessionId)
+}
+
 export function transferNoticeText(from: TurnSelection, to: TurnSelection): string {
   return (
     `Execução transferida: ${from.providerLabel} / ${from.label} → ` +
@@ -508,9 +1263,10 @@ export function transferNoticeText(from: TurnSelection, to: TurnSelection): stri
   )
 }
 
-export function createWebServer(config: WebConfig) {
+export function createWebServer(config: WebConfig): WebServer {
   const pending = new Map<string, PendingInteraction>()
-  const translationCache = createTranslationCache(config.translationCacheUrl)
+  let activeInteractionTelemetry: InteractionTelemetry | undefined
+  const translationCache = config.translationCache ?? createTranslationCache(config.translationCacheUrl)
   const providerProfiles = config.providerProfiles ?? defaultClaudeProviderProfiles()
   let providerStatusesPromise: ReturnType<typeof validateClaudeProviderProfiles> | undefined
   const loadProviderStatuses = () =>
@@ -520,7 +1276,44 @@ export function createWebServer(config: WebConfig) {
     const statuses = await loadProviderStatuses()
     assertProviderProfileReady(statuses.primary)
   }
-  const codex = config.createCodex?.(config.cwd) ?? new CodexAppServer(config.cwd)
+  const codex = config.createCodex?.(config.cwd) ?? new CodexAdapter({ cwd: config.cwd })
+  const createKiroAdapter = config.createKiroAdapter ?? ((options: KiroAdapterOptions) => new KiroAdapter(options))
+  const kiroAdapters = new Map<string, KiroAdapterPort>()
+  const createAntigravityAdapter = config.createAntigravityAdapter ??
+    ((options: AntigravityAdapterOptions) => new AntigravityAdapter(options))
+  const acpAgentManager = config.acpAgentManager ?? new AcpAgentManager()
+  const antigravityPermissionTimeoutMs = Number.isFinite(config.antigravityPermissionTimeoutMs)
+    && (config.antigravityPermissionTimeoutMs ?? 0) > 0
+    ? config.antigravityPermissionTimeoutMs!
+    : DEFAULT_ANTIGRAVITY_PERMISSION_TIMEOUT_MS
+  const claudeCodePermissionTimeoutMs = Number.isFinite(config.claudeCodePermissionTimeoutMs)
+    && (config.claudeCodePermissionTimeoutMs ?? 0) > 0
+    ? config.claudeCodePermissionTimeoutMs!
+    : DEFAULT_CLAUDE_CODE_PERMISSION_TIMEOUT_MS
+  const codexPermissionTimeoutMs = Number.isFinite(config.codexPermissionTimeoutMs)
+    && (config.codexPermissionTimeoutMs ?? 0) > 0
+    ? config.codexPermissionTimeoutMs!
+    : DEFAULT_CODEX_PERMISSION_TIMEOUT_MS
+  const antigravityAdapters = new Map<string, AntigravityAdapterPort>()
+  const antigravityAdapterModels = new Map<string, string | undefined>()
+  const createClaudeCodeAdapter = config.createClaudeCodeAdapter ??
+    ((options: ClaudeCodeAdapterOptions) => new ClaudeCodeAdapter(options))
+  const useClaudeCliAdapter = config.createClaudeCodeCliAdapter !== undefined || config.createClaudeCodeAdapter === undefined
+  const createClaudeCodeCliAdapter = config.createClaudeCodeCliAdapter ??
+    ((options: ClaudeCodeCliAdapterOptions) => new ClaudeCodeCliAdapter(options))
+  const claudeCodeAdapters = new Map<string, ClaudeCodeAdapterPort>()
+  const claudeCodeAdapterModels = new Map<string, { model?: string; effort?: string }>()
+  const listClaudeSessions = config.listClaudeSessions ?? listSessions
+  const getClaudeSessionMessages = config.getClaudeSessionMessages ?? getSessionMessages
+  const canonicalPath = async (value: string | undefined): Promise<string | undefined> => {
+    if (!value) return undefined
+    try {
+      return await realpath(value)
+    } catch {
+      return undefined
+    }
+  }
+  const currentProjectRoot = () => canonicalPath(config.cwd)
   const probeClaudeProfile = config.probeClaudeProfile ??
     ((profile: ClaudeProviderProfile, signal: AbortSignal) =>
       probeClaudeProfileFromSdk(config, profile, signal))
@@ -549,6 +1342,7 @@ export function createWebServer(config: WebConfig) {
         error: probe.error,
         models,
       }
+      void refreshModelCatalog().catch(() => undefined)
     })
     .catch(error => {
       codexState = {
@@ -557,6 +1351,7 @@ export function createWebServer(config: WebConfig) {
         error: error instanceof Error ? error.message : String(error),
         models: [],
       }
+      void refreshModelCatalog().catch(() => undefined)
     })
   let sessionId: string | undefined
   let activeModel = config.model ?? 'Padrão do Claude Code'
@@ -573,6 +1368,17 @@ export function createWebServer(config: WebConfig) {
   let codeGraphSnapshot: CodeGraphSnapshot | undefined
   const providerAbort = new AbortController()
   let providerState = checkingProviderDiscovery(providerProfiles)
+  let kiroState = checkingKiroDiscovery()
+  let antigravityState = checkingAntigravityDiscovery()
+  let claudeCodeState = checkingClaudeCodeDiscovery()
+
+  const claudeCodeModels = (): ClaudeCodeModelInfo[] =>
+    claudeCodeState.models.length ? claudeCodeState.models : claudeCliModelsFromCatalog(models)
+  const claudeCodePublicState = () => ({
+    ...claudeCodeState,
+    models: claudeCodeModels(),
+    effortLevels: [...new Set(claudeCodeModels().flatMap(model => model.supportedEfforts ?? []))],
+  })
 
   const store: WorkflowSessionStore =
     config.workflowStore ??
@@ -587,6 +1393,7 @@ export function createWebServer(config: WebConfig) {
         return new MemoryWorkflowSessionStore()
       }
     })()
+  const preferencesStore = config.preferencesStore ?? createUserPreferencesStore()
   let conversation: ConversationState | undefined
 
   const readCodeGraph = async (refresh = false): Promise<CodeGraphSnapshot> => {
@@ -615,6 +1422,25 @@ export function createWebServer(config: WebConfig) {
       primaryModels: models,
       localModels: local.entries,
       ...(local.issue ? { localModelsIssue: local.issue } : {}),
+      kiro: {
+        ready: kiroState.available && kiroState.status === 'available',
+        models: kiroState.models,
+        ...(kiroState.issue ? { issue: kiroState.issue } : {}),
+      },
+      antigravity: {
+        ready: antigravityState.available && antigravityState.authenticated,
+        models: antigravityState.models,
+        ...(antigravityState.issue ? { issue: antigravityState.issue } : {}),
+      },
+      claudeCode: {
+        // `claude --version` deliberately does not authenticate. The official
+        // CLI owns auth and proves it on the first real `claude -p` turn, so a
+        // valid executable must not be hidden behind the ACP auth flag.
+        ready: claudeCodeState.available,
+        models: claudeCodeModels(),
+        ...(claudeCodeState.issue ? { issue: claudeCodeState.issue } : {}),
+      },
+      codex: codexCatalogInput(codexState),
     })
   }
 
@@ -628,6 +1454,22 @@ export function createWebServer(config: WebConfig) {
     },
     primaryModels: [],
     localModels: [],
+    kiro: {
+      ready: false,
+      models: [],
+      issue: 'kiro-cli-checking',
+    },
+    antigravity: {
+      ready: false,
+      models: [],
+      issue: 'antigravity-cli-checking',
+    },
+    claudeCode: {
+      ready: false,
+      models: [],
+      issue: 'claude-code-checking',
+    },
+    codex: codexCatalogInput(codexState),
   })
   const refreshModelCatalog = async (): Promise<ProviderModelCatalog> => {
     providerCatalog = await buildModelCatalog()
@@ -650,10 +1492,73 @@ export function createWebServer(config: WebConfig) {
     providerState = unavailableProviderDiscovery(providerProfiles)
   })
 
+  void (config.discoverKiro?.(config.cwd) ?? discoverKiroCli({ cwd: config.cwd }))
+    .then(discovery => {
+      kiroState = discovery
+      void refreshModelCatalog().catch(() => undefined)
+    })
+    .catch(() => {
+      kiroState = {
+        status: 'unavailable',
+        available: false,
+        error: 'Não foi possível verificar o kiro-cli.',
+        issue: 'kiro-cli-version-failed',
+        models: [],
+      }
+      void refreshModelCatalog().catch(() => undefined)
+    })
+
+  const refreshAntigravityDiscovery = async (): Promise<AntigravityDiscovery> => {
+    const discovery = config.discoverAntigravity
+      ? await config.discoverAntigravity(config.cwd)
+      : await discoverAntigravity({ cwd: config.cwd, agentManager: acpAgentManager })
+    antigravityState = discovery
+    await refreshModelCatalog().catch(() => undefined)
+    return discovery
+  }
+
+  void refreshAntigravityDiscovery().catch(() => {
+    antigravityState = {
+      status: 'unavailable',
+      available: false,
+      authenticated: false,
+      error: 'Não foi possível verificar o Antigravity.',
+      issue: 'antigravity-initialize-failed',
+      models: [],
+    }
+  })
+
+  const refreshClaudeCodeDiscovery = async (): Promise<ClaudeCodeDiscovery> => {
+    // An injected ACP discovery remains an explicit compatibility seam for
+    // existing tests/fallback use. Production without a seam probes only the
+    // official `claude` CLI; it never starts claude-agent-acp implicitly.
+    const discovery = config.discoverClaudeCode
+      ? await config.discoverClaudeCode(config.cwd)
+      : config.discoverClaudeCodeCli
+        ? await config.discoverClaudeCodeCli(config.cwd)
+        : await discoverClaudeCli({ cwd: config.cwd, models: claudeCliModelsFromCatalog(models) })
+    claudeCodeState = discovery
+    await refreshModelCatalog().catch(() => undefined)
+    return discovery
+  }
+
+  void refreshClaudeCodeDiscovery().catch(() => {
+    claudeCodeState = {
+      status: 'unavailable',
+      available: false,
+      authenticated: false,
+      error: 'Não foi possível verificar o Claude Code CLI.',
+      issue: 'claude-code-session-failed',
+      models: [],
+      effortLevels: [],
+    }
+    void refreshModelCatalog().catch(() => undefined)
+  })
+
   /** The conversation exists before any technical session does. */
   const ensureConversation = async (): Promise<ConversationState> => {
     if (conversation) return conversation
-    const record = newConversationRecord(randomUUID(), Date.now())
+    const record = newConversationRecord(randomUUID(), Date.now(), await currentProjectRoot())
     await store.saveConversation(record)
     conversation = { record, legs: [], events: [] }
     return conversation
@@ -698,18 +1603,21 @@ export function createWebServer(config: WebConfig) {
   const migrateLegacySession = async (
     legacySessionId: string,
   ): Promise<ConversationState | undefined> => {
-    const sessions = await listSessions({
-      dir: config.cwd,
+    const sessions = await listClaudeSessions({
       limit: 500,
       includeProgrammatic: true,
     })
-    if (!sessions.some(session => session.sessionId === legacySessionId)) return undefined
+    const source = sessions.find(session => session.sessionId === legacySessionId)
+    if (!source) return undefined
 
     let history = await readPersistedSessionHistory(translationCache, legacySessionId)
     if (!history) {
       history = []
       try {
-        const transcript = await getSessionMessages(legacySessionId, { dir: config.cwd })
+        const transcript = await getClaudeSessionMessages(
+          legacySessionId,
+          source.cwd ? { dir: source.cwd } : undefined,
+        )
         for (const block of sessionHistoryBlocks(transcript)) {
           if (block.type === 'activity') {
             history.push(block)
@@ -768,10 +1676,49 @@ export function createWebServer(config: WebConfig) {
   // first page load receives the complete catalog without sending a prompt.
   void loadCatalog()
 
-  const waitForInteraction = (event: StreamEvent, emit: (event: StreamEvent) => void) => {
+  const waitForInteraction = (
+    event: StreamEvent,
+    emit: (event: StreamEvent) => void,
+    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ) => {
     const id = randomUUID()
+    const telemetry = activeInteractionTelemetry
+    if (telemetry) telemetry.emitted += 1
     emit({ ...event, id })
-    return new Promise<InteractionResponse>(resolve => pending.set(id, { resolve }))
+    return new Promise<InteractionResponse>(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let abortListener: (() => void) | undefined
+      let settled = false
+      const settle = (response: InteractionResponse): void => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        if (abortListener && options.signal) options.signal.removeEventListener('abort', abortListener)
+        if (pending.get(id)?.resolve === settle) pending.delete(id)
+        resolve(response)
+      }
+      pending.set(id, {
+        resolve: settle,
+        ...(telemetry ? { telemetry } : {}),
+      })
+      if (options.timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          const interaction = pending.get(id)
+          if (!interaction || interaction.resolve !== settle) return
+          pending.delete(id)
+          if (telemetry) telemetry.expired += 1
+          settle({ choice: 'deny', reason: 'Tempo limite de permissão excedido.' })
+        }, options.timeoutMs)
+      }
+      if (options.signal) {
+        abortListener = () => {
+          if (!pending.has(id)) return
+          settle({ choice: 'deny', reason: 'Turno cancelado durante a decisão de permissão.' })
+        }
+        options.signal.addEventListener('abort', abortListener, { once: true })
+        if (options.signal.aborted) abortListener()
+      }
+    })
   }
 
   const server = createServer(async (request, response) => {
@@ -821,12 +1768,43 @@ export function createWebServer(config: WebConfig) {
           busy,
           sessionId,
           catalogError,
+          kiro: kiroState,
+          antigravity: antigravityState,
+          claudeCode: claudeCodePublicState(),
           codex: codexState,
           conversationId: conversation?.record.conversationId,
           activeProviderId: conversation?.record.activeProviderId,
           activeModelId: conversation?.record.activeModelId,
           providerCatalog,
         })
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/preferences') {
+        sendJson(response, 200, { theme: preferencesStore.getTheme() })
+        return
+      }
+      if (request.method === 'PUT' && url.pathname === '/api/preferences') {
+        const contentType = request.headers['content-type'] ?? ''
+        if (!contentType.toLowerCase().startsWith('application/json')) {
+          sendJson(response, 400, { error: 'A gravação exige confirmação JSON explícita.' })
+          return
+        }
+        let body: Record<string, unknown>
+        try {
+          body = await readJson(request)
+        } catch {
+          sendJson(response, 400, { error: 'Preferência inválida.' })
+          return
+        }
+        if (!isThemeId(body.theme)) {
+          sendJson(response, 400, { error: 'Tema inválido.' })
+          return
+        }
+        try {
+          sendJson(response, 200, { theme: preferencesStore.setTheme(body.theme) })
+        } catch {
+          sendJson(response, 500, { error: 'Não foi possível salvar a preferência.' })
+        }
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/skills') {
@@ -872,6 +1850,74 @@ export function createWebServer(config: WebConfig) {
         // Polled while discovery is running. It never touches the Claude
         // catalog, so polling cannot restart the SDK.
         sendJson(response, 200, codexState)
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/kiro') {
+        // Kiro discovery is independent from Claude and Codex. In particular,
+        // a model-list auth failure must not make an installed CLI disappear.
+        sendJson(response, 200, kiroState)
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/antigravity') {
+        sendJson(response, 200, antigravityState)
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/claude-code') {
+        // The CLI probe is independent from the Claude SDK profile probe. Auth
+        // is intentionally deferred to the first real `claude -p` turn.
+        sendJson(response, 200, claudeCodePublicState())
+        return
+      }
+      if (request.method === 'GET' && url.pathname === '/api/antigravity/agent') {
+        sendJson(response, 200, await acpAgentManager.status(ANTIGRAVITY_AGENT_ID))
+        return
+      }
+      const antigravityAgentAction = url.pathname === '/api/antigravity/agent/install'
+        ? 'install'
+        : url.pathname === '/api/antigravity/agent/update'
+          ? 'update'
+          : url.pathname === '/api/antigravity/agent/remove'
+            ? 'remove'
+            : undefined
+      if (request.method === 'POST' && antigravityAgentAction) {
+        const contentType = request.headers['content-type'] ?? ''
+        if (!contentType.toLowerCase().startsWith('application/json')) {
+          sendJson(response, 400, { error: 'A ação do agente exige confirmação JSON explícita.' })
+          return
+        }
+        let body: Record<string, unknown>
+        try {
+          body = await readJson(request)
+        } catch {
+          sendJson(response, 400, { error: 'Confirmação da ação do agente inválida.' })
+          return
+        }
+        const expectedConfirmation = `${antigravityAgentAction}-antigravity`
+        if (body.confirmation !== expectedConfirmation) {
+          sendJson(response, 400, { error: 'Confirmação da ação do agente inválida.' })
+          return
+        }
+        if (busy) {
+          sendJson(response, 409, { error: 'Aguarde o turno atual terminar antes de alterar o agente ACP.' })
+          return
+        }
+        try {
+          const status = antigravityAgentAction === 'install'
+            ? await acpAgentManager.install(ANTIGRAVITY_AGENT_ID)
+            : antigravityAgentAction === 'update'
+              ? await acpAgentManager.update(ANTIGRAVITY_AGENT_ID)
+              : await acpAgentManager.remove(
+                ANTIGRAVITY_AGENT_ID,
+                typeof body.version === 'string' && body.version.trim() ? body.version.trim() : undefined,
+              )
+          const discovery = antigravityAgentAction === 'remove'
+            ? antigravityState
+            : await refreshAntigravityDiscovery()
+          sendJson(response, 200, { ok: true, agent: status, antigravity: discovery })
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          sendJson(response, 500, { error: message })
+        }
         return
       }
       if (request.method === 'GET' && url.pathname === '/api/providers') {
@@ -1024,45 +2070,76 @@ export function createWebServer(config: WebConfig) {
         // profile, so a conversation started on the gateway would be invisible.
         // The SDK only enriches primary legs with title, date and branch.
         const conversations = await store.listConversations(50)
-        const sdkSessions = await listSessions({
-          dir: config.cwd,
+        const sdkSessions = await listClaudeSessions({
           limit: 500,
           includeProgrammatic: true,
         })
-        const byId = new Map(sdkSessions.map(session => [session.sessionId, session]))
+        const projectRoot = await currentProjectRoot()
+        const enrichedSessions = await Promise.all(sdkSessions.map(async session => ({
+          session,
+          canonicalCwd: await canonicalPath(session.cwd),
+        })))
+        const byId = new Map(enrichedSessions.map(entry => [entry.session.sessionId, entry]))
         const linked = new Set(
           conversations.flatMap(entry => (entry.primarySessionId ? [entry.primarySessionId] : [])),
         )
-        const sessions = [
-          ...conversations.map(entry => {
-            const enriched = entry.primarySessionId ? byId.get(entry.primarySessionId) : undefined
-            return {
-              conversationId: entry.conversationId,
-              sessionId: entry.primarySessionId ?? entry.conversationId,
-              summary: enriched?.summary ?? entry.title ?? 'Conversa do ClaudeBR',
-              lastModified: enriched?.lastModified ?? entry.updatedAt,
-              gitBranch: enriched?.gitBranch,
-              cwd: enriched?.cwd,
-              activeProviderId: entry.activeProviderId,
-              activeModelId: entry.activeModelId,
-              legacy: false,
-            }
-          }),
-          ...sdkSessions
-            .filter(session => !linked.has(session.sessionId))
-            .slice(0, 50)
-            .map(session => ({
-              conversationId: session.sessionId,
-              sessionId: session.sessionId,
-              summary: session.summary,
-              lastModified: session.lastModified,
-              gitBranch: session.gitBranch,
-              cwd: session.cwd,
-              legacy: true,
-            })),
-        ]
+        const current: Array<Record<string, unknown>> = []
+        const orphans: Array<Record<string, unknown>> = []
+        const add = (entry: Record<string, unknown>, isCurrent: boolean) => {
+          const bucket = isCurrent ? current : orphans
+          bucket.push(entry)
+        }
+        for (const conversationEntry of conversations) {
+          const enriched = conversationEntry.primarySessionId
+            ? byId.get(conversationEntry.primarySessionId)
+            : undefined
+          const storedRoot = await canonicalPath(conversationEntry.projectRoot)
+          const isCurrent = Boolean(
+            projectRoot && storedRoot && storedRoot === projectRoot,
+          )
+          const origin =
+            enriched?.canonicalCwd ??
+            enriched?.session.cwd ??
+            conversationEntry.projectRoot ??
+            'origem desconhecida'
+          add({
+            conversationId: conversationEntry.conversationId,
+            sessionId: conversationEntry.primarySessionId ?? conversationEntry.conversationId,
+            summary: enriched?.session.summary ?? conversationEntry.title ?? 'Conversa do ClaudeBR',
+            customTitle: enriched?.session.customTitle,
+            firstPrompt: enriched?.session.firstPrompt,
+            lastModified: enriched?.session.lastModified ?? conversationEntry.updatedAt,
+            gitBranch: enriched?.session.gitBranch,
+            cwd: enriched?.session.cwd,
+            origin,
+            activeProviderId: conversationEntry.activeProviderId,
+            activeModelId: conversationEntry.activeModelId,
+            legacy: false,
+            managed: true,
+          }, isCurrent)
+        }
+        for (const entry of enrichedSessions) {
+          if (linked.has(entry.session.sessionId)) continue
+          const isCurrent = Boolean(projectRoot && entry.canonicalCwd === projectRoot)
+          add({
+            conversationId: entry.session.sessionId,
+            sessionId: entry.session.sessionId,
+            summary: entry.session.summary,
+            customTitle: entry.session.customTitle,
+            firstPrompt: entry.session.firstPrompt,
+            lastModified: entry.session.lastModified,
+            gitBranch: entry.session.gitBranch,
+            cwd: entry.session.cwd,
+            origin: entry.canonicalCwd ?? entry.session.cwd ?? 'origem desconhecida',
+            legacy: true,
+            managed: false,
+          }, isCurrent)
+        }
         sendJson(response, 200, {
-          sessions,
+          sessions: {
+            current: current.slice(0, 50),
+            orphans: orphans.slice(0, 50),
+          },
           activeSessionId: sessionId,
           activeConversationId: conversation?.record.conversationId,
         })
@@ -1076,6 +2153,52 @@ export function createWebServer(config: WebConfig) {
         sessionId = undefined
         conversation = undefined
         sendJson(response, 200, { ok: true })
+        return
+      }
+      if (request.method === 'POST' && url.pathname === '/api/sessions/import') {
+        if (busy) {
+          sendJson(response, 409, { error: 'Claude is already processing a message' })
+          return
+        }
+        const body = await readJson(request)
+        const target =
+          typeof body.conversationId === 'string' && body.conversationId.trim()
+            ? body.conversationId.trim()
+            : typeof body.sessionId === 'string'
+              ? body.sessionId.trim()
+              : ''
+        if (!target) {
+          sendJson(response, 400, { error: 'Informe a conversa que deve ser importada.' })
+          return
+        }
+        if (body.confirmation !== 'import-session-to-project') {
+          sendJson(response, 400, { error: 'Confirme a importação desta sessão para o projeto.' })
+          return
+        }
+        const projectRoot = await currentProjectRoot()
+        if (!projectRoot) {
+          sendJson(response, 503, { error: 'Não foi possível confirmar a origem deste projeto.' })
+          return
+        }
+        let state = await store.loadConversation(target)
+        if (!state) {
+          const mapped = await store.findConversationBySessionId(target)
+          if (mapped) state = await store.loadConversation(mapped)
+        }
+        if (!state) state = await migrateLegacySession(target)
+        if (!state) {
+          sendJson(response, 404, { error: 'Sessão não encontrada para importação.' })
+          return
+        }
+        await store.setProjectRoot(state.record.conversationId, projectRoot)
+        if (conversation?.record.conversationId === state.record.conversationId) {
+          conversation.record = { ...conversation.record, projectRoot, updatedAt: Date.now() }
+        }
+        sendJson(response, 200, {
+          ok: true,
+          conversationId: state.record.conversationId,
+          projectRoot,
+        })
         return
       }
       if (request.method === 'POST' && url.pathname === '/api/sessions/delete') {
@@ -1155,14 +2278,18 @@ export function createWebServer(config: WebConfig) {
         }
         const body = (await readJson(request)) as InteractionResponse
         pending.delete(id)
+        if (interaction.telemetry) interaction.telemetry.resolved += 1
         interaction.resolve(body)
         sendJson(response, 200, { ok: true })
         return
       }
       if (request.method === 'POST' && url.pathname === '/api/cancel') {
-        activeAbort?.abort()
-        for (const interaction of pending.values()) interaction.resolve({ choice: 'deny' })
+        for (const interaction of pending.values()) {
+          if (interaction.telemetry) interaction.telemetry.resolved += 1
+          interaction.resolve({ choice: 'deny', reason: 'Turno cancelado durante a decisão de permissão.' })
+        }
         pending.clear()
+        activeAbort?.abort()
         sendJson(response, 200, { ok: true })
         return
       }
@@ -1202,12 +2329,20 @@ export function createWebServer(config: WebConfig) {
         // Instruction cards are the prompt library's fixed English text: only
         // the user's own text goes through translation.
         const instructionCards = isSlashCommand(rawPrompt) ? [] : parseInstructions(body.instructions)
+        const shouldTranslate =
+          typeof body.translate === 'boolean'
+            ? body.translate
+            : typeof body.translateInput === 'boolean'
+              ? body.translateInput
+              : false
         const translator = new Translator(config.translateFetch ?? fetch, config.translate)
         let translationWarning: string | undefined
-        translator.setFailureHandler(failure => {
-          translationWarning = failure.message
-        })
-        const task = await translateUserInput(translator, promptToTranslate)
+        if (shouldTranslate) {
+          translator.setFailureHandler(failure => {
+            translationWarning = failure.message
+          })
+        }
+        const task = await translateUserInput(translator, promptToTranslate, shouldTranslate)
         translator.setFailureHandler()
         const prompt = composeTurnPrompt({
           instructions: instructionCards.map(card => card.prompt),
@@ -1301,11 +2436,29 @@ export function createWebServer(config: WebConfig) {
         // it belongs to. A separate "who starts" control carried the same bit and
         // could contradict it, with nothing to say which one won.
         const codexOpens = rawProviderId === 'codex'
+        const kiroOpens = rawProviderId === 'kiro'
+        const antigravityOpens = rawProviderId === 'antigravity'
+        if ((kiroOpens || antigravityOpens) && isSlashCommand(rawPrompt)) {
+          sendJson(response, 400, {
+            error: 'Comandos / do Chat precisam de um cérebro Claude; selecione Claude para executá-los.',
+          })
+          return
+        }
         let selectedCodexModel: string | undefined
         try {
-          selectedCodexModel = codexOpens
-            ? requestedCodexModel(rawModelId, codexModels)
-            : requestedCodexModel(body.codexModel, codexModels)
+          const rawCodexModel = codexOpens
+            ? rawModelId
+            : typeof body.codexModel === 'string'
+              ? body.codexModel
+              : undefined
+          const codexRole: RoleId = codexOpens ? 'brain' : 'participant'
+          selectedCodexModel = rawCodexModel
+            ? resolveRoleSelection(
+                codexRole,
+                { runtime: 'codex', providerId: 'codex', modelId: rawCodexModel },
+                { catalog, codexModels },
+              ).modelId
+            : undefined
         } catch (error) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
@@ -1341,11 +2494,30 @@ export function createWebServer(config: WebConfig) {
         const requestedCodexEffort =
           rawCodexEffort && CODEX_EFFORTS.has(rawCodexEffort) ? rawCodexEffort : undefined
         let selection: TurnSelection
+        let kiroBrainSelection: { modelId: string; label: string } | undefined
+        let antigravityBrainSelection: { modelId: string; label: string } | undefined
         try {
-          if (codexOpens || (rawProviderId === 'primary' && !rawModelId)) {
+          if (codexOpens || kiroOpens || antigravityOpens || (rawProviderId === 'primary' && !rawModelId)) {
+            if (kiroOpens) {
+              const option = resolveRoleSelection(
+                'brain',
+                { runtime: 'kiro', providerId: 'kiro', modelId: rawModelId },
+                { catalog, codexModels },
+              )
+              kiroBrainSelection = { modelId: option.modelId, label: option.label }
+            }
+            if (antigravityOpens) {
+              const option = resolveRoleSelection(
+                'brain',
+                { runtime: 'antigravity', providerId: 'antigravity', modelId: rawModelId },
+                { catalog, codexModels },
+              )
+              antigravityBrainSelection = { modelId: option.modelId, label: option.label }
+            }
             // The Codex opening still needs a Claude leg: it is the side that
-            // answers, and it falls to the profile default rather than to a
-            // model the user never picked for that role.
+            // answers, and a Kiro opening also keeps the existing Claude leg as
+            // the durable technical projection. Neither runtime replaces the
+            // Claude session schema just by opening an ephemeral debate.
             selection = {
               providerId: 'primary',
               ...(config.model ? { modelId: config.model } : {}),
@@ -1353,25 +2525,43 @@ export function createWebServer(config: WebConfig) {
               providerLabel: providerProfiles.primary.label,
             }
           } else {
-            const option = resolveProviderModelSelection(catalog, {
-              providerId: rawProviderId,
-              modelId: rawModelId,
-            })
+            const option = resolveRoleSelection(
+              'brain',
+              {
+                runtime: runtimeForProviderId(rawProviderId) ?? 'claude',
+                providerId: rawProviderId,
+                modelId: rawModelId,
+              },
+              { catalog, codexModels },
+            )
+            const providerId = claudeProviderId(option.providerId)
             selection = {
-              providerId: option.providerId,
+              providerId,
               modelId: option.modelId,
               label: option.label,
-              providerLabel: providerProfiles[option.providerId].label,
+              providerLabel: providerId === 'claude-code' ? 'Claude Code' : claudeProfileFor(providerProfiles, providerId).label,
             }
           }
         } catch (error) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
         }
-        let turnProfile = providerProfiles[selection.providerId]
+        const brainRuntime: 'claude' | 'codex' | 'kiro' | 'antigravity' = kiroOpens
+          ? 'kiro'
+          : antigravityOpens
+            ? 'antigravity'
+          : !isSlashCommand(rawPrompt) && codexOpens && codexState.available
+            ? 'codex'
+            : 'claude'
+        let turnProfile = claudeProfileFor(providerProfiles, selection.providerId)
         try {
           const statuses = await loadProviderStatuses()
-          assertProviderProfileReady(statuses[selection.providerId])
+          // Kiro's opening is an ephemeral ACP voice, so it does not need a
+          // Claude profile just to be selected. Claude respondents/reviewers
+          // are checked independently below when they are actually present.
+          if (brainRuntime !== 'kiro' && brainRuntime !== 'antigravity' && selection.providerId !== 'claude-code') {
+            assertProviderProfileReady(claudeStatusFor(statuses, selection.providerId))
+          }
         } catch (error) {
           sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
           return
@@ -1380,22 +2570,25 @@ export function createWebServer(config: WebConfig) {
         // Optional reviewers (0–2), chosen from the combined Claude/OmniRoute
         // catalog. They only run after consensus, and only when the user
         // actually picked a model: an empty list means no review at all.
-        const leader: 'claude' | 'codex' = codexOpens ? 'codex' : 'claude'
-        const brainRuntime: 'claude' | 'codex' =
-          !isSlashCommand(rawPrompt) && codexOpens && codexState.available
-            ? 'codex'
-            : 'claude'
+        const leader: 'claude' | 'codex' | 'kiro' | 'antigravity' = brainRuntime
         let fallback: DebateParticipant | undefined
         try {
           const parsed = parseFallback(body.fallback)
           if (parsed) {
-            const fallbackRuntime = parsed.providerId === 'codex' ? 'codex' : 'claude'
+            const fallbackRuntime = runtimeForProviderId(parsed.providerId) ?? 'claude'
+            const option = resolveRoleSelection(
+              'brain-fallback',
+              {
+                runtime: fallbackRuntime,
+                providerId: parsed.providerId,
+                modelId: parsed.modelId,
+              },
+              { catalog, codexModels },
+            )
             if (fallbackRuntime !== brainRuntime) {
               throw new Error('O fallback precisa usar o mesmo runtime do cérebro.')
             }
             if (fallbackRuntime === 'codex') {
-              const model = requestedCodexModel(parsed.modelId, codexModels)
-              if (!model) throw new Error('Modelo de fallback do Codex inválido.')
               if (parsed.effort && !CODEX_EFFORTS.has(parsed.effort)) {
                 throw new Error('Esforço de fallback do Codex inválido.')
               }
@@ -1403,19 +2596,19 @@ export function createWebServer(config: WebConfig) {
                 runtime: 'codex',
                 providerId: 'codex',
                 seat: 0,
-                modelId: model,
+                modelId: option.modelId,
                 ...(parsed.effort ? { effort: parsed.effort } : {}),
                 access: 'repo',
-                label: codexModels.find(entry => entry.id === model)?.displayName ?? model,
+                label: option.label,
               }
             } else {
-              const option = resolveProviderModelSelection(catalog, parsed)
+              const providerId = claudeProviderId(option.providerId)
               if (parsed.effort && !isEffortLevel(parsed.effort)) {
                 throw new Error('Esforço de fallback Claude inválido.')
               }
               fallback = {
                 runtime: 'claude',
-                providerId: option.providerId,
+                providerId,
                 seat: 0,
                 modelId: option.modelId,
                 ...(parsed.effort ? { effort: parsed.effort } : {}),
@@ -1438,21 +2631,84 @@ export function createWebServer(config: WebConfig) {
             // the runtime has no name for is dropped here, so the seat falls to
             // the turn's level rather than carrying a word its API would reject.
             if (parsed.providerId === 'codex') {
-              const model = requestedCodexModel(parsed.modelId, codexModels)
+              const option = resolveRoleSelection(
+                'participant',
+                { runtime: 'codex', providerId: 'codex', modelId: parsed.modelId },
+                { catalog, codexModels },
+              )
               respondents.push({
                 runtime: 'codex',
                 providerId: 'codex',
                 seat,
-                ...(model ? { modelId: model } : {}),
+                modelId: option.modelId,
                 ...(parsed.effort && CODEX_EFFORTS.has(parsed.effort)
                   ? { effort: parsed.effort }
                   : {}),
                 access: parsed.access,
-                label: codexModels.find(entry => entry.id === model)?.displayName ?? 'Codex',
+                label: option.label,
               })
               continue
             }
-            const option = resolveProviderModelSelection(catalog, parsed)
+            if (parsed.providerId === 'kiro') {
+              if (mode !== 'chat' && mode !== 'consensus') {
+                throw new Error('Participantes Kiro estão disponíveis somente como respondentes no Chat ou no Consenso.')
+              }
+              if (parsed.access === 'repo-read' && mode !== 'consensus') {
+                throw new Error('Participantes Kiro com repo-read estão disponíveis somente no Consenso nesta fase.')
+              }
+              if (parsed.access === 'repo') {
+                throw new Error('Participantes Kiro entram como leitura de opinião; use repo-read no Consenso para leitura do repositório.')
+              }
+              if (parsed.access !== 'opinion' && parsed.access !== 'repo-read') {
+                throw new Error('Acesso Kiro inválido para esta fase.')
+              }
+              const option = resolveRoleSelection(
+                'participant',
+                { runtime: 'kiro', providerId: 'kiro', modelId: parsed.modelId },
+                { catalog, codexModels },
+              )
+              respondents.push({
+                runtime: 'kiro',
+                providerId: 'kiro',
+                seat,
+                modelId: option.modelId,
+                ...(isEffortLevel(parsed.effort) ? { effort: parsed.effort } : {}),
+                access: parsed.access,
+                label: option.label,
+              })
+              continue
+            }
+            if (parsed.providerId === 'antigravity') {
+              if (parsed.access !== 'opinion' && parsed.access !== 'repo') {
+                throw new Error('Acesso Antigravity inválido para esta fase.')
+              }
+              if (parsed.access === 'repo') {
+                throw new Error('Participantes Antigravity aceitam somente opinião nesta fase.')
+              }
+              const option = resolveRoleSelection(
+                'participant',
+                { runtime: 'antigravity', providerId: 'antigravity', modelId: parsed.modelId },
+                { catalog, codexModels },
+              )
+              respondents.push({
+                runtime: 'antigravity',
+                providerId: 'antigravity',
+                seat,
+                modelId: option.modelId,
+                access: 'opinion',
+                label: option.label,
+              })
+              continue
+            }
+            const option = resolveRoleSelection(
+              'participant',
+              {
+                runtime: runtimeForProviderId(parsed.providerId) ?? 'claude',
+                providerId: parsed.providerId,
+                modelId: parsed.modelId,
+              },
+              { catalog, codexModels },
+            )
             respondents.push({
               runtime: 'claude',
               seat,
@@ -1467,6 +2723,12 @@ export function createWebServer(config: WebConfig) {
           sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) })
           return
         }
+        if ((kiroOpens || antigravityOpens) && mode === 'consensus' && !codexState.available && respondents.length === 0) {
+          sendJson(response, 400, {
+            error: `O cérebro ${brainRuntime === 'kiro' ? 'Kiro' : 'Antigravity'} precisa de ao menos um participante quando o Codex está indisponível.`,
+          })
+          return
+        }
         // Distinct from the debate participants above, and read from its own
         // field. The composer no longer offers these — those two slots became
         // participants — but the stage stays reachable, so nothing that already
@@ -1479,12 +2741,35 @@ export function createWebServer(config: WebConfig) {
         }> = []
         try {
           for (const parsed of parseReviewers(body.reviewers)) {
-            const option = resolveProviderModelSelection(catalog, parsed)
+            let option
+            try {
+              option = resolveRoleSelection(
+                'reviewer',
+                {
+                  runtime: runtimeForProviderId(parsed.providerId) ?? 'claude',
+                  providerId: parsed.providerId,
+                  modelId: parsed.modelId,
+                },
+                { catalog, codexModels },
+              )
+            } catch (error) {
+              // This legacy field has always executed Claude profiles only;
+              // keep its unsupported Codex error stable while still routing
+              // every role decision through the matrix.
+              if (parsed.providerId === 'codex') {
+                throw new Error(`Provedor desconhecido: ${parsed.providerId}.`)
+              }
+              throw error
+            }
+            if (option.runtime !== 'claude') {
+              throw new Error(`Provedor desconhecido: ${parsed.providerId}.`)
+            }
+            const providerId = claudeProviderId(option.providerId)
             reviewers.push({
-              providerId: option.providerId,
+              providerId,
               modelId: option.modelId,
               label: option.label,
-              providerLabel: providerProfiles[option.providerId].label,
+              providerLabel: providerId === 'claude-code' ? 'Claude Code' : claudeProfileFor(providerProfiles, providerId).label,
             })
           }
         } catch (error) {
@@ -1492,24 +2777,86 @@ export function createWebServer(config: WebConfig) {
           return
         }
         // Who reviews the implementation once it exists, as opposed to the
-        // reviewers above, who review the plan before it does. A Codex model:
-        // it is the runtime that reaches the working tree read-only, so it can
-        // run `git diff` and the plan's own proof. Absent means no review.
-        let implementationReviewer: { modelId: string; label: string; effort?: string } | undefined
-        try {
-          const reviewerModel = requestedCodexModel(body.implementationReviewer, codexModels)
-          if (reviewerModel) {
-            implementationReviewer = {
-              modelId: reviewerModel,
-              label: codexModels.find(entry => entry.id === reviewerModel)?.displayName ?? reviewerModel,
+        // reviewers above, who review the plan before it does. Claude, Codex,
+        // Kiro and Antigravity all review the working tree read-only; the ACP
+        // runtimes use their own repo-read policy. Absent means no review.
+        let implementationReviewer:
+          | {
+              runtime: 'claude' | 'codex' | 'kiro' | 'antigravity'
+              providerId: string
+              modelId: string
+              label: string
+              effort?: string
             }
-            // O nível do revisor só é aceito se o modelo escolhido o declarar:
-            // um seletor que ofereceu outro modelo não pode ditar o nível aqui.
-            const reviewerEfforts =
-              codexModels.find(entry => entry.id === reviewerModel)?.supportedEfforts ?? []
-            const requestedReviewerEffort = body.implementationReviewerEffort
-            if (typeof requestedReviewerEffort === 'string' && reviewerEfforts.includes(requestedReviewerEffort)) {
-              implementationReviewer.effort = requestedReviewerEffort
+          | undefined
+        try {
+          const parsedReviewer = parseImplementationReviewer(
+            body.implementationReviewer,
+            body.implementationReviewerEffort,
+          )
+          if (parsedReviewer) {
+            if (parsedReviewer.providerId === 'kiro') {
+              const option = resolveRoleSelection(
+                'reviewer',
+                { runtime: 'kiro', providerId: 'kiro', modelId: parsedReviewer.modelId },
+                { catalog, codexModels },
+              )
+              implementationReviewer = {
+                runtime: 'kiro',
+                providerId: 'kiro',
+                modelId: option.modelId,
+                label: option.label,
+              }
+            } else if (parsedReviewer.providerId === 'codex') {
+              const option = resolveRoleSelection(
+                'reviewer',
+                { runtime: 'codex', providerId: 'codex', modelId: parsedReviewer.modelId },
+                { catalog, codexModels },
+              )
+              const requestedReviewerEffort = parsedReviewer.effort
+              implementationReviewer = {
+                runtime: 'codex',
+                providerId: 'codex',
+                modelId: option.modelId,
+                label: option.label,
+                ...(typeof requestedReviewerEffort === 'string' &&
+                option.supportedEfforts?.includes(requestedReviewerEffort)
+                  ? { effort: requestedReviewerEffort }
+                  : {}),
+              }
+            } else if (parsedReviewer.providerId === 'antigravity') {
+              const option = resolveRoleSelection(
+                'reviewer',
+                { runtime: 'antigravity', providerId: 'antigravity', modelId: parsedReviewer.modelId },
+                { catalog, codexModels },
+              )
+              implementationReviewer = {
+                runtime: 'antigravity',
+                providerId: 'antigravity',
+                modelId: option.modelId,
+                label: option.label,
+              }
+            } else {
+              const option = resolveRoleSelection(
+                'reviewer',
+                {
+                  runtime: runtimeForProviderId(parsedReviewer.providerId) ?? 'claude',
+                  providerId: parsedReviewer.providerId,
+                  modelId: parsedReviewer.modelId,
+                },
+                { catalog, codexModels },
+              )
+              const providerId = claudeProviderId(option.providerId)
+              const requestedReviewerEffort = parsedReviewer.effort
+              implementationReviewer = {
+                runtime: 'claude',
+                providerId,
+                modelId: option.modelId,
+                label: option.label,
+                ...(typeof requestedReviewerEffort === 'string' && isEffortLevel(requestedReviewerEffort)
+                  ? { effort: requestedReviewerEffort }
+                  : {}),
+              }
             }
           }
         } catch (error) {
@@ -1519,7 +2866,7 @@ export function createWebServer(config: WebConfig) {
         try {
           const statuses = await loadProviderStatuses()
           for (const reviewer of reviewers) {
-            assertProviderProfileReady(statuses[reviewer.providerId])
+            if (reviewer.providerId !== 'claude-code') assertProviderProfileReady(claudeStatusFor(statuses, reviewer.providerId))
           }
         } catch (error) {
           sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
@@ -1529,11 +2876,14 @@ export function createWebServer(config: WebConfig) {
           const statuses = await loadProviderStatuses()
           for (const respondent of respondents) {
             if (respondent.runtime === 'claude') {
-              assertProviderProfileReady(statuses[respondent.providerId as ProviderId])
+              if (respondent.providerId !== 'claude-code') assertProviderProfileReady(claudeStatusFor(statuses, respondent.providerId as ProviderId))
             }
           }
           if (fallback?.runtime === 'claude') {
-            assertProviderProfileReady(statuses[fallback.providerId as ProviderId])
+            if (fallback.providerId !== 'claude-code') assertProviderProfileReady(claudeStatusFor(statuses, fallback.providerId as ProviderId))
+          }
+          if (implementationReviewer?.runtime === 'claude') {
+            if (implementationReviewer.providerId !== 'claude-code') assertProviderProfileReady(claudeStatusFor(statuses, implementationReviewer.providerId as ProviderId))
           }
         } catch (error) {
           sendJson(response, 409, { error: error instanceof Error ? error.message : String(error) })
@@ -1546,6 +2896,121 @@ export function createWebServer(config: WebConfig) {
         const turnId = randomUUID()
         const turnStartedAt = Date.now()
         const taskUsage = new TaskUsageAccumulator()
+        // A CLI adapter is request-scoped because its action executor and
+        // abort signal are request-scoped. Only the official Claude session id
+        // crosses requests, through the persistent translation cache.
+        const claudeCliAdapters = new Map<string, ClaudeCodeCliAdapterPort>()
+        const claudeCliTelemetry = new Map<string, ClaudeCliTelemetryBucket>()
+        const claudeCliSessionAliases = new Map<string, string>()
+        const claudeCliSessionAlias = (sessionId: string): string => {
+          const existing = claudeCliSessionAliases.get(sessionId)
+          if (existing) return existing
+          const alias = `session-${claudeCliSessionAliases.size + 1}`
+          claudeCliSessionAliases.set(sessionId, alias)
+          return alias
+        }
+        const recordClaudeCliTelemetry = (
+          role: string,
+          model: string,
+          effort: string,
+          result: ClaudeCodeCliAdapterRunResult,
+        ): void => {
+          const existing = claudeCliTelemetry.get(role)
+          const bucket = existing ?? {
+            role,
+            models: new Set<string>(),
+            efforts: new Set<string>(),
+            sessionIds: new Set<string>(),
+            calls: 0,
+            newSessions: 0,
+            resumes: 0,
+            resumeFallbacks: 0,
+            processes: 0,
+            modelTurns: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reportedCostUsd: 0,
+            durationMs: 0,
+            actionCount: 0,
+            promptBytes: 0,
+            contextBytes: 0,
+          }
+          claudeCliTelemetry.set(role, bucket)
+          bucket.models.add(model)
+          bucket.efforts.add(effort)
+          if (result.sessionId) bucket.sessionIds.add(claudeCliSessionAlias(result.sessionId))
+          bucket.calls += 1
+          bucket.newSessions += result.newSessions
+          bucket.resumes += result.resumes
+          bucket.resumeFallbacks += result.resumeFallbacks
+          bucket.processes += result.processCount
+          bucket.modelTurns += result.modelTurns
+          bucket.inputTokens = addClaudeCliTelemetryMetric(bucket.inputTokens, result.usage.inputTokens)
+          bucket.outputTokens = addClaudeCliTelemetryMetric(bucket.outputTokens, result.usage.outputTokens)
+          bucket.cacheReadTokens = addClaudeCliTelemetryMetric(bucket.cacheReadTokens, result.usage.cacheReadTokens)
+          bucket.cacheWriteTokens = addClaudeCliTelemetryMetric(bucket.cacheWriteTokens, result.usage.cacheWriteTokens)
+          bucket.reportedCostUsd = addClaudeCliTelemetryMetric(bucket.reportedCostUsd, result.reportedCostUsd)
+          bucket.durationMs += result.durationMs
+          bucket.actionCount += result.actionCount
+          bucket.promptBytes += result.promptBytesByTurn.reduce((sum, value) => sum + value, 0)
+          bucket.contextBytes += result.contextBytesByTurn.reduce((sum, value) => sum + value, 0)
+        }
+        let claudeCliTelemetryReported = false
+        const reportClaudeCliTelemetry = async (): Promise<void> => {
+          if (claudeCliTelemetryReported || claudeCliTelemetry.size === 0) return
+          claudeCliTelemetryReported = true
+          const buckets = [...claudeCliTelemetry.values()].sort((left, right) => left.role.localeCompare(right.role))
+          const roles = buckets.map(bucket => ({
+            role: bucket.role,
+            models: [...bucket.models].sort(),
+            efforts: [...bucket.efforts].sort(),
+            sessionIds: [...bucket.sessionIds].sort(),
+            calls: bucket.calls,
+            newSessions: bucket.newSessions,
+            resumes: bucket.resumes,
+            resumeFallbacks: bucket.resumeFallbacks,
+            processes: bucket.processes,
+            modelTurns: bucket.modelTurns,
+            inputTokens: bucket.inputTokens,
+            outputTokens: bucket.outputTokens,
+            cacheReadTokens: bucket.cacheReadTokens,
+            cacheWriteTokens: bucket.cacheWriteTokens,
+            reportedCostUsd: bucket.reportedCostUsd,
+            durationMs: bucket.durationMs,
+            actionCount: bucket.actionCount,
+            promptBytes: bucket.promptBytes,
+            contextBytes: bucket.contextBytes,
+          }))
+          const event = {
+            type: 'claude_cli_usage_summary',
+            scope: 'turn',
+            conversationId: active.record.conversationId,
+            turnId,
+            roles,
+            total: {
+              calls: buckets.reduce((sum, bucket) => sum + bucket.calls, 0),
+              newSessions: buckets.reduce((sum, bucket) => sum + bucket.newSessions, 0),
+              resumes: buckets.reduce((sum, bucket) => sum + bucket.resumes, 0),
+              resumeFallbacks: buckets.reduce((sum, bucket) => sum + bucket.resumeFallbacks, 0),
+              processes: buckets.reduce((sum, bucket) => sum + bucket.processes, 0),
+              modelTurns: buckets.reduce((sum, bucket) => sum + bucket.modelTurns, 0),
+              inputTokens: sumClaudeCliTelemetryMetric(buckets, 'inputTokens'),
+              outputTokens: sumClaudeCliTelemetryMetric(buckets, 'outputTokens'),
+              cacheReadTokens: sumClaudeCliTelemetryMetric(buckets, 'cacheReadTokens'),
+              cacheWriteTokens: sumClaudeCliTelemetryMetric(buckets, 'cacheWriteTokens'),
+              reportedCostUsd: sumClaudeCliTelemetryMetric(buckets, 'reportedCostUsd'),
+              durationMs: buckets.reduce((sum, bucket) => sum + bucket.durationMs, 0),
+              actionCount: buckets.reduce((sum, bucket) => sum + bucket.actionCount, 0),
+              promptBytes: buckets.reduce((sum, bucket) => sum + bucket.promptBytes, 0),
+              contextBytes: buckets.reduce((sum, bucket) => sum + bucket.contextBytes, 0),
+            },
+          }
+          emit(event)
+          await appendHistory(event, JSON.stringify(event)).catch(() => undefined)
+        }
+        activeInteractionTelemetry = { turnId, emitted: 0, resolved: 0, expired: 0 }
         let taskOutcome = defaultTaskOutcome(mode)
         busy = true
         activeAbort = new AbortController()
@@ -1569,22 +3034,30 @@ export function createWebServer(config: WebConfig) {
           }
           response.write(`${JSON.stringify(event)}\n`)
         }
+        const shouldTranslate =
+          typeof body.translate === 'boolean'
+            ? body.translate
+            : typeof body.translateInput === 'boolean'
+              ? body.translateInput
+              : false
         const translator = new Translator(config.translateFetch ?? fetch, config.translate)
-        translator.setFailureHandler(failure => {
-          const warningEvent = {
-            type: 'translation_warning',
-            message: failure.message,
-          }
-          emit(warningEvent)
-          // O aviso faz parte do que o leitor viu; sem ele o recarregamento
-          // mostra uma conversa limpa onde houve um problema de tradução.
-          void appendHistory(warningEvent).catch(() => undefined)
-        })
+        if (shouldTranslate) {
+          translator.setFailureHandler(failure => {
+            const warningEvent = {
+              type: 'translation_warning',
+              message: failure.message,
+            }
+            emit(warningEvent)
+            // O aviso faz parte do que o leitor viu; sem ele o recarregamento
+            // mostra uma conversa limpa onde houve um problema de tradução.
+            void appendHistory(warningEvent).catch(() => undefined)
+          })
+        }
         let requestedModel = selection.modelId
         let requestedModelLabel = selection.label
 
         const promptToTranslate = rawPrompt || 'Analise os arquivos anexados.'
-        const prompt = await translateUserInput(translator, promptToTranslate)
+        const prompt = await translateUserInput(translator, promptToTranslate, shouldTranslate)
 
         const active = await ensureConversation()
         const taskFinalizer = new TaskTelemetryFinalizer(store, event => emit(event))
@@ -1607,7 +3080,7 @@ export function createWebServer(config: WebConfig) {
               providerId: previousProviderId,
               ...(active.record.activeModelId ? { modelId: active.record.activeModelId } : {}),
               label: active.record.activeModelId ?? activeModel,
-              providerLabel: providerProfiles[previousProviderId].label,
+              providerLabel: previousProviderId === 'claude-code' ? 'Claude Code' : claudeProfileFor(providerProfiles, previousProviderId).label,
             }
           : selection
         let switchingProvider =
@@ -1663,7 +3136,7 @@ export function createWebServer(config: WebConfig) {
           ? transferTo
           : previousProviderId
             ? {
-                providerLabel: providerProfiles[previousProviderId].label,
+                providerLabel: previousProviderId === 'claude-code' ? 'Claude Code' : claudeProfileFor(providerProfiles, previousProviderId).label,
                 modelLabel: active.record.activeModelId ?? activeModel,
               }
             : { providerLabel: providerProfiles.primary.label, modelLabel: activeModel }
@@ -1698,7 +3171,9 @@ export function createWebServer(config: WebConfig) {
         // A debate round runs on a profile and model of its own, so the turn's
         // selection names the wrong one: measured live, a participant on the
         // gateway died and the failure was published as `primary/sonnet`.
-        let failingRound: { providerId: ProviderId; modelId?: string } | undefined
+        // This diagnostic also names non-Claude runtimes (Kiro/Antigravity),
+        // so it is intentionally wider than the Claude profile ProviderId.
+        let failingRound: { providerId: string; modelId?: string } | undefined
         const toolInputs = new Map<string, { name: string; input: unknown }>()
         const summarizedToolUses = new Set<string>()
         // One user message is several technical sessions. Ephemeral ones leave
@@ -1734,18 +3209,564 @@ export function createWebServer(config: WebConfig) {
         }
 
         try {
+          const promptTextForClaudeCode = async (
+            value: string | AsyncIterable<SDKUserMessage>,
+          ): Promise<string> => {
+            if (typeof value === 'string') return value
+            const parts: string[] = []
+            for await (const message of value) {
+              const content = (message.message as { content?: unknown }).content
+              if (typeof content === 'string') {
+                parts.push(content)
+                continue
+              }
+              if (!Array.isArray(content)) continue
+              for (const block of content) {
+                if (!block || typeof block !== 'object' || Array.isArray(block)) continue
+                const text = (block as { text?: unknown }).text
+                if (typeof text === 'string') parts.push(text)
+              }
+            }
+            return parts.join('\n')
+          }
+
+          const cliHistoryBeforeCurrent = (): ClaudeCliHistoryMessage[] => {
+            const history: ClaudeCliHistoryMessage[] = []
+            for (const event of active.events) {
+              if (event.seq >= currentUserSeq || !event.text?.trim()) continue
+              const eventType = typeof event.payload.type === 'string' ? event.payload.type : ''
+              if (eventType === 'user') history.push({ role: 'user', content: event.text })
+              else if (eventType === 'assistant' || eventType === 'message' || eventType === 'codex_message') {
+                history.push({ role: 'assistant', content: event.text })
+              }
+            }
+            return history
+          }
+
+          const runClaudeCodeCliRound = async (
+            roundPrompt: string | AsyncIterable<SDKUserMessage>,
+            roundPolicy?: ClaudeConsensusPolicy,
+            roundOverrides?: {
+              providerId?: ProviderId
+              modelId?: string
+              limits?: RoundLimits
+              effort?: EffortLevel
+              speakerLabel?: string
+              sessionKey?: string
+            },
+          ): Promise<string> => {
+            const roundProviderId = roundOverrides?.providerId ?? selection.providerId
+            if (roundProviderId !== 'claude-code') {
+              throw new Error('A execução CLI do Claude Code recebeu um provedor diferente de Claude Code.')
+            }
+            const roundModelId = roundOverrides?.modelId ?? requestedModel
+            if (!roundModelId) throw new Error('O Claude Code CLI precisa de um modelo selecionado.')
+            const roundEffort = resolveEffort(roundOverrides?.effort ?? requestedEffort, roundPolicy?.effort)
+            const ephemeral = roundPolicy?.ephemeral === true
+            const roundLabel = roundPolicy
+              ? roundPolicy.label === 'réplica'
+                ? `réplica ${(rebuttalIndex += 1)}`
+                : roundPolicy.label
+              : plainRoundLabel
+            const participantSessionKey = roundOverrides?.sessionKey ?? roundPolicy?.sessionKey
+            const roundOrigin: 'brain' | 'participant' | 'debate' = participantSessionKey
+              ? 'participant'
+              : roundPolicy?.label === 'réplica' || roundPolicy?.label === 'preparação'
+                ? 'debate'
+                : 'brain'
+            const roundSpeakerLabel =
+              roundOverrides?.speakerLabel ??
+              (roundOrigin === 'participant'
+                ? (roundModelId ?? 'Claude Code')
+                : (requestedModelLabel ?? roundModelId ?? 'Claude Code'))
+            const implementer = roundLabel === 'implementação'
+            const reviewer = /^revisor(?:\s|$)/iu.test(roundLabel)
+            const roleScope = implementer
+              ? 'implementer'
+              : reviewer
+                ? `reviewer:${roundLabel}`
+                : participantSessionKey
+                  ? `participant:${participantSessionKey}`
+                  : `brain:${mode}`
+            const cliSessionKey = `${roleScope}|${roundModelId}|${roundEffort}`
+            const repoRead = roundPolicy?.tools.includes('Read') === true
+            const actionMode = reviewer
+              ? 'review' as const
+              : requestedPermissionMode === 'auto'
+                ? 'auto' as const
+                : 'manual' as const
+            const allowedKinds: readonly PlatformActionKind[] | undefined = reviewer
+              ? ['read_file', 'run_command']
+              : !implementer && repoRead
+                ? ['read_file']
+                : undefined
+            const canUsePlatformActions = implementer || reviewer || repoRead
+            const rolePrompt = implementer
+              ? 'Atue como implementador. O subprocesso não possui ferramentas: proponha read_file, write_file e run_command conforme necessário; nunca diga que uma alteração ocorreu sem o resultado da plataforma.'
+              : reviewer
+                ? 'Atue como revisor read-only. Use somente read_file e run_command para verificar o workspace; nunca proponha write_file.'
+                : repoRead
+                  ? 'Você pode solicitar leitura por read_file; não modifique arquivos nesta etapa.'
+                  : 'Responda sem solicitar ações da plataforma nesta etapa.'
+            const systemPrompt = [
+              roundPolicy?.systemPrompt ?? PORTUGUESE_RESPONSE_INSTRUCTIONS,
+              rolePrompt,
+            ].join('\n\n')
+            const actionExecutor = canUsePlatformActions
+              ? new PlatformActionExecutor({
+                  workspaceRoot: config.cwd,
+                  mode: actionMode,
+                  ...(allowedKinds ? { allowedKinds } : {}),
+                  decisionTimeoutMs: claudeCodePermissionTimeoutMs,
+                  decide: async (request: PlatformActionRequest, signal?: AbortSignal): Promise<PlatformActionDecision> => {
+                    const reply = await waitForInteraction(
+                      {
+                        type: 'interaction',
+                        kind: 'permission',
+                        toolName: `Claude Code: ${request.action.kind}`,
+                        details: request.details,
+                        diff: undefined,
+                        canSession: false,
+                        canPersist: false,
+                      },
+                      emit,
+                      { timeoutMs: claudeCodePermissionTimeoutMs, signal: signal ?? turnAbort.signal },
+                    )
+                    if (reply.choice === 'once' || reply.choice === 'approve' || reply.choice === 'session' || reply.choice === 'always') return 'allow'
+                    if (/cancelad/i.test(reply.reason ?? '')) return 'cancel'
+                    return 'deny'
+                  },
+                  onDenied: async denial => {
+                    const activity: StreamEvent = {
+                      type: 'activity',
+                      toolName: 'Claude Code: ação negada',
+                      details: denial.reason,
+                      lifecycle: 'completed',
+                      origin: roundOrigin,
+                      speakerRuntime: 'claude',
+                    }
+                    emit(activity)
+                    await appendHistory(activity, `Claude Code: ação negada: ${denial.reason}`).catch(() => undefined)
+                  },
+                })
+              : undefined
+            const limits = roundLimits(roundOverrides?.limits ?? roundPolicy)
+            let adapter = claudeCliAdapters.get(cliSessionKey)
+            if (!adapter) {
+              const persistedSessionId = await readClaudeCliSession(
+                translationCache,
+                active.record.conversationId,
+                cliSessionKey,
+              )
+              adapter = createClaudeCodeCliAdapter({
+                cwd: config.cwd,
+                model: roundModelId,
+                effort: roundEffort,
+                systemPrompt,
+                mode: implementer ? 'implementer' : reviewer ? 'reviewer' : 'chat',
+                sessionMode: 'resume',
+                ...(persistedSessionId ? { initialSessionId: persistedSessionId } : {}),
+                ...(actionExecutor ? { actionExecutor } : {}),
+              })
+              claudeCliAdapters.set(cliSessionKey, adapter)
+            }
+            failingRound = { providerId: roundProviderId, modelId: roundModelId }
+            // The CLI session is a projection scoped to this conversation and
+            // logical role. It is never shared with another role or provider.
+            targetLeg = undefined
+            legSessionId = undefined
+            emit({
+              type: 'metadata',
+              model: roundModelId,
+              permissionMode: requestedPermissionMode,
+              commands,
+              models,
+              cwd: config.cwd,
+              ...(claudeCodeState.version ? { claudeVersion: claudeCodeState.version } : {}),
+              transport: 'claude-cli',
+              sessionPersistence: 'resume',
+              role: roleScope,
+            })
+            const cliEvent = (event: ClaudeCodeCliAdapterEvent): void => {
+              if (event.type === 'claude_delta') {
+                if (ephemeral) return
+                emit({
+                  ...claudeDeltaEvent(event.delta),
+                  origin: roundOrigin,
+                  speakerLabel: roundSpeakerLabel,
+                  speakerRuntime: 'claude',
+                  ...(roundPolicy?.label && roundOrigin === 'debate' ? { round: roundLabel } : {}),
+                })
+                return
+              }
+              if (event.type === 'action_proposed') {
+                const activity: StreamEvent = {
+                  type: 'activity',
+                  toolName: `Claude Code: ${event.action.kind}`,
+                  details: JSON.stringify(event.action),
+                  lifecycle: 'started',
+                  origin: roundOrigin,
+                  speakerRuntime: 'claude',
+                }
+                emit(activity)
+                return
+              }
+              if (event.type === 'action_result') {
+                if (event.ok && event.action.kind === 'write_file') writesObserved += 1
+                const activity: StreamEvent = {
+                  type: 'activity',
+                  toolName: `Claude Code: ${event.action.kind}`,
+                  details: event.summary,
+                  lifecycle: 'completed',
+                  origin: roundOrigin,
+                  speakerRuntime: 'claude',
+                }
+                emit(activity)
+                return
+              }
+              if (event.type === 'context') {
+                emit({
+                  type: 'cli_context',
+                  turn: event.turn,
+                  promptBytes: event.promptBytes,
+                  contextBytes: event.contextBytes,
+                  origin: roundOrigin,
+                })
+                return
+              }
+              emit({
+                type: 'cli_usage',
+                stopReason: event.stopReason,
+                usage: event.usage,
+                origin: roundOrigin,
+              })
+            }
+            try {
+              const promptText = await promptTextForClaudeCode(roundPrompt)
+              const cliPrompt = !implementer && handoffPrefix && promptText.startsWith(handoffPrefix)
+                ? promptText.slice(handoffPrefix.length).trimStart()
+                : promptText
+              const result = await adapter.run({
+                prompt: cliPrompt,
+                history: cliHistoryBeforeCurrent(),
+                signal: turnAbort.signal,
+                onEvent: cliEvent,
+              })
+              if (result.sessionId) {
+                await writeClaudeCliSession(
+                  translationCache,
+                  active.record.conversationId,
+                  cliSessionKey,
+                  result.sessionId,
+                )
+              }
+              recordClaudeCliTelemetry(roleScope, roundModelId, roundEffort, result)
+              if (result.resumeFallbackReason) {
+                const fallbackEvent = {
+                  type: 'claude_cli_resume_fallback',
+                  role: roleScope,
+                  reason: redactSecrets(result.resumeFallbackReason),
+                }
+                emit(fallbackEvent)
+                await appendHistory(fallbackEvent, JSON.stringify(fallbackEvent)).catch(() => undefined)
+              }
+              const numeric = (value: number | 'NOT EXPOSED'): number => typeof value === 'number' ? value : 0
+              const round: RoundUsage = {
+                label: roundLabel,
+                priced: false,
+                limitUsd: limits.maxBudgetUsd,
+                inputTokens: numeric(result.usage.inputTokens),
+                cacheWriteTokens: numeric(result.usage.cacheWriteTokens),
+                cacheReadTokens: numeric(result.usage.cacheReadTokens),
+                outputTokens: numeric(result.usage.outputTokens),
+                contextTokens: numeric(result.usage.inputTokens) + numeric(result.usage.cacheReadTokens) + numeric(result.usage.cacheWriteTokens),
+              }
+              taskUsage.recordClaude(round)
+              turnRounds.push(round)
+              const usageEvent = {
+                type: 'usage',
+                scope: 'round',
+                providerId: 'claude-code',
+                transport: 'claude-cli',
+                ...round,
+                usage: result.usage,
+                processCount: result.processCount,
+                actionCount: result.actionCount,
+                model: roundModelId,
+                effort: roundEffort,
+                role: roleScope,
+                sessionActions: result.sessionActions,
+                newSessions: result.newSessions,
+                resumes: result.resumes,
+                resumeFallbacks: result.resumeFallbacks,
+                ...(result.sessionId ? { sessionId: claudeCliSessionAlias(result.sessionId) } : {}),
+                ...(result.reportedCostUsd === undefined ? {} : { reportedCostUsd: result.reportedCostUsd }),
+                durationMs: result.durationMs,
+                promptBytesByTurn: result.promptBytesByTurn,
+                contextBytesByTurn: result.contextBytesByTurn,
+                text: formatRoundUsage(round),
+              }
+              emit(usageEvent)
+              await appendHistory(usageEvent, usageEvent.text).catch(() => undefined)
+
+              if (!transferSettled && result.text.trim()) {
+                transferSettled = true
+                const notice = {
+                  type: 'provider_transfer',
+                  text: transferNoticeText(transferSource, selection),
+                }
+                emit(notice)
+                await appendHistory(notice, String(notice.text))
+              }
+              const shown = extractConsensus(result.text).text
+              if (shown) {
+                const message: StreamEvent = {
+                  type: 'message',
+                  role: 'assistant',
+                  text: shown,
+                  html: markdown.render(shown),
+                  model: roundModelId,
+                  requestedModel: roundModelId,
+                  origin: roundOrigin,
+                  speakerLabel: roundSpeakerLabel,
+                  speakerRuntime: 'claude',
+                  ...(roundPolicy?.label && roundOrigin === 'debate' ? { round: roundLabel } : {}),
+                  timestamp: Date.now(),
+                }
+                emit(message)
+                await appendHistory(message, shown)
+              }
+              return result.text.trim()
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              if (!turnAbort.signal.aborted && !/cancelad/i.test(message)) {
+                await clearClaudeCliSession(translationCache, active.record.conversationId, cliSessionKey).catch(() => undefined)
+              }
+              throw error
+            }
+          }
+
+          /**
+           * Claude Code ACP remains an explicit compatibility/fallback seam.
+           * Production dispatch uses the persistent-session official Claude CLI path
+           * above; this branch preserves the frozen ACP reference behavior.
+           */
+          const runClaudeCodeRound = async (
+            roundPrompt: string | AsyncIterable<SDKUserMessage>,
+            roundPolicy?: ClaudeConsensusPolicy,
+            roundOverrides?: {
+              providerId?: ProviderId
+              modelId?: string
+              limits?: RoundLimits
+              effort?: EffortLevel
+              speakerLabel?: string
+              sessionKey?: string
+            },
+          ): Promise<string> => {
+            const roundProviderId = roundOverrides?.providerId ?? selection.providerId
+            if (roundProviderId !== 'claude-code') {
+              throw new Error('A execução ACP do Claude Code recebeu um provedor diferente de Claude Code.')
+            }
+            if (useClaudeCliAdapter) return runClaudeCodeCliRound(roundPrompt, roundPolicy, roundOverrides)
+            const roundModelId = roundOverrides?.modelId ?? requestedModel
+            const roundEffort = roundOverrides?.effort ?? requestedEffort ?? roundPolicy?.effort
+            const ephemeral = roundPolicy?.ephemeral === true
+            const sessionKey = roundPolicy?.sessionKey
+            const roundLabel = roundPolicy
+              ? roundPolicy.label === 'réplica'
+                ? `réplica ${(rebuttalIndex += 1)}`
+                : roundPolicy.label
+              : plainRoundLabel
+            const roundOrigin: 'brain' | 'participant' | 'debate' = sessionKey
+              ? 'participant'
+              : roundPolicy?.label === 'réplica' || roundPolicy?.label === 'preparação'
+                ? 'debate'
+                : 'brain'
+            const roundSpeakerLabel =
+              roundOverrides?.speakerLabel ??
+              (roundOrigin === 'participant'
+                ? (roundModelId ?? 'Claude Code')
+                : (requestedModelLabel ?? roundModelId ?? 'Claude Code'))
+            const keepAdapter = !ephemeral
+            const adapterKey = `${active.record.conversationId}|${sessionKey ?? (ephemeral ? `${turnId}:${roundLabel}` : 'brain')}`
+            const persistedSessionId = sessionKey
+              ? await readClaudeConsultSession(translationCache, active.record.conversationId, sessionKey)
+              : !ephemeral
+                ? legSessionId
+                : undefined
+            const systemPrompt = roundPolicy?.harness === 'isolated'
+              ? isolatedRoundSystemPrompt(roundPolicy)
+              : PORTUGUESE_RESPONSE_INSTRUCTIONS
+            let adapter = keepAdapter ? claudeCodeAdapters.get(adapterKey) : undefined
+            let configured = keepAdapter ? claudeCodeAdapterModels.get(adapterKey) : undefined
+            let closeAfterRound = false
+
+            const replaceAdapter = async (): Promise<void> => {
+              await adapter?.close().catch(() => undefined)
+              claudeCodeAdapters.delete(adapterKey)
+              claudeCodeAdapterModels.delete(adapterKey)
+              adapter = undefined
+              configured = undefined
+            }
+            if (
+              adapter &&
+              ((roundModelId !== undefined && roundModelId !== configured?.model && typeof adapter.setModel !== 'function') ||
+                (roundEffort !== undefined && roundEffort !== configured?.effort && typeof adapter.setEffort !== 'function'))
+            ) {
+              await replaceAdapter()
+            }
+            if (!adapter) {
+              adapter = createClaudeCodeAdapter({
+                cwd: config.cwd,
+                ...(roundModelId ? { model: roundModelId } : {}),
+                ...(roundEffort ? { effort: roundEffort } : {}),
+                ...(persistedSessionId ? { sessionId: persistedSessionId } : {}),
+                systemPrompt,
+                permissionMode: requestedPermissionMode === 'auto' ? 'auto' : 'manual',
+                onPermissionRequest: resolveClaudeCodePermission,
+                onPermissionDenied: recordClaudeCodePermissionDenied,
+                onLog: message => process.stderr.write(`[Claude Code ACP] ${message}\n`),
+              })
+              closeAfterRound = !keepAdapter
+              if (keepAdapter) {
+                claudeCodeAdapters.set(adapterKey, adapter)
+                claudeCodeAdapterModels.set(adapterKey, {
+                  ...(roundModelId ? { model: roundModelId } : {}),
+                  ...(roundEffort ? { effort: roundEffort } : {}),
+                })
+                configured = claudeCodeAdapterModels.get(adapterKey)
+              }
+            } else {
+              if (roundModelId !== undefined && roundModelId !== configured?.model) {
+                await adapter.setModel?.(roundModelId)
+                configured = { ...configured, model: roundModelId }
+              }
+              if (roundEffort !== undefined && roundEffort !== configured?.effort) {
+                await adapter.setEffort?.(roundEffort)
+                configured = { ...configured, effort: roundEffort }
+              }
+              if (keepAdapter) claudeCodeAdapterModels.set(adapterKey, configured ?? {})
+            }
+
+            failingRound = { providerId: roundProviderId, modelId: roundModelId }
+            emit({
+              type: 'metadata',
+              model: roundModelId ?? roundSpeakerLabel,
+              permissionMode: requestedPermissionMode,
+              commands,
+              models,
+              cwd: config.cwd,
+              ...(claudeCodeState.version ? { claudeVersion: claudeCodeState.version } : {}),
+            })
+            try {
+              const result = await adapter.run({
+                prompt: await promptTextForClaudeCode(roundPrompt),
+                signal: turnAbort.signal,
+                onEvent: event => {
+                  if (event.type !== 'claude_delta' || ephemeral) return
+                  emit({
+                    ...claudeDeltaEvent(event.delta),
+                    origin: roundOrigin,
+                    speakerLabel: roundSpeakerLabel,
+                    speakerRuntime: 'claude',
+                    ...(roundPolicy?.label && roundOrigin === 'debate' ? { round: roundLabel } : {}),
+                  })
+                },
+              })
+              taskUsage.recordUnknown()
+
+              if (sessionKey) {
+                await writeClaudeConsultSession(
+                  translationCache,
+                  active.record.conversationId,
+                  sessionKey,
+                  result.sessionId,
+                )
+              } else if (!ephemeral) {
+                legSessionId = result.sessionId
+                sessionId = result.sessionId
+                legAbsorbedTurn = true
+                const existing = legFor(roundProviderId)
+                await saveLeg({
+                  providerId: roundProviderId,
+                  ...(roundModelId ? { modelId: roundModelId } : {}),
+                  sessionId: result.sessionId,
+                  createdAt: existing?.createdAt ?? Date.now(),
+                  lastUsedAt: Date.now(),
+                  syncedThroughSeq: existing?.syncedThroughSeq ?? 0,
+                })
+                if (!transferSettled) {
+                  transferSettled = true
+                  await store.commitTransfer({
+                    conversationId: active.record.conversationId,
+                    leg: {
+                      providerId: roundProviderId,
+                      ...(roundModelId ? { modelId: roundModelId } : {}),
+                      sessionId: result.sessionId,
+                      createdAt: existing?.createdAt ?? Date.now(),
+                      lastUsedAt: Date.now(),
+                      syncedThroughSeq: transferSyncedThroughSeq,
+                    },
+                    activeProviderId: roundProviderId,
+                    ...(roundModelId ? { activeModelId: roundModelId } : {}),
+                    events: [],
+                  })
+                  const reloaded = await store.loadConversation(active.record.conversationId)
+                  if (reloaded) {
+                    active.record = reloaded.record
+                    active.legs = reloaded.legs
+                  }
+                  const notice = {
+                    type: 'provider_transfer',
+                    text: transferNoticeText(transferSource, selection),
+                  }
+                  emit(notice)
+                  await appendHistory(notice, String(notice.text))
+                }
+              }
+
+              const shown = extractConsensus(result.text).text
+              if (shown) {
+                const message: StreamEvent = {
+                  type: 'message',
+                  role: 'assistant',
+                  text: shown,
+                  html: markdown.render(shown),
+                  model: roundModelId ?? roundSpeakerLabel,
+                  requestedModel: roundModelId,
+                  origin: roundOrigin,
+                  speakerLabel: roundSpeakerLabel,
+                  speakerRuntime: 'claude',
+                  ...(roundPolicy?.label && roundOrigin === 'debate' ? { round: roundLabel } : {}),
+                  timestamp: Date.now(),
+                }
+                emit(message)
+                await appendHistory(message, shown)
+              }
+              return result.text.trim()
+            } finally {
+              if (closeAfterRound) await adapter.close().catch(() => undefined)
+            }
+          }
+
           const runClaudeRound = async (
             roundPrompt: string | AsyncIterable<SDKUserMessage>,
             roundPolicy?: ClaudeConsensusPolicy,
             roundOverrides?: {
+              providerId?: ProviderId
               profile?: ClaudeProviderProfile
               modelId?: string
               limits?: RoundLimits
               effort?: EffortLevel
               speakerLabel?: string
+              sessionKey?: string
             },
             onToolUse?: ConsensusToolObserver,
           ): Promise<string> => {
+            const roundProviderId = roundOverrides?.providerId ?? selection.providerId
+            if (roundProviderId === 'claude-code') {
+              return runClaudeCodeRound(roundPrompt, roundPolicy, roundOverrides)
+            }
             // A reviewer is an ephemeral round against an arbitrary
             // provider/model of its own, never the active leg's: the override
             // keeps the reviewer from silently reusing the turn's selection.
@@ -1829,7 +3850,7 @@ export function createWebServer(config: WebConfig) {
                       settingSources: (roundProfile.role === 'gateway'
                         ? ['user']
                         : []) as ['user'] | [],
-                      systemPrompt: roundPolicy?.systemPrompt ?? '',
+                      systemPrompt: isolatedRoundSystemPrompt(roundPolicy),
                     }
                   : {
                       systemPrompt: {
@@ -2257,6 +4278,575 @@ export function createWebServer(config: WebConfig) {
             return roundText.trim()
           }
 
+          const resolveKiroPermission = async (
+            permission: KiroPermissionRequest,
+          ): Promise<'allow' | 'deny'> => {
+            // Kiro calls this resolver only after KiroAdapter has validated the
+            // operation, workspace paths and tool/command allowlist. Automatic
+            // mode therefore skips only the human interaction; it does not
+            // widen the adapter policy or authorize an unassessed request.
+            if (requestedPermissionMode === 'auto') return 'allow'
+
+            const response = await waitForInteraction(
+              {
+                type: 'interaction',
+                kind: 'permission',
+                toolName: permission.toolName,
+                details: permission.details,
+                diff: undefined,
+                canSession: false,
+                canPersist: false,
+              },
+              emit,
+            )
+            return response.choice === 'once'
+              || response.choice === 'session'
+              || response.choice === 'always'
+              || response.choice === 'approve'
+              ? 'allow'
+              : 'deny'
+          }
+
+          const resolveAntigravityPermission = async (
+            permission: AntigravityPermissionContext,
+          ): Promise<'allow' | 'deny'> => {
+            const response = await waitForInteraction(
+              {
+                type: 'interaction',
+                kind: 'permission',
+                toolName: permission.normalized.toolName ?? permission.normalized.kind,
+                details: permission.details,
+                diff: undefined,
+                // The Antigravity bridge currently implements one-shot ACP
+                // options only; it must not imply a persistence mechanism the
+                // runtime does not provide.
+                canSession: false,
+                canPersist: false,
+              },
+              emit,
+              { timeoutMs: antigravityPermissionTimeoutMs },
+            )
+            return response.choice === 'once'
+              || response.choice === 'session'
+              || response.choice === 'always'
+              || response.choice === 'approve'
+              ? 'allow'
+              : 'deny'
+          }
+
+          const recordClaudeCodePermissionDenied = async (
+            _request: import('./acp/acp-client.js').RpcRequest,
+            reason: string,
+          ): Promise<void> => {
+            const activity: StreamEvent = {
+              type: 'activity',
+              toolName: 'Claude Code: permissão negada',
+              details: reason,
+              lifecycle: 'completed',
+              speakerRuntime: 'claude',
+            }
+            emit(activity)
+            await appendHistory(activity, `Claude Code: permissão negada: ${reason}`).catch(() => undefined)
+          }
+
+          const resolveClaudeCodePermission = async (
+            permission: ClaudeCodePermissionContext,
+          ): Promise<PermissionDecisionResult> => {
+            const response = await waitForInteraction(
+              {
+                type: 'interaction',
+                kind: 'permission',
+                toolName: permission.normalized.toolName ?? permission.normalized.kind,
+                details: permission.details,
+                diff: undefined,
+                canSession: false,
+                canPersist: false,
+              },
+              emit,
+              { timeoutMs: claudeCodePermissionTimeoutMs, signal: turnAbort.signal },
+            )
+            const allowed = response.choice === 'once'
+              || response.choice === 'session'
+              || response.choice === 'always'
+              || response.choice === 'approve'
+            return allowed
+              ? { decision: 'allow' }
+              : {
+                  decision: 'deny',
+                  reason: response.reason?.trim() || 'a permissão foi negada pelo Consenso',
+                }
+          }
+
+          const resolveAntigravityReviewPermission = async (
+            permission: AntigravityPermissionContext,
+          ): Promise<'allow' | 'deny'> => {
+            // A reviewer may inspect and validate, but it can never mutate the
+            // workspace. The adapter still performs the normal path and
+            // command validation before this callback is reached.
+            if (permission.normalized.kind !== 'read' && permission.normalized.kind !== 'execute') {
+              return 'deny'
+            }
+            return resolveAntigravityPermission(permission)
+          }
+
+          type KiroParticipantRunMode = 'chat' | 'consensus'
+          type KiroRunOrigin = 'brain' | 'participant' | 'debate'
+          const runKiroParticipant = async ({
+            participant,
+            prompt: participantPrompt,
+            mode: runMode,
+            round,
+            origin,
+            attachments: participantAttachments,
+          }: {
+            participant: DebateParticipant
+            prompt: string
+            mode: KiroParticipantRunMode
+            round?: number
+            origin?: KiroRunOrigin
+            attachments?: FileAttachment[]
+          }): Promise<{ text: string; stopReason: string }> => {
+            if (participant.runtime !== 'kiro') {
+              throw new Error('A execução compartilhada do Kiro recebeu um runtime diferente de Kiro.')
+            }
+            const messageOrigin: KiroRunOrigin = runMode === 'consensus' ? 'debate' : origin ?? 'participant'
+            const chatBrainWrite = runMode === 'chat' && messageOrigin === 'brain'
+            if (
+              participant.access !== 'opinion' &&
+              participant.access !== 'repo-read' &&
+              !(participant.access === 'repo-write' && chatBrainWrite)
+            ) {
+              throw new Error('Participantes Kiro aceitam opinião ou repo-read; repo-write é reservado ao cérebro Kiro do Chat.')
+            }
+            if (participant.access === 'repo-read' && runMode !== 'consensus') {
+              throw new Error('Participantes Kiro com repo-read estão disponíveis somente no Consenso nesta fase.')
+            }
+            if (participant.access === 'repo-write' && !chatBrainWrite) {
+              throw new Error('repo-write do Kiro está disponível somente para o cérebro direto do Chat.')
+            }
+            const spokenModel = participant.modelId ?? 'Kiro'
+            const participantStatus = (
+              state: 'running' | 'done',
+              extra: Record<string, unknown> = {},
+            ): void => {
+              emit({
+                type: 'participant_status',
+                label: participant.label,
+                runtime: 'kiro',
+                access: participant.access,
+                ...(participant.seat !== undefined ? { seat: participant.seat } : {}),
+                ...(participant.modelId ? { modelId: participant.modelId } : {}),
+                ...(participant.effort ? { effort: participant.effort } : {}),
+                round: 1,
+                state,
+                evidence: 0,
+                tokens: null,
+                ...extra,
+              })
+            }
+            if (runMode === 'chat' && messageOrigin === 'participant') participantStatus('running')
+            const participantKey = `${participant.seat ?? participant.label}|${participant.providerId ?? ''}|${participant.modelId ?? ''}|${participant.access}`
+            const adapterKey = `${active.record.conversationId}|${participantKey}`
+            let adapter = kiroAdapters.get(adapterKey)
+            if (!adapter) {
+              adapter = createKiroAdapter({
+                cwd: config.cwd,
+                ...(participant.modelId ? { model: participant.modelId } : {}),
+                access: participant.access,
+                onPermissionRequest: resolveKiroPermission,
+              })
+              kiroAdapters.set(adapterKey, adapter)
+            }
+            const activities: StreamEvent[] = []
+            const turn = await adapter.run({
+              prompt: participantPrompt,
+              ...(participantAttachments?.length ? { attachments: participantAttachments } : {}),
+              signal: turnAbort.signal,
+              onEvent: event => {
+                if (event.type === 'claude_delta') {
+                  emit({
+                    type: 'claude_delta',
+                    delta: event.delta,
+                    origin: messageOrigin,
+                    speakerLabel: participant.label,
+                    speakerRuntime: 'kiro',
+                    ...(runMode === 'consensus' && round !== undefined ? { round } : {}),
+                  })
+                } else if (event.type === 'activity') {
+                  const activity: StreamEvent = {
+                    type: 'activity',
+                    toolName: event.toolName,
+                    ...(event.details ? { details: event.details } : {}),
+                    ...(event.itemId ? { itemId: event.itemId } : {}),
+                    ...(event.lifecycle ? { lifecycle: event.lifecycle } : {}),
+                    ...(runMode === 'consensus' && round !== undefined ? { round } : {}),
+                    speakerRuntime: 'kiro',
+                  }
+                  activities.push(activity)
+                  emit(activity)
+                }
+                // The adapter's `done` event is local to the participant. The
+                // surrounding chat/debate flow emits the durable completion.
+              },
+            })
+            taskUsage.recordUnknown()
+            for (const activity of activities) {
+              await appendHistory(
+                activity,
+                `${String(activity.toolName ?? 'ferramenta')}${activity.details ? `: ${String(activity.details)}` : ''}`,
+              )
+            }
+            const shown = extractConsensus(turn.text).text
+            if (shown) {
+              const message: StreamEvent = {
+                type: 'message',
+                role: 'assistant',
+                text: shown,
+                html: markdown.render(shown),
+                timestamp: Date.now(),
+                model: spokenModel,
+                origin: messageOrigin,
+                speakerLabel: participant.label,
+                speakerRuntime: 'kiro',
+                ...(runMode === 'consensus' && round !== undefined ? { round } : {}),
+              }
+              emit(message)
+              await appendHistory(message, shown)
+            }
+            if (runMode === 'chat' && messageOrigin === 'participant') participantStatus('done', { stopReason: turn.stopReason })
+            return { text: turn.text, stopReason: turn.stopReason }
+          }
+
+          type AntigravityParticipantRunMode = 'chat' | 'consensus'
+          type AntigravityRunOrigin = 'brain' | 'participant' | 'debate'
+          const runAntigravityParticipant = async ({
+            participant,
+            prompt: participantPrompt,
+            mode: runMode,
+            round,
+            origin,
+            attachments: participantAttachments,
+          }: {
+            participant: DebateParticipant
+            prompt: string
+            mode: AntigravityParticipantRunMode
+            round?: number
+            origin?: AntigravityRunOrigin
+            attachments?: FileAttachment[]
+          }): Promise<AntigravityAdapterRunResult> => {
+            if (participant.runtime !== 'antigravity') {
+              throw new Error('A execução compartilhada do Antigravity recebeu um runtime diferente de Antigravity.')
+            }
+            if (participant.access !== 'opinion') {
+              throw new Error('Participantes Antigravity aceitam somente opinião nesta fase.')
+            }
+            // Chat may use a placeholder `primary` selection while the
+            // Antigravity brain is running. Record the real leg before any
+            // adapter/start/permission work can fail, otherwise the error
+            // handler misattributes the failure to primary and offers an
+            // unrelated provider fallback.
+            failingRound = { providerId: 'antigravity', modelId: participant.modelId }
+            const messageOrigin: AntigravityRunOrigin = runMode === 'consensus' ? 'debate' : origin ?? 'participant'
+            const spokenModel = participant.modelId ?? 'Antigravity'
+            const participantStatus = (
+              state: 'running' | 'done',
+              extra: Record<string, unknown> = {},
+            ): void => {
+              emit({
+                type: 'participant_status',
+                label: participant.label,
+                runtime: 'antigravity',
+                access: participant.access,
+                ...(participant.seat !== undefined ? { seat: participant.seat } : {}),
+                ...(participant.modelId ? { modelId: participant.modelId } : {}),
+                ...(participant.effort ? { effort: participant.effort } : {}),
+                round: round ?? 1,
+                state,
+                evidence: 0,
+                tokens: null,
+                ...extra,
+              })
+            }
+            if (runMode === 'chat' && messageOrigin === 'participant') participantStatus('running')
+            // The model is a session config, not the identity of the
+            // conversation leg. A runtime adapter that supports setModel can
+            // therefore keep the same ACP session when effort/model changes.
+            const participantKey = `${participant.seat ?? participant.label}|${participant.providerId ?? ''}|${participant.access}`
+            const adapterKey = `${active.record.conversationId}|${participantKey}`
+            let adapter = antigravityAdapters.get(adapterKey)
+            const requestedModel = participant.modelId
+            const configuredModel = antigravityAdapterModels.get(adapterKey)
+            if (
+              adapter
+              && requestedModel !== configuredModel
+              && typeof adapter.setModel !== 'function'
+            ) {
+              await adapter.close().catch(() => undefined)
+              antigravityAdapters.delete(adapterKey)
+              antigravityAdapterModels.delete(adapterKey)
+              adapter = undefined
+            }
+            if (!adapter) {
+              const persistedSessionId = await readAntigravitySession(
+                translationCache,
+                active.record.conversationId,
+                participantKey,
+              )
+              adapter = createAntigravityAdapter({
+                cwd: config.cwd,
+                agentManager: acpAgentManager,
+                ...(participant.modelId ? { model: participant.modelId } : {}),
+                ...(persistedSessionId ? { sessionId: persistedSessionId } : {}),
+                permissionMode: requestedPermissionMode === 'auto' ? 'auto' : 'manual',
+                onPermissionRequest: resolveAntigravityPermission,
+                onLog: message => process.stderr.write(`[Antigravity] ${message}\n`),
+              })
+              antigravityAdapters.set(adapterKey, adapter)
+              antigravityAdapterModels.set(adapterKey, requestedModel)
+            } else if (requestedModel && requestedModel !== configuredModel) {
+              await adapter.setModel?.(requestedModel)
+              antigravityAdapterModels.set(adapterKey, requestedModel)
+            }
+            const activities: StreamEvent[] = []
+            const implementationRequested = runMode === 'chat'
+              && antigravityImplementationRequested(participantPrompt)
+            const authorizations: AntigravityAuthorizedOperation[] = []
+            let persistedActivityCount = 0
+            let recoveryAttempts = 0
+            let attemptActivityStart = 0
+            const persistActivities = async (): Promise<void> => {
+              for (const activity of activities.slice(persistedActivityCount)) {
+                await appendHistory(
+                  activity,
+                  `${String(activity.toolName ?? 'ferramenta')}${activity.details ? `: ${String(activity.details)}` : ''}`,
+                )
+              }
+              persistedActivityCount = activities.length
+            }
+            const executionEvidence = (): Record<string, unknown> => {
+              const authorizedNotExecuted = antigravityAuthorizedNotExecuted(authorizations, activities)
+              return {
+                requested: activities.length,
+                authorized: authorizations.length,
+                executed: activities.filter(activity => antigravityActivityExecutionEvidence(
+                  String(activity.toolName ?? ''),
+                  activity.details,
+                  activity.lifecycle,
+                  activities,
+                )).length,
+                failed: activities.filter(activity => antigravityActivityFailed(activity.details)).length,
+                authorizedNotExecuted: authorizedNotExecuted.length,
+                recoveryAttempts,
+              }
+            }
+            const recordImplementationState = async (
+              state: '[ ]' | '[~]' | '[x]',
+              message: string,
+            ): Promise<void> => {
+              const status: StreamEvent = {
+                type: 'consensus',
+                phase: 'implementation_progress',
+                state,
+                message,
+                evidence: executionEvidence(),
+              }
+              emit(status)
+              await appendHistory(status, message)
+            }
+            const recordImplementationIncomplete = async (message: string): Promise<void> => {
+              // Keep the durable phase consumed by the existing transcript/UI,
+              // while making the platform-owned partial state explicit. This
+              // event is never a completion signal: it always carries `[~]`.
+              const incomplete: StreamEvent = {
+                type: 'consensus',
+                phase: 'implementation_incomplete',
+                state: '[~]',
+                message,
+                evidence: executionEvidence(),
+              }
+              emit(incomplete)
+              await appendHistory(incomplete, message)
+            }
+            const onEvent = (event: AntigravityAgentEvent): void => {
+              if (event.type === 'claude_delta') {
+                emit({
+                  type: 'claude_delta',
+                  delta: event.delta,
+                  origin: messageOrigin,
+                  speakerLabel: participant.label,
+                  speakerRuntime: 'antigravity',
+                  ...(runMode === 'consensus' && round !== undefined ? { round } : {}),
+                })
+                return
+              }
+              if (event.type === 'permission') {
+                const authorization: AntigravityAuthorizedOperation = {
+                  requestId: event.requestId,
+                  operation: event.operation,
+                  toolName: event.toolName,
+                  paths: [...event.paths],
+                  canonicalPaths: [...event.canonicalPaths],
+                  command: event.command,
+                }
+                authorizations.push(authorization)
+                const activity: StreamEvent = {
+                  type: 'activity',
+                  toolName: 'Antigravity: autorização concedida',
+                  details: JSON.stringify({
+                    authorizationStatus: 'AUTHORIZED',
+                    executionStatus: event.executionStatus.toUpperCase(),
+                    requestId: event.requestId,
+                    operation: event.operation,
+                    toolName: event.toolName,
+                    paths: event.paths,
+                    canonicalPaths: event.canonicalPaths,
+                    command: event.command,
+                  }),
+                  lifecycle: 'completed',
+                  ...(runMode === 'consensus' && round !== undefined ? { round } : {}),
+                  speakerRuntime: 'antigravity',
+                }
+                activities.push(activity)
+                emit(activity)
+                return
+              }
+              if (event.type !== 'activity') return
+              const activity: StreamEvent = {
+                type: 'activity',
+                toolName: event.toolName,
+                ...(event.details ? { details: event.details } : {}),
+                ...(event.itemId ? { itemId: event.itemId } : {}),
+                ...(event.lifecycle ? { lifecycle: event.lifecycle } : {}),
+                ...(runMode === 'consensus' && round !== undefined ? { round } : {}),
+                speakerRuntime: 'antigravity',
+              }
+              activities.push(activity)
+              emit(activity)
+            }
+            const runAttempt = async (prompt: string): Promise<AntigravityAdapterRunResult> => {
+              attemptActivityStart = activities.length
+              const result = await adapter.run({
+                prompt,
+                ...(participantAttachments?.length ? { attachments: participantAttachments } : {}),
+                signal: turnAbort.signal,
+                onEvent,
+              })
+              await writeAntigravitySession(
+                translationCache,
+                active.record.conversationId,
+                participantKey,
+                result.sessionId,
+              )
+              taskUsage.recordUnknown()
+              return result
+            }
+            const deniedActivity = (): StreamEvent | undefined => activities.find(activity =>
+              /permissão\s+negada|permission\s+denied/i.test(String(activity.toolName ?? ''))
+                || /permissão\s+antigravity\s+negada|permission\s+denied/i.test(String(activity.details ?? '')),
+            )
+            const incompleteReason = (error?: unknown): string | undefined =>
+              antigravityActivityRecoveryReason(error, activities, implementationRequested, attemptActivityStart)
+            const recoveryPrompt = (reason: string): string => {
+              const detail = reason.startsWith('AUTHORIZED_NOT_EXECUTED')
+                ? 'A autorização anterior foi concedida, mas nenhuma execução foi observada.'
+                : 'A tentativa anterior não produziu uma execução comprovada.'
+              return `${detail} Não use artifact nem uma estratégia de ferramenta não suportada. ` +
+                'Use somente uma ferramenta disponível para concluir a ação no workspace e valide a existência ou o resultado antes de encerrar.'
+            }
+            if (implementationRequested) {
+              await recordImplementationState('[ ]', 'Implementação Antigravity pendente de evidência da plataforma.')
+            }
+            let turn: AntigravityAdapterRunResult | undefined
+            let failure: unknown
+            try {
+              turn = await runAttempt(participantPrompt)
+            } catch (error) {
+              failure = error
+            }
+            if (deniedActivity()) {
+              await persistActivities()
+              const denied = deniedActivity()!
+              const reason = String(denied.details ?? 'a permissão foi negada')
+              if (implementationRequested) {
+                const message = `Implementação Antigravity aguardando correção: ${reason}.`
+                await recordImplementationState('[~]', message)
+                await recordImplementationIncomplete(message)
+              }
+              throw new Error(`A implementação do Antigravity não foi concluída: ${reason}.`)
+            }
+            let reason = incompleteReason(failure)
+            if (reason) {
+              recoveryAttempts += 1
+              await persistActivities()
+              if (implementationRequested) {
+                await recordImplementationState('[~]', `Implementação Antigravity parcial: ${reason}. Retomando a mesma sessão.`)
+              }
+              try {
+                turn = await runAttempt(recoveryPrompt(reason))
+                failure = undefined
+              } catch (error) {
+                failure = error
+              }
+              if (deniedActivity()) {
+                await persistActivities()
+                const denied = deniedActivity()!
+                reason = String(denied.details ?? 'a permissão foi negada')
+              } else {
+                reason = incompleteReason(failure)
+              }
+            }
+            await persistActivities()
+            if (failure && !reason) throw failure
+            if (!turn || reason) {
+              const finalReason = reason ?? 'o turno não produziu um resultado ACP concluído'
+              if (implementationRequested) {
+                const message = `Implementação Antigravity não comprovada: ${finalReason}.`
+                await recordImplementationState('[~]', message)
+                await recordImplementationIncomplete(message)
+              }
+              throw new Error(
+                implementationRequested
+                  ? `A implementação do Antigravity não foi concluída: ${finalReason}.`
+                  : `A operação do Antigravity não foi concluída: ${finalReason}.`,
+              )
+            }
+            const mutationObserved = activities.some(activity =>
+              antigravityActivityExecutionEvidence(String(activity.toolName ?? ''), activity.details, activity.lifecycle, activities)
+              && antigravityActivityIsWrite(String(activity.toolName ?? ''), activity.details, activities)
+            )
+            if (implementationRequested && !mutationObserved) {
+              const finalReason = 'o turno terminou sem evidência de uma alteração observada pela plataforma'
+              const message = `Implementação Antigravity não comprovada: ${finalReason}.`
+              await recordImplementationState('[~]', message)
+              await recordImplementationIncomplete(message)
+              throw new Error(`A implementação do Antigravity não foi concluída: ${finalReason}.`)
+            }
+            if (implementationRequested) {
+              await recordImplementationState('[x]', 'Implementação Antigravity comprovada por atividade de execução concluída.')
+            }
+            const shown = extractConsensus(turn.text).text
+            if (shown) {
+              const message: StreamEvent = {
+                type: 'message',
+                role: 'assistant',
+                text: shown,
+                html: markdown.render(shown),
+                timestamp: Date.now(),
+                model: spokenModel,
+                origin: messageOrigin,
+                speakerLabel: participant.label,
+                speakerRuntime: 'antigravity',
+                ...(runMode === 'consensus' && round !== undefined ? { round } : {}),
+              }
+              emit(message)
+              await appendHistory(message, shown)
+            }
+            if (runMode === 'chat' && messageOrigin === 'participant') {
+              participantStatus('done', { stopReason: turn.stopReason })
+            }
+            return turn
+          }
+
           // Opt-in, and only ever true because the composer asked: it runs the
           // plan's own PROVA line in a shell, which is the whole point and also
           // the whole risk. Absent behaves exactly as every turn did before.
@@ -2267,9 +4857,10 @@ export function createWebServer(config: WebConfig) {
           // built the same way whether the provider changed, the rounds are
           // ephemeral, or nothing changed at all.
           const consensusContextPrefix = handoffPrefix
-          // The user can pick who opens the debate: Claude (today, with its
-          // read-only preparation) or Codex, whose first turn produces the
-          // opening position and whose thread is never made writable.
+          // The user can pick who opens the debate: Claude (read-only
+          // preparation), Codex or Kiro. Codex and Kiro produce the opening
+          // inside the existing debate port; no runtime-specific harness takes
+          // over the Consensus flow.
           const consensusActive = ephemeralFirstRound
           const codexLeads = consensusActive && leader === 'codex' && codexState.available
           let claudePosition = ''
@@ -2280,25 +4871,43 @@ export function createWebServer(config: WebConfig) {
             let escalatedBrain: DebateParticipant | undefined
             let escalationUsed = false
             let invalidPlanStreak = 0
-            const defaultBrain: DebateParticipant = codexLeads
+            const defaultBrain: DebateParticipant = brainRuntime === 'kiro'
               ? {
+                  runtime: 'kiro',
+                  providerId: 'kiro',
+                  seat: 0,
+                  access: 'repo-read',
+                  ...(kiroBrainSelection ? { modelId: kiroBrainSelection.modelId } : {}),
+                  label: kiroBrainSelection?.label ?? 'Kiro',
+                }
+              : brainRuntime === 'antigravity'
+                ? {
+                    runtime: 'antigravity',
+                    providerId: 'antigravity',
+                    seat: 0,
+                    access: 'opinion',
+                    ...(antigravityBrainSelection ? { modelId: antigravityBrainSelection.modelId } : {}),
+                    label: antigravityBrainSelection?.label ?? 'Antigravity',
+                  }
+              : codexLeads
+                ? {
                   runtime: 'codex',
                   providerId: 'codex',
                   seat: 0,
                   access: 'repo',
                   ...(selectedCodexModel ? { modelId: selectedCodexModel } : {}),
                   ...(requestedCodexEffort ? { effort: requestedCodexEffort } : {}),
-                  label: codexSeatLabel,
-                }
-              : {
-                  runtime: 'claude',
-                  seat: 0,
-                  providerId: selection.providerId,
-                  access: 'repo',
-                  ...(selection.modelId ? { modelId: selection.modelId } : {}),
-                  ...(requestedEffort ? { effort: requestedEffort } : {}),
-                  label: selection.label,
-                }
+                    label: codexSeatLabel,
+                  }
+                : {
+                    runtime: 'claude',
+                    seat: 0,
+                    providerId: selection.providerId,
+                    access: 'repo',
+                    ...(selection.modelId ? { modelId: selection.modelId } : {}),
+                    ...(requestedEffort ? { effort: requestedEffort } : {}),
+                    label: selection.label,
+                  }
             const runDebateCycle = (
               reviewContext?: string,
               runPlanProof?: (proof: string) => Promise<PlanProofRun>,
@@ -2360,14 +4969,32 @@ export function createWebServer(config: WebConfig) {
                     text,
                     policy,
                     {
-                      ...(overrides?.providerId
-                        ? { profile: providerProfiles[overrides.providerId as ProviderId] }
+                      ...(overrides?.providerId ? { providerId: overrides.providerId as ProviderId } : {}),
+                      ...(overrides?.providerId && overrides.providerId !== 'claude-code'
+                        ? { profile: claudeProfileFor(providerProfiles, overrides.providerId as ProviderId) }
                         : {}),
                       ...(overrides?.modelId ? { modelId: overrides.modelId } : {}),
                       ...(isEffortLevel(overrides?.effort) ? { effort: overrides.effort } : {}),
+                      ...(overrides?.sessionKey ? { sessionKey: overrides.sessionKey } : {}),
                     },
                     onToolUse,
                   ),
+                runKiroRound: (participant, text, round) =>
+                  runKiroParticipant({
+                    participant,
+                    prompt: text,
+                    mode: 'consensus',
+                    round,
+                    ...(attachments.length ? { attachments } : {}),
+                  }).then(result => result.text),
+                runAntigravityRound: (participant, text, round) =>
+                  runAntigravityParticipant({
+                    participant,
+                    prompt: text,
+                    mode: 'consensus',
+                    round,
+                    ...(attachments.length ? { attachments } : {}),
+                  }).then(result => result.text),
                 emit,
                 appendHistory: async event => {
                   await appendHistory(event)
@@ -2510,7 +5137,13 @@ export function createWebServer(config: WebConfig) {
                       : []),
                   ].join('\n\n'),
                   policy,
-                  { profile: providerProfiles[reviewer.providerId], modelId: reviewer.modelId },
+                  {
+                    providerId: reviewer.providerId,
+                    ...(reviewer.providerId === 'claude-code'
+                      ? {}
+                      : { profile: claudeProfileFor(providerProfiles, reviewer.providerId) }),
+                    modelId: reviewer.modelId,
+                  },
                 )
                 results.push({ index, ...reviewer, parecer })
                 const resultEvent = {
@@ -2564,7 +5197,59 @@ export function createWebServer(config: WebConfig) {
               }
               emit(implementing)
               await appendHistory(implementing)
-              const implementationThreadId = await codex.startImplementationThread(turnAbort.signal)
+              const permissionBridge = new CodexPermissionBridge({
+                workspaceRoot: config.cwd,
+                automaticWorkspaceWrites: policy.automaticWorkspaceWrites === true,
+                // The bridge receives only the intersection: a caller cannot
+                // turn on network access when the platform-owned Codex sandbox
+                // is read-only and network-disabled.
+                allowNetwork: policy.sandboxPolicy.networkAccess === true
+                  && CONSENSO_CODEX_SANDBOX_POLICY.networkAccess === true,
+                decisionTimeoutMs: codexPermissionTimeoutMs,
+                decide: async (context: CodexPermissionContext, signal?: AbortSignal) => {
+                  const response = await waitForInteraction(
+                    {
+                      type: 'interaction',
+                      kind: 'permission',
+                      toolName: typeof context.details.toolName === 'string'
+                        ? context.details.toolName
+                        : context.operation,
+                      details: context.details,
+                      diff: undefined,
+                      canSession: false,
+                      canPersist: false,
+                    },
+                    emit,
+                    { timeoutMs: codexPermissionTimeoutMs, ...(signal ? { signal } : {}) },
+                  )
+                  return response.choice === 'once'
+                    || response.choice === 'approve'
+                    || response.choice === 'session'
+                    || response.choice === 'always'
+                    ? 'allow'
+                    : signal?.aborted
+                      ? 'cancel'
+                      : 'deny'
+                },
+                onDenied: async (denial: CodexPermissionDenial) => {
+                  const deniedEvent = {
+                    type: 'codex_permission_denied',
+                    method: denial.method,
+                    operation: denial.operation,
+                    resource: denial.resource,
+                    decision: denial.decision,
+                    reason: denial.reason,
+                    origin: denial.origin,
+                    timestamp: denial.timestamp,
+                    ...(denial.threadId ? { threadId: denial.threadId } : {}),
+                    ...(denial.turnId ? { turnId: denial.turnId } : {}),
+                    ...(denial.itemId ? { itemId: denial.itemId } : {}),
+                  }
+                  emit(deniedEvent)
+                  await appendHistory(deniedEvent, denial.reason)
+                },
+              })
+              const implementationThreadId = await codex.startImplementationThread(turnAbort.signal, policy)
               // The implementation is the part of the turn worth keeping, so
               // durable items are written before they are shown: a crash
               // between the two would otherwise leave the browser displaying an
@@ -2640,27 +5325,7 @@ export function createWebServer(config: WebConfig) {
                   )
                   return codexElicitationResult(response)
                 }
-                // acceptEdits accepts file changes without asking, but commands
-                // and anything else still go through the normal permission card.
-                if (
-                  activePermissionMode === 'acceptEdits' &&
-                  (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval')
-                ) {
-                  return { decision: 'approve' }
-                }
-                const reply = await waitForInteraction(
-                  {
-                    type: 'interaction',
-                    kind: 'permission',
-                    toolName: method,
-                    details: params,
-                    diff: undefined,
-                    canSession: false,
-                    canPersist: false,
-                  },
-                  emit,
-                )
-                return reply.choice === 'deny' ? { decision: 'decline' } : { decision: 'approve' }
+                return permissionBridge.handle(request, turnAbort.signal)
               }
               const before = writesObserved
               await codex.runImplementationTurn(
@@ -2677,8 +5342,208 @@ export function createWebServer(config: WebConfig) {
               // The turn is only over once everything it produced is written.
               await durableWrites
               await announceEmptyImplementation(before)
+              await runPostImplementationProof(before, artifact)
               await reviewImplementation(before, artifact)
             }
+
+            // Kiro implements in its own ephemeral ACP session. The writable
+            // policy is stricter than a generic sandbox: every read, edit and
+            // command reaches the existing permission policy; Manual opens a
+            // human interaction, while Automatic skips it only for allowlisted
+            // requests. The adapter enforces workspace and allowlist boundaries.
+            async function executeWithKiro(
+              modelId: string,
+              label: string,
+              artifact: ImplementationArtifact,
+            ): Promise<void> {
+              const from = {
+                providerLabel: selection.providerLabel,
+                modelLabel: selection.label,
+              }
+              const to = { providerLabel: 'Kiro', modelLabel: label }
+              emit({ type: 'provider_transfer_pending', from, to })
+              const implementing = {
+                type: 'consensus',
+                phase: 'implementing',
+                runtime: 'kiro',
+                providerId: 'kiro',
+                providerLabel: 'Kiro',
+                modelId,
+                modelLabel: label,
+              }
+              emit(implementing)
+              await appendHistory(implementing)
+
+              const before = writesObserved
+              const activities: StreamEvent[] = []
+              const adapter = createKiroAdapter({
+                cwd: config.cwd,
+                model: modelId,
+                access: 'repo-write',
+                onPermissionRequest: resolveKiroPermission,
+              })
+              try {
+                const turn = await adapter.run({
+                  prompt: implementationPrompt(artifact),
+                  signal: turnAbort.signal,
+                  onEvent: event => {
+                    if (event.type === 'claude_delta') {
+                      emit({ type: 'claude_delta', delta: event.delta, speakerRuntime: 'kiro' })
+                      return
+                    }
+                    if (event.type !== 'activity') return
+                    const paths = kiroActivityPaths(event.details)
+                    const command = kiroActivityCommand(event.details)
+                    const isWrite = kiroActivityIsWrite(event.toolName) ||
+                      /^git\s+add(?:\s|$)/i.test(command ?? '')
+                    const activity: StreamEvent = {
+                      type: 'activity',
+                      toolName: event.toolName,
+                      ...(event.details ? { details: event.details } : {}),
+                      ...(event.itemId ? { itemId: event.itemId } : {}),
+                      ...(event.lifecycle ? { lifecycle: event.lifecycle } : {}),
+                      ...(paths.length ? { paths } : {}),
+                      ...(command ? { command } : {}),
+                      speakerRuntime: 'kiro',
+                    }
+                    activities.push(activity)
+                    if (isWrite && event.lifecycle !== 'started') writesObserved += 1
+                    emit(activity)
+                  },
+                  ...(attachments.length ? { attachments } : {}),
+                })
+                taskUsage.recordUnknown()
+                for (const activity of activities) {
+                  await appendHistory(
+                    activity,
+                    `${String(activity.toolName ?? 'ferramenta')}${activity.details ? `: ${String(activity.details)}` : ''}`,
+                  )
+                }
+                const shown = extractConsensus(turn.text).text
+                if (shown) {
+                  const message: StreamEvent = {
+                    type: 'message',
+                    role: 'assistant',
+                    text: shown,
+                    html: markdown.render(shown),
+                    timestamp: Date.now(),
+                    model: label,
+                    origin: 'implementation',
+                    speakerLabel: label,
+                    speakerRuntime: 'kiro',
+                  }
+                  emit(message)
+                  await appendHistory(message, shown)
+                }
+              } finally {
+                await adapter.close().catch(() => undefined)
+              }
+              await announceEmptyImplementation(before)
+              await reviewImplementation(before, artifact)
+            }
+
+            // Antigravity implements through the same ACP bridge used by chat.
+            // The platform owns the implementation gate: a successful agent
+            // turn alone is not enough; a write activity must be observed
+            // before the optional post-implementation review is started.
+            async function executeWithAntigravity(
+              modelId: string,
+              label: string,
+              artifact: ImplementationArtifact,
+            ): Promise<void> {
+              const from = {
+                providerLabel: selection.providerLabel,
+                modelLabel: selection.label,
+              }
+              const to = { providerLabel: 'Antigravity', modelLabel: label }
+              emit({ type: 'provider_transfer_pending', from, to })
+              const implementing = {
+                type: 'consensus',
+                phase: 'implementing',
+                runtime: 'antigravity',
+                providerId: 'antigravity',
+                providerLabel: 'Antigravity',
+                modelId,
+                modelLabel: label,
+              }
+              emit(implementing)
+              await appendHistory(implementing)
+
+              const before = writesObserved
+              const activities: StreamEvent[] = []
+              const adapter = createAntigravityAdapter({
+                cwd: config.cwd,
+                agentManager: acpAgentManager,
+                model: modelId,
+                permissionMode: requestedPermissionMode === 'auto' ? 'auto' : 'manual',
+                onPermissionRequest: resolveAntigravityPermission,
+              })
+              try {
+                const turn = await adapter.run({
+                  prompt: implementationPrompt(artifact),
+                  signal: turnAbort.signal,
+                  onEvent: event => {
+                    if (event.type === 'claude_delta') {
+                      emit({
+                        type: 'claude_delta',
+                        delta: event.delta,
+                        origin: 'implementation',
+                        speakerRuntime: 'antigravity',
+                      })
+                      return
+                    }
+                    if (event.type !== 'activity') return
+                    const paths = kiroActivityPaths(event.details)
+                    const command = kiroActivityCommand(event.details)
+                    const activity: StreamEvent = {
+                      type: 'activity',
+                      toolName: event.toolName,
+                      ...(event.details ? { details: event.details } : {}),
+                      ...(event.itemId ? { itemId: event.itemId } : {}),
+                      ...(event.lifecycle ? { lifecycle: event.lifecycle } : {}),
+                      ...(paths.length ? { paths } : {}),
+                      ...(command ? { command } : {}),
+                      origin: 'implementation',
+                      speakerRuntime: 'antigravity',
+                    }
+                    activities.push(activity)
+                    const isWrite = antigravityActivityIsWrite(event.toolName, event.details, activities) ||
+                      /^git\s+add(?:\s|$)/i.test(command ?? '')
+                    if (isWrite && event.lifecycle !== 'started') writesObserved += 1
+                    emit(activity)
+                  },
+                  ...(attachments.length ? { attachments } : {}),
+                })
+                taskUsage.recordUnknown()
+                for (const activity of activities) {
+                  await appendHistory(
+                    activity,
+                    `${String(activity.toolName ?? 'ferramenta')}${activity.details ? `: ${String(activity.details)}` : ''}`,
+                  )
+                }
+                const shown = extractConsensus(turn.text).text
+                if (shown) {
+                  const message: StreamEvent = {
+                    type: 'message',
+                    role: 'assistant',
+                    text: shown,
+                    html: markdown.render(shown),
+                    timestamp: Date.now(),
+                    model: label,
+                    origin: 'implementation',
+                    speakerLabel: label,
+                    speakerRuntime: 'antigravity',
+                  }
+                  emit(message)
+                  await appendHistory(message, shown)
+                }
+              } finally {
+                await adapter.close().catch(() => undefined)
+              }
+              await announceEmptyImplementation(before)
+              await reviewImplementation(before, artifact)
+            }
+
             // The Claude executor (subscription or OmniRoute) is the existing
             // leg flow, with the plan delivered explicitly ahead of the task.
             /**
@@ -2702,14 +5567,51 @@ export function createWebServer(config: WebConfig) {
             }
 
             /**
+             * `end_turn` is a model signal, not implementation evidence. When
+             * the user enabled grounded proof, the platform runs the command
+             * named by the agreed plan after the CLI action loop and before a
+             * reviewer can judge the result. A failed or inconclusive proof
+             * fails the platform turn; it can never be reported as completed.
+             */
+            async function runPostImplementationProof(
+              before: number,
+              artifact: ImplementationArtifact,
+            ): Promise<void> {
+              if (!groundPlanProof || writesObserved <= before || artifact.kind !== 'agreed-plan') return
+              const proof = planProofOf(artifact.plan)
+              if (!proof) return
+              const result = await executePlanProof(proof, {
+                cwd: config.cwd,
+                signal: turnAbort.signal,
+              })
+              const evidence = result.state === 'inconclusive' ? result.reason : result.output
+              const event = {
+                type: 'plan_proof',
+                phase: 'post_implementation',
+                state: result.state,
+                proof,
+                ...(result.state === 'failed' ? { exitCode: result.exitCode } : {}),
+                ...(evidence ? { output: clampText(redactSecrets(evidence), 4_000) } : {}),
+              }
+              emit(event)
+              await appendHistory(event, `Prova pós-implementação: ${result.state}. ${evidence ?? ''}`)
+              if (result.state !== 'passed') {
+                throw new Error(`A prova pós-implementação não passou: ${result.state}.`)
+              }
+            }
+
+            /**
              * The last stage, and the only one that judges a fact instead of a
-             * proposal. Optional: it runs when the user picked a Codex model
+             * proposal. Optional: it runs when the user picked a Claude, Codex,
+             * Kiro or Antigravity model
              * for it, and only when the implementation actually changed
              * something — nothing on disk is nothing to review, and a review
              * costs a turn.
              *
-             * Read-only by construction (`startReviewThread`), so it reports
-             * rather than repairs. What to do with the parecer is the user's.
+             * Read-only by construction: Claude uses its read-only policy,
+             * Codex uses `startReviewThread`, and Kiro uses `repo-read`. The
+             * reviewer reports rather than repairs; what to do with the
+             * parecer is the user's.
              */
             async function reviewImplementation(
               before: number,
@@ -2718,6 +5620,7 @@ export function createWebServer(config: WebConfig) {
               if (!implementationReviewer) return
               if (writesObserved <= before) return
               const identity = {
+                runtime: implementationReviewer.runtime,
                 modelId: implementationReviewer.modelId,
                 modelLabel: implementationReviewer.label,
               }
@@ -2726,30 +5629,135 @@ export function createWebServer(config: WebConfig) {
               await appendHistory(reviewStartEvent).catch(() => undefined)
               let parecer: string
               try {
-                const threadId = await codex.startReviewThread(turnAbort.signal)
-                const turn = await codex.runTurn(
-                  threadId,
-                  implementationReviewPrompt(artifact),
-                  event => {
-                    if (event.type === 'reasoning') {
-                      emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
-                    } else if (event.type === 'activity') {
-                      emit({
-                        type: 'codex_activity',
-                        name: event.name,
-                        details: toolSummary(event.details),
-                        itemId: event.itemId,
-                        lifecycle: event.lifecycle,
-                      })
+                if (implementationReviewer.runtime === 'claude') {
+                  const prompt = implementationReviewPrompt(artifact)
+                  parecer = await runClaudeRound(
+                    prompt,
+                    CONSENSUS_REVIEWER_POLICY,
+                    {
+                      profile: claudeProfileFor(providerProfiles, implementationReviewer.providerId as ProviderId),
+                      modelId: implementationReviewer.modelId,
+                      speakerLabel: implementationReviewer.label,
+                      ...(implementationReviewer.effort
+                        ? { effort: implementationReviewer.effort as EffortLevel }
+                        : {}),
+                    },
+                  )
+                } else if (implementationReviewer.runtime === 'kiro') {
+                  const reviewActivities: StreamEvent[] = []
+                  const adapter = createKiroAdapter({
+                    cwd: config.cwd,
+                    model: implementationReviewer.modelId,
+                    access: 'repo-read',
+                    onPermissionRequest: resolveKiroPermission,
+                  })
+                  try {
+                    const turn = await adapter.run({
+                      prompt: implementationReviewPrompt(artifact),
+                      signal: turnAbort.signal,
+                      onEvent: event => {
+                        if (event.type !== 'activity') return
+                        const activity: StreamEvent = {
+                          type: 'activity',
+                          toolName: event.toolName,
+                          ...(event.details ? { details: event.details } : {}),
+                          ...(event.itemId ? { itemId: event.itemId } : {}),
+                          ...(event.lifecycle ? { lifecycle: event.lifecycle } : {}),
+                          speakerRuntime: 'kiro',
+                        }
+                        reviewActivities.push(activity)
+                        emit(activity)
+                      },
+                    })
+                    taskUsage.recordUnknown()
+                    for (const activity of reviewActivities) {
+                      await appendHistory(
+                        activity,
+                        `${String(activity.toolName ?? 'ferramenta')}${activity.details ? `: ${String(activity.details)}` : ''}`,
+                      )
                     }
-                  },
-                  turnAbort.signal,
-                  implementationReviewer.modelId,
-                  undefined,
-                  implementationReviewer.effort ?? requestedCodexEffort,
-                )
-                taskUsage.recordUnknown()
-                parecer = turn.text
+                    parecer = turn.text
+                  } finally {
+                    await adapter.close().catch(() => undefined)
+                  }
+                } else if (implementationReviewer.runtime === 'antigravity') {
+                  const reviewActivities: StreamEvent[] = []
+                  const adapter = createAntigravityAdapter({
+                    cwd: config.cwd,
+                    agentManager: acpAgentManager,
+                    model: implementationReviewer.modelId,
+                    permissionMode: requestedPermissionMode === 'auto' ? 'auto' : 'manual',
+                    onPermissionRequest: resolveAntigravityReviewPermission,
+                  })
+                  try {
+                    const turn = await adapter.run({
+                      prompt: implementationReviewPrompt(artifact),
+                      signal: turnAbort.signal,
+                      onEvent: event => {
+                        if (event.type === 'claude_delta') {
+                          emit({
+                            type: 'claude_delta',
+                            delta: event.delta,
+                            origin: 'review',
+                            speakerRuntime: 'antigravity',
+                          })
+                          return
+                        }
+                        if (event.type !== 'activity') return
+                        const paths = kiroActivityPaths(event.details)
+                        const command = kiroActivityCommand(event.details)
+                        const activity: StreamEvent = {
+                          type: 'activity',
+                          toolName: event.toolName,
+                          ...(event.details ? { details: event.details } : {}),
+                          ...(event.itemId ? { itemId: event.itemId } : {}),
+                          ...(event.lifecycle ? { lifecycle: event.lifecycle } : {}),
+                          ...(paths.length ? { paths } : {}),
+                          ...(command ? { command } : {}),
+                          origin: 'review',
+                          speakerRuntime: 'antigravity',
+                        }
+                        reviewActivities.push(activity)
+                        emit(activity)
+                      },
+                    })
+                    taskUsage.recordUnknown()
+                    for (const activity of reviewActivities) {
+                      await appendHistory(
+                        activity,
+                        `${String(activity.toolName ?? 'ferramenta')}${activity.details ? `: ${String(activity.details)}` : ''}`,
+                      )
+                    }
+                    parecer = turn.text
+                  } finally {
+                    await adapter.close().catch(() => undefined)
+                  }
+                } else {
+                  const threadId = await codex.startReviewThread(turnAbort.signal)
+                  const turn = await codex.runTurn(
+                    threadId,
+                    implementationReviewPrompt(artifact),
+                    event => {
+                      if (event.type === 'reasoning') {
+                        emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
+                      } else if (event.type === 'activity') {
+                        emit({
+                          type: 'codex_activity',
+                          name: event.name,
+                          details: toolSummary(event.details),
+                          itemId: event.itemId,
+                          lifecycle: event.lifecycle,
+                        })
+                      }
+                    },
+                    turnAbort.signal,
+                    implementationReviewer.modelId,
+                    undefined,
+                    implementationReviewer.effort ?? requestedCodexEffort,
+                  )
+                  taskUsage.recordUnknown()
+                  parecer = turn.text
+                }
               } catch (error) {
                 // A review that fails is not an implementation that failed:
                 // the code is written either way, and saying so is better than
@@ -2770,8 +5778,8 @@ export function createWebServer(config: WebConfig) {
               emit(result)
             }
 
-            async function executeWithClaude(artifact: ImplementationArtifact): Promise<void> {
-              const choices = implementerChoices({ catalog, codexModels })
+            async function chooseAndExecuteImplementer(artifact: ImplementationArtifact): Promise<void> {
+              const choices = buildImplementerChoices({ catalog, codexModels })
               const response = choices.length
                 ? await waitForInteraction(
                     {
@@ -2820,6 +5828,14 @@ export function createWebServer(config: WebConfig) {
                 await executeWithCodex(chosen.modelId, chosen.label, artifact, chosenEffort)
                 return
               }
+              if (chosen.runtime === 'kiro') {
+                await executeWithKiro(chosen.modelId, chosen.label, artifact)
+                return
+              }
+              if (chosen.runtime === 'antigravity') {
+                await executeWithAntigravity(chosen.modelId, chosen.label, artifact)
+                return
+              }
               const planningSelection = selection
               transferSource = planningSelection
               const implementationSelection: TurnSelection = {
@@ -2846,7 +5862,7 @@ export function createWebServer(config: WebConfig) {
               })}\n\n`
               previousProviderId = active.record.activeProviderId ?? planningSelection.providerId
               selection = implementationSelection
-              turnProfile = providerProfiles[chosen.providerId]
+              turnProfile = claudeProfileFor(providerProfiles, chosen.providerId)
               requestedModel = implementationSelection.modelId
               requestedModelLabel = implementationSelection.label
               switchingProvider = previousProviderId !== chosen.providerId
@@ -2890,6 +5906,7 @@ export function createWebServer(config: WebConfig) {
                 },
               )
               await announceEmptyImplementation(before)
+              if (chosen.providerId === 'claude-code') await runPostImplementationProof(before, artifact)
               await reviewImplementation(before, artifact)
             }
             const turnRequest: TurnRequest = {
@@ -2902,6 +5919,30 @@ export function createWebServer(config: WebConfig) {
               attachments,
               selection,
               leader,
+              ...(kiroOpens && mode === 'chat' && kiroBrainSelection
+                ? {
+                    kiroBrain: {
+                      runtime: 'kiro' as const,
+                      providerId: 'kiro',
+                      seat: 0,
+                      modelId: kiroBrainSelection.modelId,
+                      access: 'repo-write' as const,
+                      label: kiroBrainSelection.label,
+                  },
+                }
+                : {}),
+              ...(antigravityOpens && mode === 'chat' && antigravityBrainSelection
+                ? {
+                    antigravityBrain: {
+                      runtime: 'antigravity' as const,
+                      providerId: 'antigravity',
+                      seat: 0,
+                      modelId: antigravityBrainSelection.modelId,
+                      access: 'opinion' as const,
+                      label: antigravityBrainSelection.label,
+                    },
+                  }
+                : {}),
               ...(requestedEffort ? { requestedEffort } : {}),
               ...(requestedCodexEffort ? { requestedCodexEffort } : {}),
               ...(selectedCodexModel ? { selectedCodexModel } : {}),
@@ -2937,43 +5978,93 @@ export function createWebServer(config: WebConfig) {
               },
               elicitation: { request: event => waitForInteraction(event, emit) },
               claude: {
-                runRound: (roundPrompt, policy, overrides, onToolUse) => runClaudeRound(
-                  roundPrompt,
-                  policy,
-                  {
-                    ...(overrides?.providerId
-                      ? { profile: providerProfiles[overrides.providerId] }
-                      : {}),
+                  runRound: (roundPrompt, policy, overrides, onToolUse) => runClaudeRound(
+                    roundPrompt,
+                    policy,
+                    {
+                      ...(overrides?.providerId ? { providerId: overrides.providerId } : {}),
+                      ...(overrides?.providerId && overrides.providerId !== 'claude-code'
+                        ? { profile: claudeProfileFor(providerProfiles, overrides.providerId) }
+                        : {}),
                     ...(overrides?.modelId ? { modelId: overrides.modelId } : {}),
                     ...(overrides?.limits ? { limits: overrides.limits } : {}),
                     ...(overrides?.effort ? { effort: overrides.effort } : {}),
+                    ...(overrides?.sessionKey ? { sessionKey: overrides.sessionKey } : {}),
                   },
                   onToolUse,
                 ),
               },
               codex,
+              kiro: {
+                run: ({ participant, text, attachments: kiroAttachments }) => runKiroParticipant({
+                  participant,
+                  prompt: text,
+                  mode: 'chat',
+                  origin: 'brain',
+                  ...(kiroAttachments?.length ? { attachments: kiroAttachments } : {}),
+                }),
+              },
+              antigravity: {
+                run: ({ participant, text, attachments: antigravityAttachments }) => runAntigravityParticipant({
+                  participant,
+                  prompt: text,
+                  mode: 'chat',
+                  origin: 'brain',
+                  ...(antigravityAttachments?.length ? { attachments: antigravityAttachments } : {}),
+                }),
+              },
               consult: {
                 // Chat com agentes: uma consulta por participante, sem rodadas
                 // de debate nem marcadores de consenso. O participante Claude
                 // usa a mesma runClaudeRound (emite e persiste com o modelo
                 // dele); o Codex ganha um fio próprio e persistente por conversa.
-                run: async ({ participant, text }) => {
+                run: async ({ participant, text, previousAnswers = [], attachments: consultAttachments }) => {
+                  const peerContext = peerPositionsBlock(
+                    previousAnswers,
+                    'PERSPECTIVAS DOS OUTROS AGENTES NESTA CONVERSA:',
+                    'Considere as perspectivas acima; complemente, concorde ou discorde com razão específica — não repita.',
+                  )
+                  const participantText = peerContext ? `${text}\n\n${peerContext}` : text
                   if (participant.runtime === 'claude') {
-                    await runClaudeRound(
-                      text,
-                      (participant.access ?? 'repo') === 'repo'
+                    const consultationPolicy = {
+                      ...((participant.access ?? 'repo') === 'repo'
                         ? CHAT_CONSULTATION_REPO_POLICY
-                        : CHAT_CONSULTATION_OPINION_POLICY,
+                        : CHAT_CONSULTATION_OPINION_POLICY),
+                      sessionKey: `consulta-${participant.seat ?? participant.label}-${participant.providerId ?? ''}-${participant.modelId ?? ''}`,
+                    }
+                    const response = await runClaudeRound(
+                      participantText,
+                      consultationPolicy,
                       {
-                        ...(participant.providerId
-                          ? { profile: providerProfiles[participant.providerId as ProviderId] }
-                          : {}),
+                        ...(participant.providerId === 'claude-code'
+                          ? { providerId: 'claude-code' as const }
+                          : participant.providerId
+                            ? { providerId: participant.providerId as ProviderId, profile: claudeProfileFor(providerProfiles, participant.providerId as ProviderId) }
+                            : {}),
                         ...(participant.modelId ? { modelId: participant.modelId } : {}),
                         ...(isEffortLevel(participant.effort) ? { effort: participant.effort } : {}),
                         speakerLabel: participant.label,
                       },
                     )
-                    return
+                    return { text: response }
+                  }
+                  if (participant.runtime === 'kiro') {
+                    const turn = await runKiroParticipant({
+                      participant,
+                      prompt: participantText,
+                      mode: 'chat',
+                      ...(consultAttachments?.length ? { attachments: consultAttachments } : {}),
+                    })
+                    return { text: turn.text }
+                  }
+                  if (participant.runtime === 'antigravity') {
+                    const turn = await runAntigravityParticipant({
+                      participant,
+                      prompt: participantText,
+                      mode: 'chat',
+                      ...(consultAttachments?.length ? { attachments: consultAttachments } : {}),
+                    })
+                    return { text: turn.text }
                   }
                   const spokenModel = participant.modelId ?? effectiveCodexModel ?? 'Codex'
                   const consultStatus = (
@@ -3017,9 +6108,17 @@ export function createWebServer(config: WebConfig) {
                   )
                   const turn = await codex.runTurn(
                     threadId,
-                    text,
+                    participantText,
                     (event: CodexStreamEvent) => {
-                      if (event.type === 'reasoning') {
+                      if (event.type === 'message_delta') {
+                        emit({
+                          type: 'claude_delta',
+                          delta: event.delta,
+                          origin: 'participant',
+                          speakerLabel: participant.label,
+                          speakerRuntime: 'codex',
+                        })
+                      } else if (event.type === 'reasoning') {
                         if (event.raw) rawReasoning += event.delta
                         else reasoning += event.delta
                         emit({ type: 'codex_reasoning_delta', delta: event.delta, raw: event.raw })
@@ -3068,6 +6167,7 @@ export function createWebServer(config: WebConfig) {
                     await appendHistory(message, shown)
                   }
                   consultStatus('done')
+                  return { text: turn.text }
                 },
               },
               debate: {
@@ -3089,7 +6189,7 @@ export function createWebServer(config: WebConfig) {
               },
               implementation: {
                 execute: async ({ artifact }) => {
-                  await executeWithClaude(artifact)
+                  await chooseAndExecuteImplementer(artifact)
                   return { changed: writesObserved > 0 }
                 },
               },
@@ -3231,9 +6331,27 @@ export function createWebServer(config: WebConfig) {
             }
           }
         } finally {
+          await reportClaudeCliTelemetry()
           await reportTurnUsage()
           await finalizeTaskTelemetry()
+          if (activeInteractionTelemetry?.turnId === turnId) {
+            for (const [interactionId, interaction] of pending) {
+              if (interaction.telemetry !== activeInteractionTelemetry) continue
+              pending.delete(interactionId)
+              activeInteractionTelemetry.expired += 1
+              interaction.resolve({ choice: 'deny' })
+            }
+            emit({
+              type: 'interaction_telemetry',
+              turnId,
+              emitted: activeInteractionTelemetry.emitted,
+              resolved: activeInteractionTelemetry.resolved,
+              expired: activeInteractionTelemetry.expired,
+            })
+            activeInteractionTelemetry = undefined
+          }
           translator.setFailureHandler()
+          await Promise.all([...claudeCliAdapters.values()].map(adapter => adapter.close().catch(() => undefined)))
           busy = false
           activeAbort = undefined
           activeQuery = undefined
@@ -3251,13 +6369,40 @@ export function createWebServer(config: WebConfig) {
     }
   })
 
-  server.on('close', () => {
+  let closeResourcesPromise: Promise<void> | undefined
+  const closeResources = (): Promise<void> => {
+    if (closeResourcesPromise) return closeResourcesPromise
     providerAbort.abort()
+    activeAbort?.abort()
+    activeQuery?.close()
     store.close()
+    preferencesStore.close()
     impeccableAbort?.abort()
     codeGraphAbort?.abort()
-    codex.close()
-    void translationCache.close?.()
+    closeResourcesPromise = Promise.all([
+      Promise.resolve().then(() => codex.close()).catch(() => undefined),
+      ...[...kiroAdapters.values()].map(adapter => adapter.close().catch(() => undefined)),
+      ...[...antigravityAdapters.values()].map(adapter => adapter.close().catch(() => undefined)),
+      ...[...claudeCodeAdapters.values()].map(adapter => adapter.close().catch(() => undefined)),
+      Promise.resolve(translationCache.close?.()).catch(() => undefined),
+    ]).then(() => undefined)
+    return closeResourcesPromise
+  }
+
+  server.on('close', () => {
+    void closeResources()
   })
-  return server
+  const webServer = server as WebServer
+  let gracefulClosePromise: Promise<void> | undefined
+  webServer.closeGracefully = () => {
+    if (gracefulClosePromise) return gracefulClosePromise
+    gracefulClosePromise = (server.listening
+      ? new Promise<void>((resolve, reject) => {
+          server.close(error => error ? reject(error) : resolve())
+        })
+      : Promise.resolve()
+    ).then(() => closeResources())
+    return gracefulClosePromise
+  }
+  return webServer
 }

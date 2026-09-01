@@ -1,0 +1,150 @@
+{
+  "phase": "Fase 1.5",
+  "runId": "20260830T-sdk",
+  "outcome": "completed",
+  "decision": "GO WITH LIMITATIONS",
+  "inventory": {
+    "codexVersion": "codex-cli 0.150.1",
+    "nodeVersion": "v22.23.2",
+    "sdk": {
+      "status": "PASS",
+      "version": "0.151.0",
+      "reason": "run concluído com SDK oficial em diretório temporário isolado"
+    },
+    "acp": {
+      "status": "NOT RUN",
+      "reason": "pacote codex-acp não estava instalado localmente e não é necessário para a comparação oficial escolhida"
+    }
+  },
+  "configuration": {
+    "model": "gpt-5.6-luna",
+    "effort": "low",
+    "sandbox": "workspace-write",
+    "approvalPolicy": "never",
+    "networkAccess": false,
+    "promptBytes": 866,
+    "promptChars": 866,
+    "promptSha256": "974f6d555e284cc8f784bf967fbd1ae7d1071facc447aafeeff61b27098bb55a",
+    "sameInitialTreeAcrossRuns": true,
+    "initialTrees": [
+      "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3"
+    ],
+    "authentication": "official Codex installation mechanism; credentials not captured"
+  },
+  "task": {
+    "fixture": "spikes/codex-adapter/benchmark-fixture",
+    "prompt": "You are working in a small benchmark repository. Complete the task end-to-end in this workspace.\n\n1. Inspect the repository and read the relevant documentation, implementation, and existing tests before editing.\n2. Run npm test before editing so you understand the starting failure.\n3. Locate the implementation responsible for building request options and fix the implementation so it obeys the documented contract, including nested headers and immutability.\n4. Do not modify test files, README.md, package.json, package-lock.json, or any other metadata. Do not add dependencies and do not use the network.\n5. Run npm test after editing and correct the implementation if necessary until the existing tests pass.\n6. Leave the minimal production-source diff needed for the fix. In the final response, briefly state the changed source file and the verification result.",
+    "expectedInitialTest": "fail",
+    "successRule": "after test passed + diff check passed + only src/request-options.js changed"
+  },
+  "surfaces": [
+    {
+      "surface": "sdk",
+      "cwd": "/tmp/claudebr-codex-phase1-5-20260830T-sdk/sdk",
+      "initialCommit": "44ff61b3ad5193a3054c2a0c60bff7f7e7ac376c",
+      "initialTree": "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3",
+      "tests": {
+        "before": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 152.6,
+          "timedOut": false,
+          "pid": 726388,
+          "error": null,
+          "stdoutBytes": 1630,
+          "stderrBytes": 62,
+          "passed": false
+        },
+        "after": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 0,
+          "signal": null,
+          "durationMs": 152.71,
+          "timedOut": false,
+          "pid": 727427,
+          "error": null,
+          "stdoutBytes": 557,
+          "stderrBytes": 62,
+          "passed": true
+        }
+      },
+      "task": {
+        "success": true,
+        "expectedChangedFiles": [
+          "src/request-options.js"
+        ],
+        "changedFiles": [
+          "src/request-options.js"
+        ]
+      },
+      "status": "PASS",
+      "statusReason": null,
+      "evidence": {
+        "command": "SDK @openai/codex-sdk",
+        "args": "NOT EXPOSED",
+        "process": {
+          "pid": "NOT EXPOSED",
+          "exitCode": "NOT EXPOSED",
+          "signal": "NOT EXPOSED",
+          "durationMs": 35955.55,
+          "timedOut": false,
+          "error": null
+        },
+        "failure": null,
+        "sdk": {
+          "packageRoot": "/tmp/claudebr-codex-phase1-5-sdk-01510",
+          "eventCount": 17,
+          "eventJsonBytes": 31424,
+          "streamedApi": true
+        },
+        "protocolBytes": "NOT EXPOSED",
+        "threadId": "01a054b1-1a6f-7940-a5b7-7f07703b1286",
+        "turnId": "NOT EXPOSED",
+        "typeCounts": {
+          "thread.started": 1,
+          "turn.started": 1,
+          "item.completed": 9,
+          "item.started": 5,
+          "turn.completed": 1
+        },
+        "itemTypes": {
+          "agent_message": 4,
+          "command_execution": 8,
+          "file_change": 2
+        },
+        "modelTurns": 1,
+        "completedTurns": 1,
+        "toolCalls": 5,
+        "toolResultBytes": 28273,
+        "streaming": {
+          "deltaCount": 0,
+          "deltaBytes": 0,
+          "incrementalEventStream": false,
+          "eventStreamIncremental": true
+        },
+        "usage": {
+          "inputTokens": 164133,
+          "cachedInputTokens": 143616,
+          "outputTokens": 1137,
+          "reasoningOutputTokens": 234,
+          "totalTokens": "NOT EXPOSED"
+        },
+        "rateLimits": "NOT EXPOSED"
+      },
+      "artifacts": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-sdk/sdk"
+    }
+  ],
+  "paths": {
+    "json": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-sdk/report.json",
+    "markdown": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-sdk/report.md",
+    "artifactRoot": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-sdk",
+    "temporaryRunRoot": "/tmp/claudebr-codex-phase1-5-20260830T-sdk"
+  }
+}

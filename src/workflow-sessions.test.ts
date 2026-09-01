@@ -551,6 +551,38 @@ describe('workflow session store', () => {
     const listed = await store.listConversations(10)
     assert.deepEqual(listed.map(entry => entry.conversationId), ['new', 'old'])
   })
+
+  test('keeps project origin optional for legacy records and supports explicit import', async () => {
+    const legacy = new MemoryWorkflowSessionStore()
+    await legacy.saveConversation(newConversationRecord('legacy', 100))
+    assert.equal((await legacy.loadConversation('legacy'))?.record.projectRoot, undefined)
+
+    const imported = newConversationRecord('imported', 200, '/workspace/consenso')
+    await legacy.saveConversation(imported)
+    assert.equal((await legacy.loadConversation('imported'))?.record.projectRoot, '/workspace/consenso')
+
+    await legacy.setProjectRoot('legacy', '/workspace/consenso')
+    const updated = await legacy.loadConversation('legacy')
+    assert.equal(updated?.record.projectRoot, '/workspace/consenso')
+  })
+
+  test('sqlite keeps project origin through a reopen and migrates the nullable column', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'claudebr-project-root-'))
+    const path = join(directory, 'events.sqlite')
+    try {
+      const first = new SqliteWorkflowSessionStore(path)
+      await first.saveConversation(newConversationRecord('conversation', 1, '/workspace/old'))
+      first.close()
+
+      const reopened = new SqliteWorkflowSessionStore(path)
+      assert.equal((await reopened.loadConversation('conversation'))?.record.projectRoot, '/workspace/old')
+      await reopened.setProjectRoot('conversation', '/workspace/current')
+      assert.equal((await reopened.loadConversation('conversation'))?.record.projectRoot, '/workspace/current')
+      reopened.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
 })
 
 function contextInput(overrides: Partial<ContextEntryInput> = {}): ContextEntryInput {
@@ -780,6 +812,7 @@ describe('legacy migration', () => {
 
     assert.equal(migrated.legs[0]?.modelId, undefined)
     assert.equal(migrated.legs.some(leg => leg.providerId === 'implementer'), false)
+    assert.equal(migrated.record.projectRoot, undefined)
   })
 
   test('starts the cursor past the imported history so nothing is resent to itself', () => {

@@ -1,0 +1,289 @@
+{
+  "capturedAt": "2026-08-30T15:42:34.148Z",
+  "kind": "sanitized-authenticated-acp-catalog-capture",
+  "runtime": {
+    "agentId": "antigravity-acp",
+    "version": "1.0.0",
+    "build": "agy_acp_server_20260818_01_RC01",
+    "executable": "agy_acp_server.par",
+    "authentication": {
+      "methodId": "oauth-personal",
+      "result": "success",
+      "credentialsRecorded": false
+    },
+    "initialized": {
+      "notification": "omitted",
+      "behavior": "not-sent-was-sufficient"
+    }
+  },
+  "sessionNew": {
+    "responseKeys": ["sessionId", "modes", "models", "configOptions"],
+    "sessionId": "<redacted>",
+    "modes": {
+      "currentModeId": "default",
+      "availableModes": [
+        {
+          "id": "default",
+          "name": "Default",
+          "description": "Default permission prompt flow"
+        },
+        {
+          "id": "auto_edit",
+          "name": "Auto Edit",
+          "description": "Auto-approve file edit tools"
+        },
+        {
+          "id": "yolo",
+          "name": "YOLO",
+          "description": "Auto-approve all tools"
+        }
+      ]
+    },
+    "models": {
+      "currentModelId": "gemini-3.7-flash-high",
+      "availableModels": [
+        {
+          "modelId": "gemini-3.7-flash-high",
+          "name": "Gemini 3.7 Flash (High)",
+          "description": "gemini-3.7-flash-high"
+        },
+        {
+          "modelId": "gemini-3.7-flash-medium",
+          "name": "Gemini 3.7 Flash (Medium)",
+          "description": "gemini-3.7-flash-medium"
+        },
+        {
+          "modelId": "gemini-3.7-flash-low",
+          "name": "Gemini 3.7 Flash (Low)",
+          "description": "gemini-3.7-flash-low"
+        },
+        {
+          "modelId": "gemini-3.6-flash-high",
+          "name": "Gemini 3.6 Flash (High)",
+          "description": "gemini-3.6-flash-high"
+        },
+        {
+          "modelId": "gemini-3.6-flash-medium",
+          "name": "Gemini 3.6 Flash (Medium)",
+          "description": "gemini-3.6-flash-medium"
+        },
+        {
+          "modelId": "gemini-3.6-flash-low",
+          "name": "Gemini 3.6 Flash (Low)",
+          "description": "gemini-3.6-flash-low"
+        },
+        {
+          "modelId": "gemini-3-flash-agent",
+          "name": "Gemini 3.5 Flash (High)",
+          "description": "gemini-3-flash-agent"
+        },
+        {
+          "modelId": "gemini-3.5-flash-low",
+          "name": "Gemini 3.5 Flash (Medium)",
+          "description": "gemini-3.5-flash-low"
+        },
+        {
+          "modelId": "gemini-3.5-flash-extra-low",
+          "name": "Gemini 3.5 Flash (Low)",
+          "description": "gemini-3.5-flash-extra-low"
+        },
+        {
+          "modelId": "gemini-pro-agent",
+          "name": "Gemini 3.1 Pro (High)",
+          "description": "gemini-pro-agent"
+        },
+        {
+          "modelId": "gemini-3.1-pro-low",
+          "name": "Gemini 3.1 Pro (Low)",
+          "description": "gemini-3.1-pro-low"
+        }
+      ]
+    },
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "gemini-3.7-flash-high",
+        "options": [
+          {
+            "value": "gemini-3.7-flash-high",
+            "name": "Gemini 3.7 Flash (High)",
+            "description": "gemini-3.7-flash-high"
+          },
+          {
+            "value": "gemini-3.7-flash-medium",
+            "name": "Gemini 3.7 Flash (Medium)",
+            "description": "gemini-3.7-flash-medium"
+          },
+          {
+            "value": "gemini-3.7-flash-low",
+            "name": "Gemini 3.7 Flash (Low)",
+            "description": "gemini-3.7-flash-low"
+          },
+          {
+            "value": "gemini-3.6-flash-high",
+            "name": "Gemini 3.6 Flash (High)",
+            "description": "gemini-3.6-flash-high"
+          },
+          {
+            "value": "gemini-3.6-flash-medium",
+            "name": "Gemini 3.6 Flash (Medium)",
+            "description": "gemini-3.6-flash-medium"
+          },
+          {
+            "value": "gemini-3.6-flash-low",
+            "name": "Gemini 3.6 Flash (Low)",
+            "description": "gemini-3.6-flash-low"
+          },
+          {
+            "value": "gemini-3-flash-agent",
+            "name": "Gemini 3.5 Flash (High)",
+            "description": "gemini-3-flash-agent"
+          },
+          {
+            "value": "gemini-3.5-flash-low",
+            "name": "Gemini 3.5 Flash (Medium)",
+            "description": "gemini-3.5-flash-low"
+          },
+          {
+            "value": "gemini-3.5-flash-extra-low",
+            "name": "Gemini 3.5 Flash (Low)",
+            "description": "gemini-3.5-flash-extra-low"
+          },
+          {
+            "value": "gemini-pro-agent",
+            "name": "Gemini 3.1 Pro (High)",
+            "description": "gemini-pro-agent"
+          },
+          {
+            "value": "gemini-3.1-pro-low",
+            "name": "Gemini 3.1 Pro (Low)",
+            "description": "gemini-3.1-pro-low"
+          }
+        ]
+      },
+      {
+        "id": "mode",
+        "name": "Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "default",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default",
+            "description": "Default permission prompt flow"
+          },
+          {
+            "value": "auto_edit",
+            "name": "Auto Edit",
+            "description": "Auto-approve file edit tools"
+          },
+          {
+            "value": "yolo",
+            "name": "YOLO",
+            "description": "Auto-approve all tools"
+          }
+        ]
+      }
+    ]
+  },
+  "selectionProbe": {
+    "method": "session/set_config_option",
+    "configId": "model",
+    "requestedValue": "gemini-3.7-flash-medium",
+    "status": "success",
+    "returnedCurrentValue": "gemini-3.7-flash-medium",
+    "followUp": {
+      "streamingMethod": "session/update",
+      "stopReason": "end_turn",
+      "usage": "not-exposed",
+      "processExitCode": 0,
+      "shutdown": "EOF"
+    },
+    "nonGemini": {
+      "status": "not-run",
+      "reason": "session/new announced zero non-Gemini model IDs; no ID was invented from account labels"
+    }
+  },
+  "layerComparison": {
+    "rawAcp": {
+      "count": 11,
+      "ids": [
+        "gemini-3.7-flash-high",
+        "gemini-3.7-flash-medium",
+        "gemini-3.7-flash-low",
+        "gemini-3.6-flash-high",
+        "gemini-3.6-flash-medium",
+        "gemini-3.6-flash-low",
+        "gemini-3-flash-agent",
+        "gemini-3.5-flash-low",
+        "gemini-3.5-flash-extra-low",
+        "gemini-pro-agent",
+        "gemini-3.1-pro-low"
+      ]
+    },
+    "parserDiscovery": {
+      "count": 11,
+      "sameIdsAsRawAcp": true,
+      "providerInference": false
+    },
+    "apiAntigravity": {
+      "endpoint": "/api/antigravity",
+      "count": 11,
+      "sameIdsAsRawAcp": true
+    },
+    "unifiedCatalog": {
+      "providerId": "antigravity",
+      "count": 11,
+      "sameIdsAsRawAcp": true,
+      "providerInference": false
+    },
+    "roleFilter": {
+      "brain": 11,
+      "participant": 11,
+      "implementer": 11,
+      "reviewer": 11
+    },
+    "modelPicker": {
+      "countBeforeSearch": 11,
+      "filtering": "runtime group plus user text search only",
+      "sameIdsWhenSearchIsEmpty": true
+    }
+  },
+  "filterAudit": {
+    "geminiFilter": false,
+    "modelIdPrefixFilter": false,
+    "providerDiscardFilter": false,
+    "enumDiscardFilter": false,
+    "observedUnrelatedFilters": ["primary/default selector entries", "role matrix", "runtime group match", "text search"]
+  },
+  "conclusion": {
+    "gate": "RUNTIME_LIMITATION",
+    "cause": "The authenticated agy_acp_server.par session itself publishes only Gemini models.",
+    "platformCatalogChanged": false,
+    "action": "Do not invent or hardcode Claude/GPT-OSS models. Re-run this capture when the official runtime advertises them."
+  },
+  "classification": {
+    "CONFIRMED": [
+      "On 2026-08-30, oauth-personal authentication succeeded against build agy_acp_server_20260818_01_RC01.",
+      "session/new announced exactly the 11 model entries recorded above.",
+      "The same 11 IDs survived parser/discovery, /api/antigravity, the unified catalog, every enabled role filter, and ModelPicker with an empty search.",
+      "No platform filter by gemini, model ID prefix, provider, or enum was found in the Antigravity path.",
+      "gemini-3.7-flash-medium was accepted by session/set_config_option, followed by session/update and end_turn."
+    ],
+    "NOT_ANNOUNCED": [
+      "Claude Sonnet 4.6",
+      "Claude Opus 4.6",
+      "GPT-OSS 120B Medium"
+    ],
+    "NOT_TESTED": [
+      "session/set_config_option for a non-Gemini model, because session/new supplied no non-Gemini ID to test without inventing one."
+    ],
+    "INFERRED": [
+      "The agy CLI or IDE may expose a different account/model catalog; that possibility is outside the ACP session contract captured here and was not used as runtime evidence."
+    ]
+  }
+}

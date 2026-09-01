@@ -1,0 +1,410 @@
+{
+  "date": "2026-08-31",
+  "gate": "RESUME PRODUCTION GO WITH LIMITATIONS",
+  "scope": "chat, cancelamento e debate curto real; implementador/revisor não foram repetidos nesta coleta para preservar cota",
+  "evidenceNote": "A coleta inicial marcou o Chat como falho por um bug no sanitizador quando o workspace era vazio. O sanitizador foi corrigido; os marcadores e o campo passed foram corrigidos no registro sem repetir chamadas reais. Os eventos, usage e ações permanecem os observados na execução real.",
+  "limitations": [
+    "O caminho resume de implementador e revisor não teve novo E2E real nesta coleta; há cobertura de regressão e evidência E2E anterior do fluxo funcional, mas não uma nova prova específica de retomada nesses papéis."
+  ],
+  "runtime": {
+    "executable": "claude",
+    "authentication": "login oficial local do Claude Code; nenhum token/OAuth lido",
+    "chat": {
+      "model": "haiku",
+      "effort": "low"
+    },
+    "debate": {
+      "model": "opus",
+      "effort": "low",
+      "maxRounds": 2
+    },
+    "newSessionFlags": [
+      "-p",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages"
+    ],
+    "resumeFlags": [
+      "-p",
+      "--resume",
+      "<session_id>",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages"
+    ],
+    "forbidden": [
+      "--continue",
+      "MCP",
+      "Claude filesystem",
+      "Claude terminal",
+      "Claude tools"
+    ]
+  },
+  "invariants": {
+    "claudeTools": [],
+    "mcpServers": [],
+    "platformOwnsActions": true,
+    "acpMainDispatch": false,
+    "noOAuthRead": true
+  },
+  "chat": {
+    "runtime": {
+      "available": true,
+      "version": "2.1.251"
+    },
+    "model": "haiku",
+    "effort": "low",
+    "conversationId": "<conversation>",
+    "first": {
+      "eventCounts": {
+        "context_ledger": 1,
+        "metadata": 1,
+        "claude_delta": 1,
+        "cli_context": 1,
+        "cli_usage": 1,
+        "usage": 2,
+        "message": 1,
+        "task_cost": 1,
+        "done": 1,
+        "claude_cli_usage_summary": 1,
+        "interaction_telemetry": 1
+      },
+      "streamingDeltas": 1,
+      "stopReasons": [
+        "end_turn"
+      ],
+      "usage": {
+        "model": "haiku",
+        "effort": "low",
+        "processCount": 1,
+        "actionCount": 0,
+        "sessionActions": [
+          "new"
+        ],
+        "newSessions": 1,
+        "resumes": 0,
+        "resumeFallbacks": 0,
+        "sessionId": "session-1",
+        "inputTokens": 415,
+        "outputTokens": 76,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reportedCostUsd": 0.001824,
+        "durationMs": 2552,
+        "promptBytesByTurn": [
+          41
+        ],
+        "contextBytesByTurn": [
+          0
+        ]
+      },
+      "summary": {
+        "roles": [
+          {
+            "role": "brain:chat",
+            "models": [
+              "haiku"
+            ],
+            "efforts": [
+              "low"
+            ],
+            "sessionIds": [
+              "session-1"
+            ],
+            "calls": 1,
+            "newSessions": 1,
+            "resumes": 0,
+            "resumeFallbacks": 0,
+            "processes": 1,
+            "modelTurns": 1,
+            "inputTokens": 415,
+            "outputTokens": 76,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "reportedCostUsd": 0.001824,
+            "durationMs": 2552,
+            "actionCount": 0,
+            "promptBytes": 41,
+            "contextBytes": 0
+          }
+        ],
+        "total": {
+          "calls": 1,
+          "newSessions": 1,
+          "resumes": 0,
+          "resumeFallbacks": 0,
+          "processes": 1,
+          "modelTurns": 1,
+          "inputTokens": 415,
+          "outputTokens": 76,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "reportedCostUsd": 0.001824,
+          "durationMs": 2552,
+          "actionCount": 0,
+          "promptBytes": 41,
+          "contextBytes": 0
+        }
+      },
+      "markers": [
+        {
+          "origin": "brain",
+          "model": "haiku",
+          "text": "RESUME_CHAT_FIRST_OK"
+        }
+      ],
+      "errors": [],
+      "context": [
+        {
+          "turn": 1,
+          "promptBytes": 41,
+          "contextBytes": 0,
+          "origin": "brain"
+        }
+      ]
+    },
+    "second": {
+      "eventCounts": {
+        "context_ledger": 1,
+        "metadata": 1,
+        "claude_delta": 1,
+        "cli_context": 1,
+        "cli_usage": 1,
+        "usage": 2,
+        "message": 1,
+        "task_cost": 1,
+        "done": 1,
+        "claude_cli_usage_summary": 1,
+        "interaction_telemetry": 1
+      },
+      "streamingDeltas": 1,
+      "stopReasons": [
+        "end_turn"
+      ],
+      "usage": {
+        "model": "haiku",
+        "effort": "low",
+        "processCount": 1,
+        "actionCount": 0,
+        "sessionActions": [
+          "resume"
+        ],
+        "newSessions": 0,
+        "resumes": 1,
+        "resumeFallbacks": 0,
+        "sessionId": "session-1",
+        "inputTokens": 547,
+        "outputTokens": 55,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "reportedCostUsd": 0.000822,
+        "durationMs": 2088,
+        "promptBytesByTurn": [
+          42
+        ],
+        "contextBytesByTurn": [
+          0
+        ]
+      },
+      "summary": {
+        "roles": [
+          {
+            "role": "brain:chat",
+            "models": [
+              "haiku"
+            ],
+            "efforts": [
+              "low"
+            ],
+            "sessionIds": [
+              "session-1"
+            ],
+            "calls": 1,
+            "newSessions": 0,
+            "resumes": 1,
+            "resumeFallbacks": 0,
+            "processes": 1,
+            "modelTurns": 1,
+            "inputTokens": 547,
+            "outputTokens": 55,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "reportedCostUsd": 0.000822,
+            "durationMs": 2088,
+            "actionCount": 0,
+            "promptBytes": 42,
+            "contextBytes": 0
+          }
+        ],
+        "total": {
+          "calls": 1,
+          "newSessions": 0,
+          "resumes": 1,
+          "resumeFallbacks": 0,
+          "processes": 1,
+          "modelTurns": 1,
+          "inputTokens": 547,
+          "outputTokens": 55,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "reportedCostUsd": 0.000822,
+          "durationMs": 2088,
+          "actionCount": 0,
+          "promptBytes": 42,
+          "contextBytes": 0
+        }
+      },
+      "markers": [
+        {
+          "origin": "brain",
+          "model": "haiku",
+          "text": "RESUME_CHAT_SECOND_OK"
+        }
+      ],
+      "errors": [],
+      "context": [
+        {
+          "turn": 1,
+          "promptBytes": 42,
+          "contextBytes": 0,
+          "origin": "brain"
+        }
+      ]
+    },
+    "session": {
+      "role": "brain:chat",
+      "firstAction": [
+        "new"
+      ],
+      "secondAction": [
+        "resume"
+      ],
+      "sameLogicalConversation": true,
+      "officialSessionPersisted": true
+    },
+    "passed": true
+  },
+  "cancellation": {
+    "cancelRequested": true,
+    "streamClosed": true,
+    "busyAfterCancel": false,
+    "events": [
+      "context_ledger",
+      "metadata",
+      "error",
+      "provider_failure",
+      "task_cost",
+      "interaction_telemetry"
+    ],
+    "passed": true
+  },
+  "debate": {
+    "model": "opus",
+    "effort": "low",
+    "maxRounds": 2,
+    "result": {
+      "outcome": "reached",
+      "round": 1,
+      "improvements": [
+        "[Claude Opus · participante]: manter o bloco `<plano-acordado>` com no máximo ~6 linhas, para que ele não seja truncado de novo em rodadas seguintes — o truncamento foi o único obstáculo real de verificação nesta rodada.",
+        "[Claude Opus · participante]: no artefato final, emitir a string `OK` fora do bloco, evitando que o parser a confunda com conteúdo do plano.",
+        "[Claude Opus · participante]: registrar explicitamente na entrega que `printf resume-debate-proof` é marcador de formato, não teste funcional, para que auditoria futura não a interprete como validação de comportamento."
+      ]
+    },
+    "brain": {
+      "calls": 2,
+      "processes": 2,
+      "modelTurns": 2,
+      "newSessions": 1,
+      "resumes": 1,
+      "resumeFallbacks": 0,
+      "actions": 0,
+      "toolCalls": 0,
+      "inputTokens": 4,
+      "outputTokens": 2049,
+      "cacheReadTokens": 727,
+      "cacheWriteTokens": 3577,
+      "reportedCostUsd": 0.0886285,
+      "durationMs": 29227,
+      "promptBytes": 4717,
+      "contextBytes": 0,
+      "sessionActions": [
+        "new",
+        "resume"
+      ],
+      "sessionIds": [
+        "session-1"
+      ],
+      "stopReasons": [
+        "end_turn",
+        "end_turn"
+      ]
+    },
+    "participant": {
+      "calls": 1,
+      "processes": 1,
+      "modelTurns": 1,
+      "newSessions": 1,
+      "resumes": 0,
+      "resumeFallbacks": 0,
+      "actions": 0,
+      "toolCalls": 0,
+      "inputTokens": 2,
+      "outputTokens": 1555,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 2280,
+      "reportedCostUsd": 0.064072,
+      "durationMs": 24557,
+      "promptBytes": 5205,
+      "contextBytes": 0,
+      "sessionActions": [
+        "new"
+      ],
+      "sessionIds": [
+        "session-2"
+      ],
+      "stopReasons": [
+        "end_turn"
+      ]
+    },
+    "total": {
+      "calls": 3,
+      "processes": 3,
+      "modelTurns": 3,
+      "inputTokens": 6,
+      "outputTokens": 3604,
+      "cacheReadTokens": 727,
+      "cacheWriteTokens": 5857,
+      "reportedCostUsd": 0.15270050000000002,
+      "contextBytes": 0,
+      "toolCalls": 0
+    },
+    "sessionIsolation": true,
+    "eventTypes": {
+      "consensus": 7,
+      "participant_status": 7,
+      "consensus_plan": 1
+    },
+    "passed": true
+  },
+  "conclusion": {
+    "resumeRealFlow": true,
+    "callsPerChatTurn": [
+      1,
+      1
+    ],
+    "debateCalls": 3,
+    "debateProcesses": 3,
+    "debateRoundsReached": 1,
+    "opusAbnormalUsageObserved": false,
+    "remainingConsumptionSource": "model turns and the runtime-internal prompt/cache; manual history was zero on resumed turns"
+  }
+}

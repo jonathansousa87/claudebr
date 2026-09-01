@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, ShieldCheck } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { FieldDescription } from '@/components/ui/field'
-import { COMPOSER_TRIGGER_CLASS } from './types'
+import { COMPOSER_ICON_TRIGGER_CLASS } from './types'
 
 export const PERMISSION_MODE_LABELS: Record<string, string> = {
   default: 'Manual',
@@ -45,8 +45,14 @@ export function PermissionPicker({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" disabled={disabled} className={COMPOSER_TRIGGER_CLASS}>
-          <span>{PERMISSION_MODE_LABELS[permissionMode] ?? permissionMode}</span>
+        <button
+          type="button"
+          disabled={disabled}
+          className={COMPOSER_ICON_TRIGGER_CLASS}
+          aria-label={PERMISSION_MODE_LABELS[permissionMode] ?? permissionMode}
+          title={`Permissão: ${PERMISSION_MODE_LABELS[permissionMode] ?? permissionMode}`}
+        >
+          <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
       </DropdownMenuTrigger>

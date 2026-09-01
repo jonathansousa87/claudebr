@@ -85,10 +85,32 @@ describe('a permissão destaca a concessão de menor alcance', () => {
     const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
     render(<InteractionCard item={permissionItem({})} onReply={onReply} />)
     expect(screen.getByText('Permissão necessária')).toBeInTheDocument()
+    expect(screen.getByText('Revise a ação antes de permitir que o agente continue.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Negar' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Permitir uma vez' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Permitir nesta sessão' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sempre neste projeto' })).toBeInTheDocument()
+  })
+
+  it('mostra a permissão de escrita do Kiro como decisão pontual', () => {
+    const onReply = vi.fn(async (_outcome: ReplyOutcome) => {})
+    render(
+      <InteractionCard
+        item={permissionItem({
+          toolName: 'write',
+          canSession: false,
+          canPersist: false,
+          details: { path: 'src/login.html' },
+        })}
+        onReply={onReply}
+      />,
+    )
+
+    expect(screen.getByText('write')).toBeInTheDocument()
+    expect(screen.getByText(/src\/login\.html/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Permitir uma vez' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Permitir nesta sessão' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sempre neste projeto' })).toBeNull()
   })
 
   it('envia o motivo da recusa junto com a escolha', async () => {

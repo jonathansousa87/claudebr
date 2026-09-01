@@ -1,0 +1,357 @@
+{
+  "phase": "Fase 1.5",
+  "runId": "20260830T213101Z",
+  "outcome": "completed-with-failures",
+  "decision": "NO-GO",
+  "inventory": {
+    "codexVersion": "codex-cli 0.150.1",
+    "nodeVersion": "v22.23.2",
+    "sdk": {
+      "status": "NOT RUN",
+      "reason": "pacote @openai/codex-sdk não estava instalado localmente; não foi instalado para não misturar dependências ao repositório de produção"
+    },
+    "acp": {
+      "status": "NOT RUN",
+      "reason": "pacote codex-acp não estava instalado localmente e não é necessário para a comparação oficial escolhida"
+    }
+  },
+  "configuration": {
+    "model": "gpt-5.6-luna",
+    "effort": "low",
+    "sandbox": "workspace-write",
+    "approvalPolicy": "never",
+    "networkAccess": false,
+    "promptBytes": 866,
+    "promptChars": 866,
+    "promptSha256": "974f6d555e284cc8f784bf967fbd1ae7d1071facc447aafeeff61b27098bb55a",
+    "sameInitialTreeAcrossRuns": true,
+    "initialTrees": [
+      "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3"
+    ],
+    "authentication": "official Codex installation mechanism; credentials not captured"
+  },
+  "task": {
+    "fixture": "spikes/codex-adapter/benchmark-fixture",
+    "prompt": "You are working in a small benchmark repository. Complete the task end-to-end in this workspace.\n\n1. Inspect the repository and read the relevant documentation, implementation, and existing tests before editing.\n2. Run npm test before editing so you understand the starting failure.\n3. Locate the implementation responsible for building request options and fix the implementation so it obeys the documented contract, including nested headers and immutability.\n4. Do not modify test files, README.md, package.json, package-lock.json, or any other metadata. Do not add dependencies and do not use the network.\n5. Run npm test after editing and correct the implementation if necessary until the existing tests pass.\n6. Leave the minimal production-source diff needed for the fix. In the final response, briefly state the changed source file and the verification result.",
+    "expectedInitialTest": "fail",
+    "successRule": "after test passed + diff check passed + only src/request-options.js changed"
+  },
+  "surfaces": [
+    {
+      "surface": "normal-cli",
+      "cwd": "/tmp/claudebr-codex-phase1-5-20260830T213101Z/normal-cli",
+      "initialCommit": "8f7ea005e7e2873e5c8dc7ef0153f2982d3d863c",
+      "initialTree": "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3",
+      "tests": {
+        "before": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 153.1,
+          "timedOut": false,
+          "pid": 51,
+          "error": null,
+          "stdoutBytes": 0,
+          "stderrBytes": 0,
+          "passed": false
+        },
+        "after": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 154.49,
+          "timedOut": false,
+          "pid": 144,
+          "error": null,
+          "stdoutBytes": 0,
+          "stderrBytes": 0,
+          "passed": false
+        }
+      },
+      "task": {
+        "success": false,
+        "expectedChangedFiles": [
+          "src/request-options.js"
+        ],
+        "changedFiles": []
+      },
+      "evidence": {
+        "command": "codex",
+        "args": [
+          "--no-alt-screen",
+          "-m",
+          "gpt-5.6-luna",
+          "-s",
+          "workspace-write",
+          "-a",
+          "never",
+          "-C",
+          "/tmp/claudebr-codex-phase1-5-20260830T213101Z/normal-cli",
+          "-c",
+          "model_reasoning_effort=low",
+          "-c",
+          "sandbox_workspace_write.network_access=false",
+          "You are working in a small benchmark repository. Complete the task end-to-end in this workspace.\n\n1. Inspect the repository and read the relevant documentation, implementation, and existing tests before editing.\n2. Run npm test before editing so you understand the starting failure.\n3. Locate the implementation responsible for building request options and fix the implementation so it obeys the documented contract, including nested headers and immutability.\n4. Do not modify test files, README.md, package.json, package-lock.json, or any other metadata. Do not add dependencies and do not use the network.\n5. Run npm test after editing and correct the implementation if necessary until the existing tests pass.\n6. Leave the minimal production-source diff needed for the fix. In the final response, briefly state the changed source file and the verification result."
+        ],
+        "commandLineBytes": 1100,
+        "process": {
+          "command": "script",
+          "args": [
+            "-qefc",
+            "'codex' '--no-alt-screen' '-m' 'gpt-5.6-luna' '-s' 'workspace-write' '-a' 'never' '-C' '/tmp/claudebr-codex-phase1-5-20260830T213101Z/normal-cli' '-c' 'model_reasoning_effort=low' '-c' 'sandbox_workspace_write.network_access=false' 'You are working in a small benchmark repository. Complete the task end-to-end in this workspace.\n\n1. Inspect the repository and read the relevant documentation, implementation, and existing tests before editing.\n2. Run npm test before editing so you understand the starting failure.\n3. Locate the implementation responsible for building request options and fix the implementation so it obeys the documented contract, including nested headers and immutability.\n4. Do not modify test files, README.md, package.json, package-lock.json, or any other metadata. Do not add dependencies and do not use the network.\n5. Run npm test after editing and correct the implementation if necessary until the existing tests pass.\n6. Leave the minimal production-source diff needed for the fix. In the final response, briefly state the changed source file and the verification result.'",
+            "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T213101Z/normal-cli/normal-cli.transcript.log"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 203.64,
+          "timedOut": false,
+          "pid": 75,
+          "error": null,
+          "stdoutBytes": 1573,
+          "stderrBytes": 0
+        },
+        "transcriptBytes": 2823,
+        "protocolBytes": "NOT EXPOSED",
+        "threadId": "NOT EXPOSED",
+        "turnId": "NOT EXPOSED",
+        "modelTurns": "NOT EXPOSED",
+        "toolCalls": "NOT EXPOSED",
+        "toolResultBytes": "NOT EXPOSED",
+        "streaming": {
+          "deltaCount": "NOT EXPOSED",
+          "deltaBytes": "NOT EXPOSED",
+          "incrementalEventStream": "NOT EXPOSED"
+        },
+        "usage": "NOT EXPOSED",
+        "rateLimits": "NOT EXPOSED",
+        "eventTypes": "NOT EXPOSED"
+      },
+      "artifacts": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T213101Z/normal-cli"
+    },
+    {
+      "surface": "codex-exec",
+      "cwd": "/tmp/claudebr-codex-phase1-5-20260830T213101Z/codex-exec",
+      "initialCommit": "8f7ea005e7e2873e5c8dc7ef0153f2982d3d863c",
+      "initialTree": "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3",
+      "tests": {
+        "before": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 157.32,
+          "timedOut": false,
+          "pid": 182,
+          "error": null,
+          "stdoutBytes": 0,
+          "stderrBytes": 0,
+          "passed": false
+        },
+        "after": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 159.25,
+          "timedOut": false,
+          "pid": 224,
+          "error": null,
+          "stdoutBytes": 0,
+          "stderrBytes": 0,
+          "passed": false
+        }
+      },
+      "task": {
+        "success": false,
+        "expectedChangedFiles": [
+          "src/request-options.js"
+        ],
+        "changedFiles": []
+      },
+      "evidence": {
+        "command": "codex",
+        "args": [
+          "exec",
+          "--json",
+          "--ephemeral",
+          "-m",
+          "gpt-5.6-luna",
+          "-s",
+          "workspace-write",
+          "-a",
+          "never",
+          "-C",
+          "/tmp/claudebr-codex-phase1-5-20260830T213101Z/codex-exec",
+          "-c",
+          "model_reasoning_effort=low",
+          "-c",
+          "sandbox_workspace_write.network_access=false",
+          "--skip-git-repo-check",
+          "You are working in a small benchmark repository. Complete the task end-to-end in this workspace.\n\n1. Inspect the repository and read the relevant documentation, implementation, and existing tests before editing.\n2. Run npm test before editing so you understand the starting failure.\n3. Locate the implementation responsible for building request options and fix the implementation so it obeys the documented contract, including nested headers and immutability.\n4. Do not modify test files, README.md, package.json, package-lock.json, or any other metadata. Do not add dependencies and do not use the network.\n5. Run npm test after editing and correct the implementation if necessary until the existing tests pass.\n6. Leave the minimal production-source diff needed for the fix. In the final response, briefly state the changed source file and the verification result."
+        ],
+        "process": {
+          "command": "codex",
+          "args": [
+            "exec",
+            "--json",
+            "--ephemeral",
+            "-m",
+            "gpt-5.6-luna",
+            "-s",
+            "workspace-write",
+            "-a",
+            "never",
+            "-C",
+            "/tmp/claudebr-codex-phase1-5-20260830T213101Z/codex-exec",
+            "-c",
+            "model_reasoning_effort=low",
+            "-c",
+            "sandbox_workspace_write.network_access=false",
+            "--skip-git-repo-check",
+            "You are working in a small benchmark repository. Complete the task end-to-end in this workspace.\n\n1. Inspect the repository and read the relevant documentation, implementation, and existing tests before editing.\n2. Run npm test before editing so you understand the starting failure.\n3. Locate the implementation responsible for building request options and fix the implementation so it obeys the documented contract, including nested headers and immutability.\n4. Do not modify test files, README.md, package.json, package-lock.json, or any other metadata. Do not add dependencies and do not use the network.\n5. Run npm test after editing and correct the implementation if necessary until the existing tests pass.\n6. Leave the minimal production-source diff needed for the fix. In the final response, briefly state the changed source file and the verification result."
+          ],
+          "exitCode": 2,
+          "signal": null,
+          "durationMs": 8.68,
+          "timedOut": false,
+          "pid": 206,
+          "error": null,
+          "stdoutBytes": 0,
+          "stderrBytes": 306
+        },
+        "stdoutProtocolBytes": 0,
+        "stderrBytes": 306,
+        "parsedEventCount": 0,
+        "parseErrors": [],
+        "threadId": "NOT EXPOSED",
+        "turnId": "NOT EXPOSED",
+        "typeCounts": {},
+        "itemTypes": {},
+        "modelTurns": "NOT EXPOSED",
+        "completedTurns": "NOT EXPOSED",
+        "toolCalls": "NOT EXPOSED",
+        "toolResultBytes": "NOT EXPOSED",
+        "streaming": {
+          "deltaCount": 0,
+          "deltaBytes": 0,
+          "incrementalEventStream": false
+        },
+        "usage": "NOT EXPOSED",
+        "rateLimits": "NOT EXPOSED"
+      },
+      "artifacts": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T213101Z/codex-exec"
+    },
+    {
+      "surface": "app-server",
+      "cwd": "/tmp/claudebr-codex-phase1-5-20260830T213101Z/app-server",
+      "initialCommit": "451d857b7c386318f2dd352d2f64d0ce06b0d3d6",
+      "initialTree": "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3",
+      "tests": {
+        "before": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 155.15,
+          "timedOut": false,
+          "pid": 262,
+          "error": null,
+          "stdoutBytes": 0,
+          "stderrBytes": 0,
+          "passed": false
+        },
+        "after": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 158.28,
+          "timedOut": false,
+          "pid": 321,
+          "error": null,
+          "stdoutBytes": 0,
+          "stderrBytes": 0,
+          "passed": false
+        }
+      },
+      "task": {
+        "success": false,
+        "expectedChangedFiles": [
+          "src/request-options.js"
+        ],
+        "changedFiles": []
+      },
+      "evidence": {
+        "command": "codex",
+        "args": [
+          "app-server",
+          "--stdio"
+        ],
+        "process": {
+          "pid": 286,
+          "exitCode": 1,
+          "signal": "NOT EXPOSED",
+          "error": "App Server exited with 1"
+        },
+        "failure": "App Server exited with 1",
+        "shutdown": {
+          "code": 1,
+          "signal": null,
+          "escalation": "eof",
+          "durationMs": 0.12,
+          "orphan": "NOT FOUND",
+          "stderrBytes": 239,
+          "processError": null
+        },
+        "accountProbe": "NOT EXPOSED",
+        "threadId": "NOT EXPOSED",
+        "turnId": "NOT EXPOSED",
+        "typeCounts": {},
+        "itemTypes": {},
+        "modelTurns": 0,
+        "completedTurns": 0,
+        "toolCalls": 0,
+        "toolResultBytes": 0,
+        "streaming": {
+          "deltaCount": 0,
+          "deltaBytes": 0,
+          "firstDeltaAtMessage": "NOT EXPOSED",
+          "incrementalEventStream": false
+        },
+        "usage": "NOT EXPOSED",
+        "rateLimits": "NOT EXPOSED",
+        "protocolBytes": {
+          "outgoing": 137,
+          "incoming": 0,
+          "total": 137,
+          "messageCount": 1,
+          "jsonlFramingBytes": 1,
+          "payloadBytes": 136
+        },
+        "serverRequests": [],
+        "eventTypes": []
+      },
+      "artifacts": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T213101Z/app-server"
+    }
+  ],
+  "paths": {
+    "json": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T213101Z/report.json",
+    "markdown": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T213101Z/report.md",
+    "artifactRoot": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T213101Z",
+    "temporaryRunRoot": "/tmp/claudebr-codex-phase1-5-20260830T213101Z"
+  }
+}

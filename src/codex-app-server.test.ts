@@ -7,11 +7,14 @@ import {
   CodexAppServer,
   type CodexServerRequest,
   CodexTransportError,
+  CONSENSO_CODEX_PERMISSION_PROFILE,
+  createConsensoCodexAppServerArgs,
   declinedCodexServerRequest,
   DEFAULT_CODEX_CHAT_INSTRUCTIONS,
   DEFAULT_CODEX_DEBATE_INSTRUCTIONS,
   extractConsensus,
   stripTerminalControlSequences,
+  type CodexStreamEvent,
 } from './codex-app-server.js'
 
 type CodexMessage = {
@@ -311,9 +314,58 @@ describe('Codex consensus protocol', () => {
   test('does not infer consensus when the required marker is absent', () => {
     assert.deepEqual(extractConsensus('Talvez esteja correto.'), { text: 'Talvez esteja correto.' })
   })
+
+  test('recognizes markdown formatted markers (bold, italic, code, blockquotes, lists) without leaking them to text', () => {
+    assert.deepEqual(extractConsensus('Posição boa.\n\n**CONSENSO: SIM**'), {
+      text: 'Posição boa.',
+      agreed: true,
+    })
+    assert.deepEqual(extractConsensus('Posição boa.\n\n**CONSENSO:** **SIM**'), {
+      text: 'Posição boa.',
+      agreed: true,
+    })
+    assert.deepEqual(extractConsensus('Posição boa.\n\n> CONSENSO: SIM'), {
+      text: 'Posição boa.',
+      agreed: true,
+    })
+    assert.deepEqual(extractConsensus('Posição boa.\n\n- CONSENSO: SIM'), {
+      text: 'Posição boa.',
+      agreed: true,
+    })
+    assert.deepEqual(extractConsensus('Posição boa.\n\n1. CONSENSO: SIM'), {
+      text: 'Posição boa.',
+      agreed: true,
+    })
+    assert.deepEqual(extractConsensus('Posição boa.\n\n_CONSENSO: NÃO_'), {
+      text: 'Posição boa.',
+      agreed: false,
+    })
+    assert.deepEqual(extractConsensus('Posição boa.\n\n`CONSENSO: SIM`'), {
+      text: 'Posição boa.',
+      agreed: true,
+    })
+  })
+
+  test('does not match false positive substrings like CONSENSO: SIMULAÇÃO', () => {
+    assert.deepEqual(extractConsensus('Posição sobre CONSENSO: SIMULAÇÃO e testes.'), {
+      text: 'Posição sobre CONSENSO: SIMULAÇÃO e testes.',
+    })
+  })
 })
 
 describe('Codex read-only permissions', () => {
+  test('starts the official server with an exact-read, root-denying profile', () => {
+    const args = createConsensoCodexAppServerArgs('/project')
+    assert.deepEqual(args.slice(0, 3), [
+      'app-server',
+      '-c',
+      `default_permissions=\"${CONSENSO_CODEX_PERMISSION_PROFILE}\"`,
+    ])
+    assert.match(args[4] ?? '', new RegExp(`permissions\\.${CONSENSO_CODEX_PERMISSION_PROFILE}`))
+    assert.match(args[4] ?? '', /":root"=\"deny\"/)
+    assert.match(args[4] ?? '', /\"\/project\"=\"read\"/)
+  })
+
   test('declines command and file changes instead of authorizing them', () => {
     assert.deepEqual(declinedCodexServerRequest('item/commandExecution/requestApproval'), {
       decision: 'decline',
@@ -347,6 +399,106 @@ describe('Codex read-only permissions', () => {
 })
 
 describe('Codex app-server stream', () => {
+  test('maps item/agentMessage/delta incrementally and emits one authoritative completion', async () => {
+    const fake = fakeProcess((message, self) => {
+      if (message.method === 'turn/start') {
+        self.reply({ id: message.id, result: { turn: { id: 'codex-turn-stream' } } })
+        self.reply({
+          method: 'item/started',
+          params: {
+            threadId: 'codex-thread-nova',
+            turnId: 'codex-turn-stream',
+            item: { type: 'agentMessage', id: 'message-stream', text: '', phase: 'final_answer' },
+          },
+        })
+        self.reply({
+          method: 'item/agentMessage/delta',
+          params: {
+            threadId: 'codex-thread-nova',
+            turnId: 'codex-turn-stream',
+            itemId: 'message-stream',
+            delta: 'primeiro ',
+          },
+        })
+        self.reply({
+          method: 'item/agentMessage/delta',
+          params: {
+            threadId: 'codex-thread-nova',
+            turnId: 'codex-turn-stream',
+            itemId: 'message-stream',
+            delta: 'delta',
+          },
+        })
+        self.reply({
+          method: 'item/completed',
+          params: {
+            threadId: 'codex-thread-nova',
+            turnId: 'codex-turn-stream',
+            item: { type: 'agentMessage', id: 'message-stream', text: 'primeiro delta', phase: 'final_answer' },
+          },
+        })
+        self.reply({
+          method: 'turn/completed',
+          params: { threadId: 'codex-thread-nova', turn: { id: 'codex-turn-stream', status: 'completed' } },
+        })
+        return
+      }
+      answerHandshake(message, self)
+    })
+    const client = new CodexAppServer('/project', () => fake)
+    try {
+      const threadId = await client.startOrResumeThread()
+      const events: CodexStreamEvent[] = []
+      const result = await client.runTurn(threadId, 'stream', event => events.push(event))
+
+      assert.deepEqual(events.filter(event => event.type === 'message_delta').map(event => event.delta), [
+        'primeiro ',
+        'delta',
+      ])
+      assert.deepEqual(events.filter(event => event.type === 'message').map(event => event.text), ['primeiro delta'])
+      assert.equal(result.text, 'primeiro delta')
+    } finally {
+      client.close()
+    }
+  })
+
+  test('exposes opt-in protocol evidence and closes the App Server through EOF', async () => {
+    const wire: Array<{ direction: string; method?: unknown; id?: unknown; params?: unknown }> = []
+    const fake = fakeProcess(answerHandshake)
+    fake.stdin.on('end', () => fake.emit('exit', 0, null))
+    const client = new CodexAppServer('/project', () => fake, 5_000, (direction, message) => {
+      wire.push({ direction, method: message.method, id: message.id, params: message.params })
+    })
+    await client.startOrResumeThread()
+
+    const shutdown = await client.closeGracefully()
+
+    assert.deepEqual(shutdown, { code: 0, signal: null, escalation: 'eof' })
+    assert.equal(wire.some(entry => entry.direction === 'outgoing' && entry.method === 'initialize'), true)
+    assert.deepEqual(
+      (wire.find(entry => entry.direction === 'outgoing' && entry.method === 'initialize')?.params as Record<string, unknown>)
+        ?.capabilities,
+      { experimentalApi: true },
+    )
+    assert.equal(wire.some(entry => entry.direction === 'outgoing' && entry.method === 'thread/start'), true)
+    assert.equal(wire.some(entry => entry.direction === 'incoming' && entry.method === undefined && entry.id !== undefined), true)
+    assert.equal(fake.killCount, 0)
+  })
+
+  test('does not escalate a process that already exposes a terminal exit state', async () => {
+    const fake = fakeProcess(answerHandshake)
+    const client = new CodexAppServer('/project', () => fake)
+    await client.startOrResumeThread()
+
+    const terminalState = fake as unknown as { exitCode: number | null; signalCode: NodeJS.Signals | null }
+    terminalState.exitCode = 0
+    terminalState.signalCode = null
+    const shutdown = await client.closeGracefully()
+
+    assert.deepEqual(shutdown, { code: 0, signal: null, escalation: 'eof' })
+    assert.equal(fake.killCount, 0)
+  })
+
   test('waits for the client to answer an MCP elicitation before continuing', async () => {
     const responses: unknown[] = []
     const requests: CodexServerRequest[] = []
@@ -404,6 +556,7 @@ describe('Codex app-server stream', () => {
 
       const turn = requests.find(request => request.method === 'turn/start')
       assert.equal(turn?.params?.model, 'gpt-5.6-luna')
+      assert.equal(turn?.params?.permissions, CONSENSO_CODEX_PERMISSION_PROFILE)
     } finally {
       client.close()
     }
@@ -483,6 +636,9 @@ describe('Codex app-server stream', () => {
       await client.startOrResumeThread()
       const start = fake.received.find(message => message.method === 'thread/start')
       assert.equal(start?.params?.developerInstructions, DEFAULT_CODEX_DEBATE_INSTRUCTIONS)
+      assert.equal(start?.params?.permissions, CONSENSO_CODEX_PERMISSION_PROFILE)
+      assert.match(String(start?.params?.developerInstructions), /português do Brasil/i)
+      assert.doesNotMatch(String(start?.params?.developerInstructions), /in English/i)
       assert.match(String(start?.params?.developerInstructions), /CONSENSO: SIM/)
     } finally {
       client.close()
@@ -496,7 +652,134 @@ describe('Codex app-server stream', () => {
       await client.startOrResumeThread(undefined, undefined, DEFAULT_CODEX_CHAT_INSTRUCTIONS)
       const start = fake.received.find(message => message.method === 'thread/start')
       assert.equal(start?.params?.developerInstructions, DEFAULT_CODEX_CHAT_INSTRUCTIONS)
+      assert.equal(start?.params?.permissions, CONSENSO_CODEX_PERMISSION_PROFILE)
+      assert.match(String(start?.params?.developerInstructions), /português do Brasil/i)
+      assert.doesNotMatch(String(start?.params?.developerInstructions), /in English/i)
       assert.doesNotMatch(String(start?.params?.developerInstructions), /CONSENSO/)
+    } finally {
+      client.close()
+    }
+  })
+
+  test('starts implementation threads with Brazilian Portuguese instructions', async () => {
+    const fake = fakeProcess(answerHandshake)
+    const client = new CodexAppServer('/project', () => fake)
+    try {
+      await client.startImplementationThread(undefined, {
+        approvalPolicy: 'on-request',
+        sandboxPolicy: { type: 'workspaceWrite', networkAccess: true },
+      })
+      const start = fake.received.find(message => message.method === 'thread/start')
+      assert.match(String(start?.params?.developerInstructions), /português do Brasil/i)
+      assert.doesNotMatch(String(start?.params?.developerInstructions), /in English/i)
+      assert.deepEqual(start?.params?.approvalPolicy, {
+        granular: {
+          mcp_elicitations: true,
+          request_permissions: true,
+          rules: true,
+          sandbox_approval: true,
+          skill_approval: false,
+        },
+      })
+      assert.equal(start?.params?.permissions, CONSENSO_CODEX_PERMISSION_PROFILE)
+      assert.equal('sandbox' in (start?.params ?? {}), false)
+      assert.equal(start?.params?.approvalsReviewer, 'user')
+    } finally {
+      client.close()
+    }
+  })
+
+  test('keeps reviewer threads read-only and independent from implementer approval policy', async () => {
+    const fake = fakeProcess(answerHandshake)
+    const client = new CodexAppServer('/project', () => fake)
+    try {
+      await client.startReviewThread()
+      const start = fake.received.find(message => message.method === 'thread/start')
+      assert.equal(start?.params?.approvalPolicy, 'never')
+      assert.equal(start?.params?.permissions, CONSENSO_CODEX_PERMISSION_PROFILE)
+      assert.equal('sandbox' in (start?.params ?? {}), false)
+    } finally {
+      client.close()
+    }
+  })
+
+  test('entrega o item fileChange observado e mantém o perfil exact-read', async () => {
+    const target = '/project/allowed.txt'
+    let observedRequest: CodexServerRequest | undefined
+    const fake = fakeProcess((message, self) => {
+      if (answerHandshake(message, self)) return
+      if (message.method === 'turn/start') {
+        self.reply({ id: message.id, result: { turn: { id: 'codex-turn-permission' } } })
+        self.reply({
+          method: 'item/started',
+          params: {
+            threadId: 'codex-thread-nova',
+            turnId: 'codex-turn-permission',
+            item: {
+              type: 'fileChange',
+              id: 'file-change-1',
+              changes: [{ path: target, kind: { type: 'add' }, diff: 'conteúdo privado' }],
+              status: 'inProgress',
+            },
+          },
+        })
+        self.reply({
+          id: 700,
+          method: 'item/fileChange/requestApproval',
+          params: {
+            threadId: 'codex-thread-nova',
+            turnId: 'codex-turn-permission',
+            itemId: 'file-change-1',
+            reason: 'aprovar alteração',
+          },
+        })
+      } else if (message.id === 700 && message.result) {
+        self.reply({
+          method: 'item/completed',
+          params: {
+            threadId: 'codex-thread-nova',
+            turnId: 'codex-turn-permission',
+            item: {
+              type: 'fileChange',
+              id: 'file-change-1',
+              changes: [{ path: target, kind: { type: 'add' }, diff: 'conteúdo privado' }],
+              status: 'completed',
+            },
+          },
+        })
+        self.reply({
+          method: 'turn/completed',
+          params: {
+            threadId: 'codex-thread-nova',
+            turn: { id: 'codex-turn-permission', status: 'completed' },
+          },
+        })
+      }
+    })
+    const client = new CodexAppServer('/project', () => fake)
+    try {
+      await client.startOrResumeThread()
+      const result = await client.runImplementationTurn(
+        'codex-thread-nova',
+        'probe',
+        () => undefined,
+        undefined,
+        { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite', networkAccess: true } },
+        undefined,
+        async request => {
+          observedRequest = request
+          return { decision: 'accept' }
+        },
+      )
+
+      assert.equal(result.status, 'completed')
+      assert.equal(observedRequest?.method, 'item/fileChange/requestApproval')
+      assert.deepEqual(observedRequest?.item?.changes, [{ path: target, kind: { type: 'add' }, diff: 'conteúdo privado' }])
+      const turn = fake.received.find(message => message.method === 'turn/start')
+      assert.equal(turn?.params?.permissions, CONSENSO_CODEX_PERMISSION_PROFILE)
+      assert.equal('sandboxPolicy' in (turn?.params ?? {}), false)
+      assert.equal(turn?.params?.approvalsReviewer, 'user')
+      assert.deepEqual(fake.received.find(message => message.id === 700)?.result, { decision: 'accept' })
     } finally {
       client.close()
     }

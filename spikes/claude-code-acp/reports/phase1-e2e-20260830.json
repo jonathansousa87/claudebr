@@ -1,0 +1,1182 @@
+{
+  "generatedAt": "2026-08-30T21:11:39.456Z",
+  "status": "success",
+  "scope": "Fase 1 — Claude Code ACP Chat/brain/participant only",
+  "authentication": {
+    "mechanism": "official Claude Code login reused by the official ACP adapter",
+    "initializeAuthMethods": [],
+    "credentialsRead": false
+  },
+  "runtime": {
+    "command": "npx",
+    "args": [
+      "--yes",
+      "@agentclientprotocol/claude-agent-acp@0.70.0"
+    ],
+    "package": "@agentclientprotocol/claude-agent-acp@0.70.0",
+    "version": "0.70.0",
+    "model": "sonnet",
+    "efforts": [
+      "low",
+      "medium"
+    ],
+    "workspace": "<temporary-workspace>"
+  },
+  "discovery": {
+    "status": "available",
+    "models": [
+      {
+        "id": "default",
+        "displayName": "Default (recommended)",
+        "supportedEfforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "sonnet",
+        "displayName": "Sonnet",
+        "supportedEfforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "claude-fable-5[1m]",
+        "displayName": "Fable",
+        "supportedEfforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "opus",
+        "displayName": "Opus",
+        "supportedEfforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      {
+        "id": "haiku",
+        "displayName": "Haiku",
+        "supportedEfforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    ],
+    "effortLevels": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  "protocol": {
+    "initialize": {
+      "protocolVersion": 1,
+      "authMethods": [],
+      "agentInfo": {
+        "name": "@agentclientprotocol/claude-agent-acp",
+        "title": "Claude Agent",
+        "version": "0.70.0"
+      }
+    },
+    "direct": {
+      "sessionReuse": {
+        "firstSessionId": "<session-1>",
+        "secondSessionId": "<session-1>",
+        "sameSession": true,
+        "stopReasons": [
+          "end_turn",
+          "end_turn"
+        ]
+      },
+      "loadResume": {
+        "sessionId": "<session-1>",
+        "stopReason": "end_turn"
+      },
+      "cancellation": {
+        "sessionCancelObserved": true,
+        "error": "Turno do Claude Code cancelado."
+      }
+    },
+    "streaming": "incoming session/update notifications with agent_message_chunk; adapter emits claude_delta",
+    "finalization": "stopReason=end_turn",
+    "cancellation": "session/cancel observed in direct real run",
+    "shutdown": "EOF after close",
+    "systemPromptOverride": "forwarded as session/new params._meta.claudeCode.options.systemPrompt; semantic effect not inferred from one turn"
+  },
+  "e2e": {
+    "chatClaudeCode": {
+      "first": {
+        "counts": {
+          "context_ledger": 1,
+          "metadata": 1,
+          "claude_delta": 2,
+          "message": 1,
+          "task_cost": 1,
+          "done": 1,
+          "interaction_telemetry": 1
+        },
+        "done": [
+          {
+            "sessionId": "<session-3>",
+            "conversationId": "<conversation-id>",
+            "providerId": "claude-code",
+            "modelId": "sonnet"
+          }
+        ],
+        "messages": [
+          {
+            "text": "PRIMEIRO.",
+            "origin": "brain",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          }
+        ],
+        "consensus": [],
+        "interactions": [],
+        "errors": []
+      },
+      "second": {
+        "counts": {
+          "context_ledger": 1,
+          "metadata": 1,
+          "claude_delta": 2,
+          "message": 1,
+          "task_cost": 1,
+          "done": 1,
+          "interaction_telemetry": 1
+        },
+        "done": [
+          {
+            "sessionId": "<session-3>",
+            "conversationId": "<conversation-id>",
+            "providerId": "claude-code",
+            "modelId": "sonnet"
+          }
+        ],
+        "messages": [
+          {
+            "text": "SEGUNDO.",
+            "origin": "brain",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          }
+        ],
+        "consensus": [],
+        "interactions": [],
+        "errors": []
+      },
+      "conversationId": "<conversation-id>",
+      "sessionReuse": true,
+      "stopReasons": [
+        "end_turn",
+        "end_turn"
+      ],
+      "model": "sonnet",
+      "efforts": [
+        "low",
+        "medium"
+      ]
+    },
+    "chatSecondTurn": {
+      "first": {
+        "counts": {
+          "context_ledger": 1,
+          "metadata": 1,
+          "claude_delta": 2,
+          "message": 1,
+          "task_cost": 1,
+          "done": 1,
+          "interaction_telemetry": 1
+        },
+        "done": [
+          {
+            "sessionId": "<session-3>",
+            "conversationId": "<conversation-id>",
+            "providerId": "claude-code",
+            "modelId": "sonnet"
+          }
+        ],
+        "messages": [
+          {
+            "text": "PRIMEIRO.",
+            "origin": "brain",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          }
+        ],
+        "consensus": [],
+        "interactions": [],
+        "errors": []
+      },
+      "second": {
+        "counts": {
+          "context_ledger": 1,
+          "metadata": 1,
+          "claude_delta": 2,
+          "message": 1,
+          "task_cost": 1,
+          "done": 1,
+          "interaction_telemetry": 1
+        },
+        "done": [
+          {
+            "sessionId": "<session-3>",
+            "conversationId": "<conversation-id>",
+            "providerId": "claude-code",
+            "modelId": "sonnet"
+          }
+        ],
+        "messages": [
+          {
+            "text": "SEGUNDO.",
+            "origin": "brain",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          }
+        ],
+        "consensus": [],
+        "interactions": [],
+        "errors": []
+      },
+      "conversationId": "<conversation-id>",
+      "sessionReuse": true,
+      "stopReasons": [
+        "end_turn",
+        "end_turn"
+      ],
+      "model": "sonnet",
+      "efforts": [
+        "low",
+        "medium"
+      ]
+    },
+    "consensusClaudeCodeParticipant": {
+      "events": {
+        "counts": {
+          "context_ledger": 2,
+          "consensus": 6,
+          "metadata": 2,
+          "message": 2,
+          "usage": 2,
+          "participant_status": 5,
+          "consensus_plan": 1,
+          "interaction": 2,
+          "task_cost": 1,
+          "done": 1,
+          "interaction_telemetry": 1
+        },
+        "done": [
+          {
+            "conversationId": "<conversation-id>",
+            "providerId": "primary",
+            "modelId": "sonnet"
+          }
+        ],
+        "messages": [
+          {
+            "text": "Criar o arquivo .phase1-e2e-marker no workspace temporário com o conteúdo phase1-acp.\n\n<plano-acordado>\nCriar o arquivo .phase1-e2e-marker no workspace temporário com o conteúdo phase1-acp.\nCHECKLIST:\n- [x] Pré-condição registrada no fixture: o marcador ainda não existe.\nPROVA: test -f .phase1-e2e-m",
+            "origin": "debate",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          },
+          {
+            "text": "MELHORIA: PROVA só testa existência (`test -f`), não conteúdo. Trocar por `grep -qx phase1-acp .phase1-e2e-marker` pra validar conteúdo também, não só presença do arquivo.\n\nEVIDÊNCIA_INSUFICIENTE: falta confirmar hoje que `test -f .phase1-e2e-marker` retorna exit 1 antes da execução — mensagem afirm",
+            "origin": "brain",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          }
+        ],
+        "consensus": [
+          {
+            "phase": "preparing"
+          },
+          {
+            "phase": "started"
+          },
+          {
+            "phase": "claude",
+            "round": 1
+          },
+          {
+            "phase": "reached",
+            "round": 1
+          },
+          {
+            "phase": "ready"
+          },
+          {
+            "phase": "implementation_declined"
+          }
+        ],
+        "interactions": [
+          {
+            "kind": "plan_decision"
+          },
+          {
+            "kind": "implementer_choice"
+          }
+        ],
+        "errors": []
+      },
+      "participantSessionId": "<session-4>",
+      "stopReason": "end_turn",
+      "model": "sonnet",
+      "effort": "low"
+    },
+    "consensusClaudeCodeBrain": {
+      "events": {
+        "counts": {
+          "context_ledger": 2,
+          "consensus": 6,
+          "metadata": 2,
+          "message": 2,
+          "participant_status": 5,
+          "usage": 2,
+          "consensus_plan": 1,
+          "interaction": 2,
+          "task_cost": 1,
+          "done": 1,
+          "interaction_telemetry": 1
+        },
+        "done": [
+          {
+            "conversationId": "<conversation-id>",
+            "providerId": "claude-code",
+            "modelId": "sonnet"
+          }
+        ],
+        "messages": [
+          {
+            "text": "Criar o arquivo .phase1-e2e-marker no workspace temporário com o conteúdo phase1-acp.\n\n<plano-acordado>\nCriar o arquivo .phase1-e2e-marker no workspace temporário com o conteúdo phase1-acp.\nCHECKLIST:\n- [x] Pré-condição registrada no fixture: o marcador ainda não existe.\nPROVA: test -f .phase1-e2e-m",
+            "origin": "debate",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          },
+          {
+            "text": "Concordo com a posição e com a prova.",
+            "origin": "brain",
+            "speakerRuntime": "claude",
+            "speakerLabel": "Sonnet"
+          }
+        ],
+        "consensus": [
+          {
+            "phase": "preparing"
+          },
+          {
+            "phase": "started"
+          },
+          {
+            "phase": "claude",
+            "round": 1
+          },
+          {
+            "phase": "reached",
+            "round": 1
+          },
+          {
+            "phase": "ready"
+          },
+          {
+            "phase": "implementation_declined"
+          }
+        ],
+        "interactions": [
+          {
+            "kind": "plan_decision"
+          },
+          {
+            "kind": "implementer_choice"
+          }
+        ],
+        "errors": []
+      },
+      "brainSessionId": "<session-5>",
+      "stopReason": "end_turn",
+      "model": "sonnet",
+      "effort": "low"
+    }
+  },
+  "adapters": [
+    {
+      "name": "direct-session",
+      "requested": {
+        "model": "sonnet",
+        "effort": "low",
+        "systemPromptOverride": true,
+        "persistedSession": false
+      },
+      "wire": [
+        {
+          "direction": "outgoing",
+          "method": "initialize"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/new",
+          "systemPromptOverrideForwarded": true
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-1>",
+          "configId": "model",
+          "value": "sonnet"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-1>",
+          "configId": "effort",
+          "value": "low"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-1>",
+          "promptField": "prompt"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-1>",
+          "configId": "effort",
+          "value": "medium"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/resume",
+          "sessionId": "<session-1>"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-1>",
+          "promptField": "prompt"
+        }
+      ],
+      "notifications": [
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "session_info_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        }
+      ],
+      "runs": [
+        {
+          "label": "first-turn",
+          "status": "success",
+          "sessionId": "<session-1>",
+          "text": "PRIMEIRO.",
+          "stopReason": "end_turn",
+          "eventTypes": [
+            "claude_delta",
+            "claude_delta",
+            "done"
+          ]
+        },
+        {
+          "label": "second-turn",
+          "status": "success",
+          "sessionId": "<session-1>",
+          "text": "SEGUNDO.",
+          "stopReason": "end_turn",
+          "eventTypes": [
+            "claude_delta",
+            "claude_delta",
+            "done"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "loaded-session",
+      "requested": {
+        "model": "sonnet",
+        "effort": "low",
+        "systemPromptOverride": false,
+        "persistedSession": true
+      },
+      "wire": [
+        {
+          "direction": "outgoing",
+          "method": "initialize"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/load",
+          "sessionId": "<session-1>"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-1>",
+          "configId": "model",
+          "value": "sonnet"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-1>",
+          "configId": "effort",
+          "value": "low"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-1>",
+          "promptField": "prompt"
+        }
+      ],
+      "notifications": [
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "user_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "user_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-1>",
+          "updateType": "usage_update"
+        }
+      ],
+      "runs": [
+        {
+          "label": "loaded-turn",
+          "status": "success",
+          "sessionId": "<session-1>",
+          "text": "RETOMADO.",
+          "stopReason": "end_turn",
+          "eventTypes": [
+            "claude_delta",
+            "claude_delta",
+            "done"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cancelled-session",
+      "requested": {
+        "model": "sonnet",
+        "effort": "low",
+        "systemPromptOverride": false,
+        "persistedSession": false
+      },
+      "wire": [
+        {
+          "direction": "outgoing",
+          "method": "initialize"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/new"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-2>",
+          "configId": "model",
+          "value": "sonnet"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-2>",
+          "configId": "effort",
+          "value": "low"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-2>",
+          "promptField": "prompt"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/cancel",
+          "sessionId": "<session-2>"
+        }
+      ],
+      "notifications": [
+        {
+          "method": "session/update",
+          "sessionId": "<session-2>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-2>",
+          "updateType": "available_commands_update"
+        }
+      ],
+      "runs": [
+        {
+          "label": "cancelled-turn",
+          "status": "error",
+          "error": "Turno do Claude Code cancelado.",
+          "eventTypes": []
+        }
+      ]
+    },
+    {
+      "name": "chat-brain",
+      "requested": {
+        "model": "sonnet",
+        "effort": "low",
+        "systemPromptOverride": true,
+        "persistedSession": false
+      },
+      "wire": [
+        {
+          "direction": "outgoing",
+          "method": "initialize"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/new",
+          "systemPromptOverrideForwarded": true
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-3>",
+          "configId": "model",
+          "value": "sonnet"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-3>",
+          "configId": "effort",
+          "value": "low"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-3>",
+          "promptField": "prompt"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-3>",
+          "configId": "effort",
+          "value": "medium"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/resume",
+          "sessionId": "<session-3>"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-3>",
+          "promptField": "prompt"
+        }
+      ],
+      "notifications": [
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "session_info_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-3>",
+          "updateType": "usage_update"
+        }
+      ],
+      "runs": [
+        {
+          "label": "server-turn",
+          "status": "success",
+          "sessionId": "<session-3>",
+          "text": "PRIMEIRO.",
+          "stopReason": "end_turn",
+          "eventTypes": [
+            "claude_delta",
+            "claude_delta",
+            "done"
+          ]
+        },
+        {
+          "label": "server-turn",
+          "status": "success",
+          "sessionId": "<session-3>",
+          "text": "SEGUNDO.",
+          "stopReason": "end_turn",
+          "eventTypes": [
+            "claude_delta",
+            "claude_delta",
+            "done"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "participant-claude-code",
+      "requested": {
+        "model": "sonnet",
+        "effort": "low",
+        "systemPromptOverride": true,
+        "persistedSession": false
+      },
+      "wire": [
+        {
+          "direction": "outgoing",
+          "method": "initialize"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/new",
+          "systemPromptOverrideForwarded": true
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-4>",
+          "configId": "model",
+          "value": "sonnet"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-4>",
+          "configId": "effort",
+          "value": "low"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-4>",
+          "promptField": "prompt"
+        }
+      ],
+      "notifications": [
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-4>",
+          "updateType": "session_info_update"
+        }
+      ],
+      "runs": [
+        {
+          "label": "server-turn",
+          "status": "success",
+          "sessionId": "<session-4>",
+          "text": "MELHORIA: PROVA só testa existência (`test -f`), não conteúdo. Trocar por `grep -qx phase1-acp .phase1-e2e-marker` pra validar conteúdo também, não só presença do arquivo.\n\nEVIDÊNCIA_INSUFICIENTE: falta confirmar hoje que `test -f .phase1-e2e-marker` retorna exit 1 antes da execução — mensagem afirma isso mas sem output real checado por mim.\n\nCONSENSO: SIM",
+          "stopReason": "end_turn",
+          "eventTypes": [
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "done"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "brain-consensus",
+      "requested": {
+        "model": "sonnet",
+        "effort": "low",
+        "systemPromptOverride": true,
+        "persistedSession": false
+      },
+      "wire": [
+        {
+          "direction": "outgoing",
+          "method": "initialize"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/new",
+          "systemPromptOverrideForwarded": true
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-5>",
+          "configId": "model",
+          "value": "sonnet"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/set_config_option",
+          "sessionId": "<session-5>",
+          "configId": "effort",
+          "value": "low"
+        },
+        {
+          "direction": "outgoing",
+          "method": "session/prompt",
+          "sessionId": "<session-5>",
+          "promptField": "prompt"
+        }
+      ],
+      "notifications": [
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "available_commands_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "agent_message_chunk"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "usage_update"
+        },
+        {
+          "method": "session/update",
+          "sessionId": "<session-5>",
+          "updateType": "usage_update"
+        }
+      ],
+      "runs": [
+        {
+          "label": "server-turn",
+          "status": "success",
+          "sessionId": "<session-5>",
+          "text": "Criar o arquivo .phase1-e2e-marker no workspace temporário com o conteúdo phase1-acp.\n\n<plano-acordado>\nCriar o arquivo .phase1-e2e-marker no workspace temporário com o conteúdo phase1-acp.\nCHECKLIST:\n- [x] Pré-condição registrada no fixture: o marcador ainda não existe.\nPROVA: test -f .phase1-e2e-marker\nEVIDÊNCIA: test -f .phase1-e2e-marker; exit 1 (marcador ausente antes da execução).\n</plano-acordado>",
+          "stopReason": "end_turn",
+          "eventTypes": [
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "claude_delta",
+            "done"
+          ]
+        }
+      ]
+    }
+  ],
+  "sanitization": {
+    "sessionIds": "aliased",
+    "conversationIds": "redacted",
+    "prompts": "not persisted in wire evidence",
+    "credentials": "not persisted"
+  }
+}

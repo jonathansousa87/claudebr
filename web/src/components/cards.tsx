@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from 'react'
+import { AlertTriangle, CheckCircle2, Circle, Terminal, UserRound } from 'lucide-react'
 
 import { formatDurationMs, formatUsd } from '@/lib/format'
 import type { ConversationItem, DebateMainItem, UsageTotalData } from '@/state/conversation'
@@ -15,12 +16,12 @@ import { ResponseActions } from './ResponseActions'
  */
 
 export const SPEAKER_THEMES = [
-  { bg: 'bg-[#38bdf8]', text: 'text-[#38bdf8]', badgeBg: 'bg-[#38bdf8]/15', border: 'border-[#38bdf8]/30' },
-  { bg: 'bg-[#a78bfa]', text: 'text-[#a78bfa]', badgeBg: 'bg-[#a78bfa]/15', border: 'border-[#a78bfa]/30' },
-  { bg: 'bg-[#f472b6]', text: 'text-[#f472b6]', badgeBg: 'bg-[#f472b6]/15', border: 'border-[#f472b6]/30' },
-  { bg: 'bg-[#fb923c]', text: 'text-[#fb923c]', badgeBg: 'bg-[#fb923c]/15', border: 'border-[#fb923c]/30' },
-  { bg: 'bg-[#2dd4bf]', text: 'text-[#2dd4bf]', badgeBg: 'bg-[#2dd4bf]/15', border: 'border-[#2dd4bf]/30' },
-  { bg: 'bg-[#e879f9]', text: 'text-[#e879f9]', badgeBg: 'bg-[#e879f9]/15', border: 'border-[#e879f9]/30' },
+  { bg: 'bg-speaker-1', text: 'text-speaker-1', badgeBg: 'bg-speaker-1-soft', border: 'border-speaker-1/30' },
+  { bg: 'bg-speaker-2', text: 'text-speaker-2', badgeBg: 'bg-speaker-2-soft', border: 'border-speaker-2/30' },
+  { bg: 'bg-speaker-3', text: 'text-speaker-3', badgeBg: 'bg-speaker-3-soft', border: 'border-speaker-3/30' },
+  { bg: 'bg-speaker-4', text: 'text-speaker-4', badgeBg: 'bg-speaker-4-soft', border: 'border-speaker-4/30' },
+  { bg: 'bg-speaker-5', text: 'text-speaker-5', badgeBg: 'bg-speaker-5-soft', border: 'border-speaker-5/30' },
+  { bg: 'bg-speaker-6', text: 'text-speaker-6', badgeBg: 'bg-speaker-6-soft', border: 'border-speaker-6/30' },
 ]
 
 export function getSpeakerTheme(label?: string) {
@@ -33,53 +34,113 @@ export function getSpeakerTheme(label?: string) {
   return SPEAKER_THEMES[index]!
 }
 
-export function getSpeakerInitials(label?: string): string {
-  if (!label) return 'P'
-  const words = label.trim().split(/\s+/)
-  if (words.length >= 2) {
-    return (words[0]![0]! + words[1]![0]!).toUpperCase()
-  }
-  return label.slice(0, 2).toUpperCase()
+/**
+ * O nome do modelo só aparece quando diz algo que o nome do falante já não
+ * diz — evitando a repetição de identidade no topo e no rodapé da mensagem.
+ */
+function speakerDetail(
+  model: string | undefined,
+  requestedModel: string | undefined,
+  differs: boolean,
+  speakerLabel: string | undefined,
+): string | undefined {
+  if (differs && requestedModel && model) return `${requestedModel} → ${model}`
+  if (!model) return undefined
+  if (speakerLabel && speakerLabel.toLowerCase() === model.toLowerCase()) return undefined
+  return model
+}
+
+type TimelineMessageType = 'opinion' | 'execution' | 'evidence' | 'objection' | 'decision' | 'human-decision'
+
+const TIMELINE_MESSAGE_LABELS: Record<TimelineMessageType, string> = {
+  opinion: 'Opinião',
+  execution: 'Execução',
+  evidence: 'Evidência',
+  objection: 'Objeção',
+  decision: 'Decisão',
+  'human-decision': 'Decisão humana',
+}
+
+function TimelineMarker({
+  type,
+  name,
+  detail,
+  toneClass,
+  block = false,
+}: {
+  type: TimelineMessageType
+  /** Quem falou. Fica na linha do marcador para não repetir o nome no rodapé. */
+  name?: string
+  /** Complemento discreto: modelo devolvido pela API, rodada, roteamento. */
+  detail?: string
+  toneClass?: string
+  /** Cabeçalho de um bloco: ganha a própria linha e o respiro abaixo. Sem
+   * isso o marcador é só mais um item da linha e não pode empurrar a
+   * baseline dos vizinhos — a causa do desalinhamento nos resumos. */
+  block?: boolean
+}) {
+  const Icon = type === 'execution'
+    ? Terminal
+    : type === 'evidence'
+      ? CheckCircle2
+      : type === 'objection'
+        ? AlertTriangle
+        : type === 'decision'
+          ? CheckCircle2
+          : type === 'human-decision'
+            ? UserRound
+            : Circle
+
+  return (
+    <span className={`timeline-message-meta timeline-message-meta-${type}${block ? ' timeline-message-meta-block' : ''}`} data-message-type={type}>
+      <Icon className="size-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+      <span>{TIMELINE_MESSAGE_LABELS[type]}</span>
+      {name && (
+        <span className={`timeline-message-speaker${toneClass ? ` ${toneClass}` : ''}`} title={name}>
+          {name}
+        </span>
+      )}
+      {detail && (
+        <span
+          className="timeline-message-detail"
+          title="Nome devolvido pela API. Proxies e roteadores podem encaminhar a solicitação para outro backend."
+        >
+          {detail}
+        </span>
+      )}
+    </span>
+  )
 }
 
 function AssistantCardBase({ item, richMarkdown = true, streamReveal = true }: { item: Extract<ConversationItem, { kind: 'assistant' }>; richMarkdown?: boolean; streamReveal?: boolean }) {
   const differs = Boolean(item.requestedModel && item.model && item.requestedModel !== item.model)
-  const isParticipant = item.origin === 'participant'
   const isBrain = item.origin === 'brain'
+  const isParticipant = item.origin === 'participant' || ((item.speakerRuntime === 'kiro' || item.speakerRuntime === 'antigravity') && !isBrain)
   const speakerTheme = isParticipant ? getSpeakerTheme(item.speakerLabel) : undefined
+  const brainSpeakerTheme = isBrain && (item.speakerRuntime === 'kiro' || item.speakerRuntime === 'antigravity') ? getSpeakerTheme(item.speakerLabel ?? 'Antigravity') : undefined
+  const brainLabel = item.speakerRuntime === 'kiro'
+    ? (item.speakerLabel ?? 'Kiro')
+    : item.speakerRuntime === 'antigravity'
+      ? (item.speakerLabel ?? 'Antigravity')
+      : 'Claude'
+
+  const speakerName = isParticipant
+    ? (item.speakerLabel ?? 'Participante')
+    : isBrain
+      ? `Cérebro · ${brainLabel}`
+      : 'Claude'
+  const toneClass = speakerTheme?.text ?? brainSpeakerTheme?.text ?? (isBrain ? 'text-action-hover' : 'text-claude')
+  const detail = speakerDetail(item.model, item.requestedModel, differs, isParticipant ? item.speakerLabel : undefined)
 
   return (
-    <div className="message-row assistant-row group mx-auto mb-6 flex max-w-[var(--measure)] items-start gap-3">
-      {isParticipant && speakerTheme ? (
-        <div className={`avatar mt-0.5 grid size-7 shrink-0 place-items-center rounded-full ${speakerTheme.bg} font-mono text-[11px] font-bold text-canvas shadow-subtle`} title={item.speakerLabel ?? 'Participante'}>
-          {getSpeakerInitials(item.speakerLabel)}
-        </div>
-      ) : (
-        <div className="avatar mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-claude font-mono text-[11px] font-bold text-white shadow-subtle">C</div>
-      )}
-      <div className="message-card min-w-0 flex-1 text-[14.5px] leading-[1.68]">
+    <div className="message-row assistant-row group mx-auto mb-6 max-w-[var(--measure)] pl-9" data-message-type="opinion">
+      <div className="message-card min-w-0 text-[14.5px] leading-[1.68]">
+        <TimelineMarker type="opinion" name={speakerName} detail={detail} toneClass={toneClass} block />
         <RichMarkdown text={item.text} html={item.html} enabled={richMarkdown} live={item.live} instant={!streamReveal || item.streamed === true} streaming={item.live === true && item.streamed === true} />
-        {isParticipant && speakerTheme ? (
-          <div className={`response-model mt-2.5 inline-flex items-center gap-1.5 rounded-xs ${speakerTheme.badgeBg} ${speakerTheme.text} border ${speakerTheme.border} px-1.75 py-0.5 font-mono text-[10.5px]`}>
-            <span>{item.speakerLabel ?? 'Participante'}</span>
-            {item.model && <span className="opacity-75">· {item.model}</span>}
-          </div>
-        ) : isBrain ? (
-          <div className="response-model mt-2.5 inline-flex items-center gap-1.5 rounded-xs bg-action-soft text-action-hover border border-action/30 px-1.75 py-0.5 font-mono text-[10.5px]">
-            <strong className="font-semibold">Cérebro</strong>
-            {item.model && <span className="opacity-75">· {item.model}</span>}
-          </div>
-        ) : item.model ? (
-          <div className={`${differs ? 'response-model model-routing border-warning-soft text-warning' : 'response-model border-transparent bg-surface-subtle text-ink-muted'} mt-2.5 inline-block rounded-xs bg-surface px-1.75 py-0.5 font-mono text-[10.5px]`} title="Nome devolvido pela API. Proxies e roteadores podem encaminhar a solicitação para outro backend.">
-            {differs
-              ? `Solicitado: ${item.requestedModel} · API reportou: ${item.model}`
-              : `API reportou: ${item.model}`}
-          </div>
-        ) : null}
         {item.text !== undefined && (
           <ResponseActions
             text={item.text}
-            meta={isParticipant ? (item.speakerLabel ?? 'Participante') : isBrain ? `Cérebro (Claude${item.model ? ` · ${item.model}` : ''})` : `Claude${item.model ? ` · ${item.model}` : ''}`}
+            meta={isParticipant ? (item.speakerLabel ?? 'Participante') : isBrain ? `Cérebro (${brainLabel}${item.model ? ` · ${item.model}` : ''})` : `Claude${item.model ? ` · ${item.model}` : ''}`}
             timestamp={item.timestamp}
           />
         )}
@@ -129,7 +190,7 @@ export function UserCard({ item }: { item: Extract<ConversationItem, { kind: 'us
   })()
 
   return (
-    <div className="message-row user-row mx-auto mb-7 flex max-w-[var(--measure)] flex-col items-end">
+    <div className="message-row user-row mx-auto mb-7 flex max-w-[var(--measure)] flex-col items-end" data-message-type="human-decision">
       {documents.length > 0 && (
         <div className="message-images mb-2 flex flex-wrap gap-2">
           {documents.map((attachment, index) => (
@@ -141,12 +202,13 @@ export function UserCard({ item }: { item: Extract<ConversationItem, { kind: 'us
         </div>
       )}
       <div
-        className={`message-card max-w-[min(85%,42rem)] whitespace-pre-wrap rounded-2xl bg-surface px-[18px] py-3 text-[14.5px] leading-[1.6] text-ink-primary${item.steering ? ' border border-warning/40' : ''}`}
+        className={`message-card max-w-[min(85%,42rem)] whitespace-pre-wrap rounded-sm border border-line-strong bg-surface-subtle px-3.5 py-2.5 text-[14.5px] leading-[1.6] text-ink-primary${item.steering ? ' border-warning/40' : ''}`}
       >
-        {item.instructions.length > 0 && (
+        <TimelineMarker type="human-decision" block />
+        {Boolean(item.instructions && item.instructions.length > 0) && (
           <div className="instruction-list instruction-list-static mb-2 flex flex-wrap gap-1.5">
-            {item.instructions.map((title, index) => (
-              <div className="instruction-chip static rounded-xs border border-consensus/30 bg-consensus-soft px-2 py-0.5 text-[11px] font-semibold text-[#6ee7b7]" key={index}>
+            {item.instructions?.map((title, index) => (
+              <div className="instruction-chip static rounded-xs border border-consensus/30 bg-consensus-soft px-2 py-0.5 text-[11px] font-semibold text-consensus" key={index}>
                 <span>
                   <strong>{title}</strong>
                 </span>
@@ -154,7 +216,7 @@ export function UserCard({ item }: { item: Extract<ConversationItem, { kind: 'us
             ))}
           </div>
         )}
-        {textWithInlineImages}
+        <div className="mt-1">{textWithInlineImages}</div>
       </div>
       {(item.delivery || item.deliveryFailed) && (
         <small className={`${item.deliveryFailed ? 'delivery-label delivery-failed-label text-danger' : 'delivery-label text-ink-muted'} mt-1.5 inline-block rounded-xs px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.05em]`}>
@@ -178,32 +240,23 @@ function CodexMessageCardBase({
   const isBrain = item.origin === 'brain'
   const speakerTheme = isParticipant ? getSpeakerTheme(item.speakerLabel) : undefined
 
+  const speakerName = isParticipant
+    ? (item.speakerLabel ?? 'Participante')
+    : isBrain
+      ? 'Cérebro · Codex'
+      : 'Codex'
+  const toneClass = speakerTheme?.text ?? (isBrain ? 'text-action-hover' : 'text-codex')
+  const detailParts: string[] = []
+  const modelDetail = speakerDetail(item.model, undefined, false, isParticipant ? item.speakerLabel : undefined)
+  if (modelDetail) detailParts.push(modelDetail)
+  if (!isParticipant && !isBrain && item.round !== undefined) detailParts.push(`rodada ${item.round}`)
+  const detail = detailParts.length ? detailParts.join(' · ') : undefined
+
   return (
-    <div className="message-row assistant-row codex-row group mx-auto mb-6 flex max-w-[var(--measure)] items-start gap-3">
-      {isParticipant && speakerTheme ? (
-        <div className={`avatar codex-avatar mt-0.5 grid size-7 shrink-0 place-items-center rounded-full ${speakerTheme.bg} font-mono text-[11px] font-bold text-canvas shadow-subtle`} title={item.speakerLabel ?? 'Codex'}>
-          {getSpeakerInitials(item.speakerLabel)}
-        </div>
-      ) : (
-        <div className="avatar codex-avatar mt-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-codex font-mono text-[11px] font-bold text-white shadow-subtle">X</div>
-      )}
-      <div className="message-card codex-message-card min-w-0 flex-1 text-[14.5px] leading-[1.68]">
+    <div className="message-row assistant-row codex-row group mx-auto mb-6 max-w-[var(--measure)] pl-9" data-message-type="opinion">
+      <div className="message-card codex-message-card min-w-0 text-[14.5px] leading-[1.68]">
+        <TimelineMarker type="opinion" name={speakerName} detail={detail} toneClass={toneClass} block />
         <RichMarkdown text={item.text} html={item.html} enabled={richMarkdown} live={item.live} instant={!streamReveal || item.streamed === true} streaming={item.live === true && item.streamed === true} />
-        {isParticipant && speakerTheme ? (
-          <div className={`response-model codex-badge mt-2.5 inline-flex items-center gap-1.5 rounded-xs ${speakerTheme.badgeBg} ${speakerTheme.text} border ${speakerTheme.border} px-1.75 py-0.5 font-mono text-[10.5px]`}>
-            <span>{item.speakerLabel ?? 'Participante'}</span>
-            {item.model && <span className="opacity-75">· {item.model}</span>}
-          </div>
-        ) : isBrain ? (
-          <div className="response-model codex-badge mt-2.5 inline-flex items-center gap-1.5 rounded-xs bg-action-soft text-action-hover border border-action/30 px-1.75 py-0.5 font-mono text-[10.5px]">
-            <strong className="font-semibold">Cérebro</strong>
-            {item.model && <span className="opacity-75">· {item.model}</span>}
-          </div>
-        ) : (
-          <div className="response-model codex-badge mt-2.5 inline-block rounded-xs bg-codex-soft px-1.75 py-0.5 font-mono text-[10.5px] text-codex">
-            Codex{item.model ? ` · ${item.model}` : ''}{item.round !== undefined ? ` · rodada ${item.round}` : ''}
-          </div>
-        )}
         {item.text !== undefined && (
           <ResponseActions
             text={item.text}
@@ -227,11 +280,12 @@ export const CodexReasoningCard = memo(function CodexReasoningCard({
   const roundLabel = item.round === undefined || item.round === null ? 'implementação' : `rodada ${item.round}`
   return (
     <Disclosure
-      className={`codex-reasoning ml-9 mb-2 max-w-[calc(var(--measure)-36px)] rounded-md bg-codex-soft/60 px-3 py-2${item.completed ? ' completed' : ''}`}
+      className={`codex-reasoning ml-9 mb-2 max-w-[calc(var(--measure)-36px)] rounded-sm border-l border-codex/35 bg-codex-soft/35 px-3 py-2${item.completed ? ' completed' : ''}`}
       initialOpen={!item.completed}
       summary={(
         <>
-          <span className={`reasoning-pulse mr-1.5 inline-block size-1.25 rounded-full bg-codex shadow-[0_0_6px_rgba(129,140,248,0.6)]${item.completed ? ' bg-consensus animate-none' : ' animate-[pulse_1.1s_ease-in-out_infinite]'}`} aria-hidden="true" />
+          <TimelineMarker type="opinion" />
+          <span className={`reasoning-pulse mr-1.5 inline-block size-1.25 rounded-full bg-codex shadow-[0_0_6px_var(--color-codex)]${item.completed ? ' bg-consensus animate-none' : ' animate-[pulse_1.1s_ease-in-out_infinite]'}`} aria-hidden="true" />
           {item.completed
             ? `Raciocínio do Codex · ${roundLabel}`
             : `Raciocínio disponibilizado pelo Codex · ${roundLabel}`}
@@ -253,12 +307,19 @@ export const CodexReasoningCard = memo(function CodexReasoningCard({
 })
 
 export const ActivityCard = memo(function ActivityCard({ item }: { item: Extract<ConversationItem, { kind: 'activity' }> }) {
-  const summary = item.diff ? `${item.toolName} · ${item.diff.path}` : `${item.agent || 'Claude'} usou ${item.toolName}`
+  const speaker = item.speakerRuntime === 'kiro'
+    ? 'Kiro'
+    : item.speakerRuntime === 'antigravity'
+      ? 'Antigravity'
+      : item.speakerRuntime === 'codex'
+        ? 'Codex'
+        : item.agent || 'Claude'
+  const summary = item.diff ? `${speaker} · ${item.toolName} · ${item.diff.path}` : `${speaker} usou ${item.toolName}`
   return (
     <Disclosure
-      className={`activity-card ml-9 mb-1.5 max-w-[calc(var(--measure)-36px)] rounded-md text-[11.5px] transition-colors hover:bg-surface-hover${item.diff ? ' diff-activity overflow-hidden p-0' : ' px-2.5 py-1'}`}
+      className={`activity-card ml-9 mb-1.5 max-w-[calc(var(--measure)-36px)] rounded-sm border-l border-action/35 text-[11.5px] transition-colors hover:bg-surface-hover${item.diff ? ' diff-activity overflow-hidden p-0' : ' px-2.5 py-1'}`}
       initialOpen={Boolean(item.open)}
-      summary={<span className={`${item.diff ? 'overflow-hidden text-ellipsis whitespace-nowrap font-mono font-medium' : 'font-medium'} text-ink-muted hover:text-ink-secondary`}>{summary}</span>}
+      summary={<><TimelineMarker type="execution" /><span className={`${item.diff ? 'overflow-hidden text-ellipsis whitespace-nowrap font-mono font-medium' : 'font-medium'} text-ink-muted hover:text-ink-secondary`}>{summary}</span></>}
     >
       {item.diff ? (
         <DiffPreview diff={item.diff} />
@@ -278,7 +339,8 @@ export function ConsensusStatusCard({
   const warning = ['impasse', 'unavailable', 'implementation_unavailable', 'preparation_incomplete', 'plan_invalid'].includes(item.phase)
   const tone = settled ? 'text-consensus' : warning ? 'text-warning' : 'text-codex'
   return (
-    <div className={`consensus-status ml-9 mb-2.5 flex w-fit max-w-[calc(var(--measure)-36px)] items-center gap-1.75 text-[11px] font-medium ${tone} ${item.phase}`} role="status">
+    <div className={`consensus-status ml-9 mb-2.5 flex w-fit max-w-[calc(var(--measure)-36px)] items-center gap-1.75 text-[11px] font-medium ${tone} ${item.phase}`} data-message-type={warning ? 'objection' : settled ? 'decision' : 'opinion'} role="status">
+      <TimelineMarker type={warning ? 'objection' : settled ? 'decision' : 'opinion'} />
       <span className={`size-1.5 shrink-0 rounded-full bg-current${settled || warning ? '' : ' animate-[pulse_1.1s_ease-in-out_infinite]'}`} aria-hidden="true" />
       {item.label}
     </div>
@@ -291,7 +353,8 @@ export function ReviewStatusCard({
   item: Extract<ConversationItem, { kind: 'review-status' }>
 }) {
   return (
-    <div className="consensus-status review-start ml-9 mb-2.5 flex w-fit max-w-[calc(var(--measure)-36px)] items-center gap-1.75 text-[11px] font-medium text-codex" role="status">
+    <div className="consensus-status review-start ml-9 mb-2.5 flex w-fit max-w-[calc(var(--measure)-36px)] items-center gap-1.75 text-[11px] font-medium text-codex" data-message-type="evidence" role="status">
+      <TimelineMarker type="evidence" />
       <span className="size-1.5 shrink-0 rounded-full bg-current animate-[pulse_1.1s_ease-in-out_infinite]" aria-hidden="true" />
       {`Revisor ${item.index + 1} revisando o plano · ${item.providerLabel} / ${item.label}`}
     </div>
@@ -303,17 +366,25 @@ export function ImplementationReviewStatusCard({
 }: {
   item: Extract<ConversationItem, { kind: 'implementation-review-status' }>
 }) {
+  const runtime = item.runtime === 'kiro'
+    ? 'Kiro · '
+    : item.runtime === 'antigravity'
+      ? 'Antigravity · '
+      : item.runtime === 'codex'
+        ? 'Codex · '
+      : ''
   return (
-    <div className="consensus-status review-start ml-9 mb-2.5 flex w-fit max-w-[calc(var(--measure)-36px)] items-center gap-1.75 text-[11px] font-medium text-codex" role="status">
+    <div className="consensus-status review-start ml-9 mb-2.5 flex w-fit max-w-[calc(var(--measure)-36px)] items-center gap-1.75 text-[11px] font-medium text-codex" data-message-type="evidence" role="status">
+      <TimelineMarker type="evidence" />
       <span className="size-1.5 shrink-0 rounded-full bg-current animate-[pulse_1.1s_ease-in-out_infinite]" aria-hidden="true" />
-      {`${item.modelLabel} revisando a implementação`}
+      {`${runtime}${item.modelLabel} revisando a implementação`}
     </div>
   )
 }
 
 export function ReviewCard({ item }: { item: Extract<ConversationItem, { kind: 'review-card' }> }) {
   return (
-    <Disclosure className="review-card ml-9 mb-2.5 min-w-0 max-w-[calc(var(--measure)-36px)] rounded-lg border border-line bg-surface-subtle px-3 py-2.25" initialOpen summary={<span className="font-medium text-ink-secondary hover:text-ink-primary">{item.title}</span>}>
+    <Disclosure className="review-card ml-9 mb-2.5 min-w-0 max-w-[calc(var(--measure)-36px)] rounded-sm border border-line bg-surface-subtle px-3 py-2.25" initialOpen summary={<><TimelineMarker type="evidence" /><span className="font-medium text-ink-secondary hover:text-ink-primary">{item.title}</span></>}>
       <div className="review-body">
         <pre className="mt-2 max-h-60 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.5] text-ink-primary">{item.parecer}</pre>
       </div>
@@ -323,7 +394,7 @@ export function ReviewCard({ item }: { item: Extract<ConversationItem, { kind: '
 
 export function PlanCard({ item }: { item: Extract<ConversationItem, { kind: 'plan' }> }) {
   return (
-    <Disclosure className={`plan-card ml-9 mb-2.5 min-w-0 max-w-[calc(var(--measure)-36px)] rounded-lg border bg-surface-subtle px-3 py-2.25 ${item.agreed ? 'agreed border-consensus/35' : 'draft border-warning/30'}`} initialOpen summary={<span className={`font-medium ${item.agreed ? 'text-consensus' : 'text-warning'}`}>{item.agreed ? `Plano acordado · rodada ${item.round}` : `Rascunho sem consenso · rodada ${item.round}`}</span>}>
+    <Disclosure className={`plan-card ml-9 mb-2.5 min-w-0 max-w-[calc(var(--measure)-36px)] rounded-sm border bg-surface-subtle px-3 py-2.25 ${item.agreed ? 'agreed border-consensus/35' : 'draft border-warning/30'}`} initialOpen summary={<><TimelineMarker type={item.agreed ? 'decision' : 'objection'} /><span className={`font-medium ${item.agreed ? 'text-consensus' : 'text-warning'}`}>{item.agreed ? `Plano acordado · rodada ${item.round}` : `Rascunho sem consenso · rodada ${item.round}`}</span></>}>
       <pre className="mt-2 max-h-60 max-w-full overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.5] text-ink-primary">{item.text}</pre>
       {item.improvements && item.improvements.length > 0 && (
         <div className="plan-card-improvements mt-2.5 border-t border-line/60 pt-2">
@@ -379,7 +450,7 @@ export function UsageCard({ item }: { item: Extract<ConversationItem, { kind: 'u
     ? `Custo estimado ${formatUsd(item.total.estimatedCostUsd)} de um teto de ${formatUsd(item.total.limitUsd)}`
     : `Consumo parcial · ${item.partialLabel ?? ''}`
   return (
-    <Disclosure className={`usage-card ml-9 mb-1.5 w-fit max-w-full rounded-md text-ink-muted transition-colors hover:bg-surface-hover px-2.5 py-1 ${item.total ? 'total' : ''}`} summary={<span className={`text-[11px] font-medium ${item.total ? 'text-[#fde68a]' : 'text-ink-muted'}`}>{summary}</span>}>
+    <Disclosure className={`usage-card ml-9 mb-1.5 w-fit max-w-full rounded-sm text-ink-muted transition-colors hover:bg-surface-hover px-2.5 py-1 ${item.total ? 'total' : ''}`} summary={<><TimelineMarker type="execution" /><span className={`text-[11px] font-medium ${item.total ? 'text-warning' : 'text-ink-muted'}`}>{summary}</span></>}>
       {item.rounds.length > 0 && (
         <div className="usage-rounds mt-1.5 grid gap-0.75">
           {item.rounds.map((line, index) => (
@@ -400,8 +471,9 @@ export function CompactionCard({
   item: Extract<ConversationItem, { kind: 'compaction' }>
 }) {
   return (
-    <section className={`compaction-card ml-9 mb-2.5 rounded-lg border border-line bg-surface-subtle px-3.5 py-2.5 ${item.phase === 'running' ? 'running' : item.phase}`}>
+    <section className={`compaction-card ml-9 mb-2.5 rounded-sm border border-line bg-surface-subtle px-3.5 py-2.5 ${item.phase === 'running' ? 'running' : item.phase}`} data-message-type="execution">
       <div className="compaction-heading flex items-center gap-1.75">
+        <TimelineMarker type="execution" />
         <span className="compaction-icon text-action-hover animate-[compact-spin_1.6s_linear_infinite]">◇</span>
         <strong className="text-[13px] font-semibold">{item.heading}</strong>
       </div>
@@ -416,7 +488,8 @@ export function CompactionCard({
 
 export function NoticeCard({ item }: { item: Extract<ConversationItem, { kind: 'notice' }> }) {
   return (
-    <div className={`system-notice system-notice-${item.variant} mx-auto my-1.5 max-w-[min(44rem,100%)] rounded-md px-3 py-1.5 text-[11.5px] ${item.variant === 'failure' ? 'bg-danger-soft text-[#fca5a5] text-left' : item.variant === 'limit' ? 'bg-warning-soft text-[#fde68a] text-left' : 'bg-surface text-ink-muted'} `} role="note">
+    <div className={`system-notice system-notice-${item.variant} mx-auto my-1.5 max-w-[min(44rem,100%)] rounded-sm border border-line px-3 py-1.5 text-[11.5px] ${item.variant === 'failure' ? 'bg-danger-soft text-danger text-left' : item.variant === 'limit' ? 'bg-warning-soft text-warning text-left' : 'bg-surface text-ink-muted'} `} data-message-type={item.variant === 'failure' || item.variant === 'limit' ? 'objection' : 'decision'} role="note">
+      <TimelineMarker type={item.variant === 'failure' || item.variant === 'limit' ? 'objection' : 'decision'} />
       {item.text}
       {item.omniRouteAction && (
         <button
@@ -435,16 +508,20 @@ export function ErrorCard({ message }: { message: string }) {
   // Assertivo: a conversa é uma região polida e um erro enfileirado atrás de
   // uma resposta longa chegaria tarde demais.
   return (
-    <div className="error-card ml-9 mb-2.5 grid max-w-[calc(var(--measure)-36px)] grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-lg bg-danger-soft px-3 py-2" role="alert">
-      <span className="grid size-4 place-items-center rounded-full bg-danger text-[10px] font-extrabold text-white" aria-hidden="true">!</span>
-      <span className="[overflow-wrap:anywhere] text-xs leading-[1.45] text-[#fecaca]">{message}</span>
+    <div className="error-card ml-9 mb-2.5 grid max-w-[calc(var(--measure)-36px)] grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-0 rounded-sm border border-danger/35 bg-danger-soft px-3 py-2" data-message-type="objection" role="alert">
+      <div className="col-span-2">
+        <TimelineMarker type="objection" block />
+      </div>
+      <span className="mt-0.5 grid size-4 place-items-center rounded-full bg-danger text-[10px] font-extrabold text-white" aria-hidden="true">!</span>
+      <span className="[overflow-wrap:anywhere] text-xs leading-[1.45] text-danger">{message}</span>
     </div>
   )
 }
 
 export function TranslationWarning({ message }: { message: string }) {
   return (
-    <section className="translation-warning ml-9 mb-2.5 grid max-w-[calc(var(--measure)-36px)] gap-0.75 rounded-lg bg-warning-soft px-3 py-2 text-[11.5px] text-[#fde68a]">
+    <section className="translation-warning ml-9 mb-2.5 grid max-w-[calc(var(--measure)-36px)] gap-0.75 rounded-sm border border-warning/35 bg-warning-soft px-3 py-2 text-[11.5px] text-warning" data-message-type="objection">
+      <TimelineMarker type="objection" />
       <strong className="text-[11.5px]">A tradução do prompt falhou</strong>
       <span className="leading-[1.4] text-ink-secondary">O Google não concluiu a tradução para inglês. {message}</span>
     </section>
@@ -516,7 +593,7 @@ export function TaskCostBanner({
 /** U4 — fila de debate: as posições da mesma rodada, lado a lado. */
 function DebateRoundRowBase({ main, richMarkdown = true, streamReveal = true }: { main: DebateMainItem[]; richMarkdown?: boolean; streamReveal?: boolean }) {
   return (
-    <div className="debate-round-row grid min-w-0 grid-cols-[repeat(auto-fit,minmax(300px,1fr))] items-start gap-2.5 mb-3.5 max-[720px]:grid-cols-1" role="list" aria-label={`Debate com ${main.length} participantes`}>
+    <div className="debate-round-row timeline-spine relative grid min-w-0 grid-cols-[repeat(auto-fit,minmax(300px,1fr))] items-start gap-2.5 mb-3.5 pl-4 max-[720px]:grid-cols-1" data-timeline="debate-round" role="list" aria-label={`Debate com ${main.length} participantes`}>
       {main.map(item =>
         item.kind === 'assistant' ? (
           <AssistantCard key={item.id} item={item} richMarkdown={richMarkdown} streamReveal={streamReveal} />

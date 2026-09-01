@@ -13,6 +13,7 @@ export function buildTurnRequest(payload: TurnPayload): Record<string, unknown> 
     modelId: payload.modelId,
     permissionMode: payload.permissionMode,
     mode: payload.mode,
+    ...(typeof payload.translate === 'boolean' ? { translate: payload.translate } : {}),
     ...(payload.fallback ? { fallback: payload.fallback } : {}),
     groundPlanProof: payload.groundPlanProof,
     effort: payload.effort,

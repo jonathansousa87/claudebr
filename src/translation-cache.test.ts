@@ -132,4 +132,32 @@ describe('consult session and thread cache', () => {
     await cache.set(key1, '')
     assert.equal(await readClaudeConsultSession(cache, 'conv-1', 'consulta'), undefined)
   })
+
+  test('claude CLI session cache isolates the logical role and can be cleared for resume fallback', async () => {
+    const memory = new Map<string, string>()
+    const cache = {
+      get: async (k: string) => memory.get(k),
+      set: async (k: string, v: string) => {
+        memory.set(k, v)
+      },
+    }
+
+    const {
+      claudeCliSessionCacheKey,
+      clearClaudeCliSession,
+      readClaudeCliSession,
+      writeClaudeCliSession,
+    } = await import('./web-protocol.js')
+
+    const brain = claudeCliSessionCacheKey('conv-1', 'brain|haiku|low')
+    const participant = claudeCliSessionCacheKey('conv-1', 'participant:1|haiku|low')
+    assert.notEqual(brain, participant)
+    assert.equal(await readClaudeCliSession(cache, 'conv-1', 'brain|haiku|low'), undefined)
+    await writeClaudeCliSession(cache, 'conv-1', 'brain|haiku|low', 'session-brain')
+    assert.equal(await readClaudeCliSession(cache, 'conv-1', 'brain|haiku|low'), 'session-brain')
+    assert.equal(await readClaudeCliSession(cache, 'conv-1', 'participant:1|haiku|low'), undefined)
+
+    await clearClaudeCliSession(cache, 'conv-1', 'brain|haiku|low')
+    assert.equal(await readClaudeCliSession(cache, 'conv-1', 'brain|haiku|low'), undefined)
+  })
 })

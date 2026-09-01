@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type RefObject } from "react"
-import { motion } from "motion/react"
+import { motion, useReducedMotion } from "motion/react"
 
+import { usePageVisibility } from "@/hooks/use-page-visibility"
 import { cn } from "@/lib/utils"
 
 export interface AnimatedBeamProps {
@@ -47,6 +48,9 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
   endYOffset = 0,
 }) => {
   const id = useId()
+  const reducedMotion = useReducedMotion() === true
+  const pageVisible = usePageVisibility()
+  const effectsEnabled = !reducedMotion && pageVisible
   const [pathD, setPathD] = useState("")
   const [svgDimensions, setSvgDimensions] = useState({ width: 0, height: 0 })
 
@@ -131,6 +135,7 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
         "pointer-events-none absolute top-0 left-0 transform-gpu stroke-2",
         className
       )}
+      data-motion-paused={pageVisible ? "false" : "true"}
       viewBox={`0 0 ${svgDimensions.width} ${svgDimensions.height}`}
     >
       <path
@@ -165,11 +170,11 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
             y2: gradientCoordinates.y2,
           }}
           transition={{
-            delay,
-            duration,
+            delay: effectsEnabled ? delay : 0,
+            duration: effectsEnabled ? duration : 0,
             ease: [0.16, 1, 0.3, 1], // https://easings.net/#easeOutExpo
-            repeat,
-            repeatDelay,
+            repeat: effectsEnabled ? repeat : 0,
+            repeatDelay: effectsEnabled ? repeatDelay : 0,
           }}
         >
           <stop stopColor={gradientStartColor} stopOpacity="0"></stop>

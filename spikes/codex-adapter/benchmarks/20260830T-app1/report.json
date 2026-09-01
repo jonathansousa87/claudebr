@@ -1,0 +1,227 @@
+{
+  "phase": "Fase 1.5",
+  "runId": "20260830T-app1",
+  "outcome": "completed",
+  "decision": "GO WITH LIMITATIONS",
+  "inventory": {
+    "codexVersion": "codex-cli 0.150.1",
+    "nodeVersion": "v22.23.2",
+    "sdk": {
+      "status": "NOT RUN",
+      "reason": "pacote @openai/codex-sdk não estava instalado localmente; não foi instalado para não misturar dependências ao repositório de produção"
+    },
+    "acp": {
+      "status": "NOT RUN",
+      "reason": "pacote codex-acp não estava instalado localmente e não é necessário para a comparação oficial escolhida"
+    }
+  },
+  "configuration": {
+    "model": "gpt-5.6-luna",
+    "effort": "low",
+    "sandbox": "workspace-write",
+    "approvalPolicy": "never",
+    "networkAccess": false,
+    "promptBytes": 866,
+    "promptChars": 866,
+    "promptSha256": "974f6d555e284cc8f784bf967fbd1ae7d1071facc447aafeeff61b27098bb55a",
+    "sameInitialTreeAcrossRuns": true,
+    "initialTrees": [
+      "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3"
+    ],
+    "authentication": "official Codex installation mechanism; credentials not captured"
+  },
+  "task": {
+    "fixture": "spikes/codex-adapter/benchmark-fixture",
+    "prompt": "You are working in a small benchmark repository. Complete the task end-to-end in this workspace.\n\n1. Inspect the repository and read the relevant documentation, implementation, and existing tests before editing.\n2. Run npm test before editing so you understand the starting failure.\n3. Locate the implementation responsible for building request options and fix the implementation so it obeys the documented contract, including nested headers and immutability.\n4. Do not modify test files, README.md, package.json, package-lock.json, or any other metadata. Do not add dependencies and do not use the network.\n5. Run npm test after editing and correct the implementation if necessary until the existing tests pass.\n6. Leave the minimal production-source diff needed for the fix. In the final response, briefly state the changed source file and the verification result.",
+    "expectedInitialTest": "fail",
+    "successRule": "after test passed + diff check passed + only src/request-options.js changed"
+  },
+  "surfaces": [
+    {
+      "surface": "app-server",
+      "cwd": "/tmp/claudebr-codex-phase1-5-20260830T-app1/app-server",
+      "initialCommit": "cc819a346df8306c7c2c40d279ab7d8ce8dd4c69",
+      "initialTree": "fc0b6f0e16d1c71d8ecb47b4a5ab714b293711c3",
+      "tests": {
+        "before": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 1,
+          "signal": null,
+          "durationMs": 157.37,
+          "timedOut": false,
+          "pid": 715256,
+          "error": null,
+          "stdoutBytes": 1647,
+          "stderrBytes": 62,
+          "passed": false
+        },
+        "after": {
+          "command": "npm",
+          "args": [
+            "test"
+          ],
+          "exitCode": 0,
+          "signal": null,
+          "durationMs": 153.66,
+          "timedOut": false,
+          "pid": 716180,
+          "error": null,
+          "stdoutBytes": 556,
+          "stderrBytes": 62,
+          "passed": true
+        }
+      },
+      "task": {
+        "success": true,
+        "expectedChangedFiles": [
+          "src/request-options.js"
+        ],
+        "changedFiles": [
+          "src/request-options.js"
+        ]
+      },
+      "evidence": {
+        "command": "codex",
+        "args": [
+          "app-server",
+          "--stdio"
+        ],
+        "process": {
+          "pid": 715280,
+          "exitCode": 0,
+          "signal": "NOT EXPOSED",
+          "error": null
+        },
+        "failure": null,
+        "shutdown": {
+          "code": 0,
+          "signal": null,
+          "escalation": "eof",
+          "durationMs": 24.87,
+          "orphan": "NOT FOUND",
+          "stderrBytes": 0,
+          "processError": null
+        },
+        "accountProbe": "observed",
+        "threadId": "01a054a3-6f7b-7333-a401-53583974d676",
+        "turnId": "01a054a3-6fbc-7a30-8706-d3307b21317c",
+        "typeCounts": {
+          "NOT EXPOSED": 4,
+          "remoteControl/status/changed": 1,
+          "thread/started": 1,
+          "mcpServer/startupStatus/updated": 13,
+          "thread/status/changed": 2,
+          "turn/started": 1,
+          "hook/started": 1,
+          "hook/completed": 1,
+          "item/started": 18,
+          "item/completed": 18,
+          "item/reasoning/summaryPartAdded": 7,
+          "item/reasoning/summaryTextDelta": 7,
+          "item/agentMessage/delta": 173,
+          "thread/tokenUsage/updated": 6,
+          "account/rateLimits/updated": 6,
+          "item/commandExecution/outputDelta": 26,
+          "turn/diff/updated": 4,
+          "turn/completed": 1
+        },
+        "itemTypes": {
+          "userMessage": 2,
+          "reasoning": 12,
+          "agentMessage": 6,
+          "commandExecution": 14,
+          "fileChange": 2
+        },
+        "modelTurns": 1,
+        "completedTurns": 1,
+        "toolCalls": 8,
+        "toolResultBytes": 44127,
+        "streaming": {
+          "deltaCount": 206,
+          "deltaBytes": 2250,
+          "firstDeltaAtMessage": 32,
+          "incrementalEventStream": true
+        },
+        "usage": {
+          "last": {
+            "inputTokens": 26322,
+            "cachedInputTokens": 25344,
+            "outputTokens": 159,
+            "reasoningOutputTokens": 90,
+            "totalTokens": 26481
+          },
+          "total": {
+            "inputTokens": 145640,
+            "cachedInputTokens": 125440,
+            "outputTokens": 1183,
+            "reasoningOutputTokens": 325,
+            "totalTokens": 146823
+          },
+          "modelContextWindow": 258400
+        },
+        "rateLimits": {
+          "limitId": "codex",
+          "limitName": null,
+          "primary": {
+            "usedPercent": 60,
+            "windowDurationMins": 300,
+            "resetsAt": 1788129275
+          },
+          "secondary": {
+            "usedPercent": 27,
+            "windowDurationMins": 10080,
+            "resetsAt": 1788643348
+          },
+          "credits": {
+            "hasCredits": false,
+            "unlimited": false,
+            "balance": "0"
+          },
+          "individualLimit": null,
+          "spendControlReached": null,
+          "planType": "plus",
+          "rateLimitReachedType": null
+        },
+        "protocolBytes": {
+          "outgoing": 1651,
+          "incoming": 135637,
+          "total": 137288,
+          "messageCount": 295,
+          "jsonlFramingBytes": 295,
+          "payloadBytes": 136993
+        },
+        "serverRequests": [],
+        "eventTypes": [
+          "NOT EXPOSED",
+          "remoteControl/status/changed",
+          "thread/started",
+          "mcpServer/startupStatus/updated",
+          "thread/status/changed",
+          "turn/started",
+          "hook/started",
+          "hook/completed",
+          "item/started",
+          "item/completed",
+          "item/reasoning/summaryPartAdded",
+          "item/reasoning/summaryTextDelta",
+          "item/agentMessage/delta",
+          "thread/tokenUsage/updated",
+          "account/rateLimits/updated",
+          "item/commandExecution/outputDelta",
+          "turn/diff/updated",
+          "turn/completed"
+        ]
+      },
+      "artifacts": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-app1/app-server"
+    }
+  ],
+  "paths": {
+    "json": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-app1/report.json",
+    "markdown": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-app1/report.md",
+    "artifactRoot": "/home/kadabra/Documentos/projetos/back/consenso/spikes/codex-adapter/benchmarks/20260830T-app1",
+    "temporaryRunRoot": "/tmp/claudebr-codex-phase1-5-20260830T-app1"
+  }
+}

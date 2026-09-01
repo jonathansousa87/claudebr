@@ -20,7 +20,8 @@ const baseProps = {
   catalog: EMPTY_CATALOG,
   models: [],
   codexModels: [{ id: 'gpt-5', displayName: 'GPT-5', isDefault: true, supportedEfforts: ['low', 'medium', 'high'] }],
-  selectedModelValue: '',
+  selectedModelValue: 'codex\u001fgpt-5',
+  modelStatus: 'ready' as const,
   effort: '',
   permissionMode: 'default',
   mode: 'consensus' as const,
@@ -98,6 +99,63 @@ describe('composer — comandos slash', () => {
   })
 })
 
+describe('composer — prontidão do modelo', () => {
+  it('bloqueia texto e envio quando nenhum modelo foi selecionado', () => {
+    render(<Composer {...baseProps} selectedModelValue="" />)
+
+    expect(screen.getByLabelText('Mensagem ou instrução técnica')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
+    expect(screen.getByRole('status', { name: /selecione um modelo/i })).toHaveTextContent('Selecione um modelo')
+  })
+
+  it('libera texto e envio somente depois de uma seleção válida', () => {
+    render(<Composer {...baseProps} selectedModelValue={'codex\u001fgpt-5'} />)
+
+    expect(screen.getByLabelText('Mensagem ou instrução técnica')).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enviar' })).not.toBeDisabled()
+  })
+
+  it('aceita Kiro como cérebro quando o catálogo o habilita', () => {
+    const catalog: ProviderCatalog = {
+      groups: [{
+        providerId: 'kiro',
+        providerLabel: 'Kiro',
+        ready: true,
+        options: [{ providerId: 'kiro', modelId: 'claude-haiku-4.5', label: 'Claude Haiku 4.5' }],
+      }],
+    }
+    render(
+      <Composer
+        {...baseProps}
+        catalog={catalog}
+        selectedModelValue={'kiro\u001fclaude-haiku-4.5'}
+      />,
+    )
+
+    expect(screen.getByLabelText('Mensagem ou instrução técnica')).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enviar' })).not.toBeDisabled()
+  })
+
+  it('mantém o envio bloqueado em erro de catálogo e oferece nova tentativa', async () => {
+    const user = userEvent.setup()
+    const onRetryModels = vi.fn()
+    render(
+      <Composer
+        {...baseProps}
+        modelStatus="error"
+        modelError="O catálogo não respondeu."
+        onRetryModels={onRetryModels}
+      />,
+    )
+
+    expect(screen.getByLabelText('Mensagem ou instrução técnica')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('O catálogo não respondeu.')
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+    expect(onRetryModels).toHaveBeenCalledOnce()
+  })
+})
+
 describe('composer — participantes', () => {
   it('normaliza assentos persistidos sem acesso para repo', () => {
     expect(normalizeParticipantSeats([
@@ -109,6 +167,46 @@ describe('composer — participantes', () => {
     ])
   })
 
+  it('normaliza qualquer assento Kiro para opinião, mesmo com acesso antigo ao repo', () => {
+    expect(normalizeParticipantSeats([
+      { model: 'kiro\u001fclaude-haiku-4.5', effort: '', access: 'repo' },
+    ])).toEqual([
+      { model: 'kiro\u001fclaude-haiku-4.5', effort: '', access: 'opinion' },
+    ])
+  })
+
+  it('preserva repo-read em um assento Kiro persistido', () => {
+    expect(normalizeParticipantSeats([
+      { model: 'kiro\u001fclaude-haiku-4.5', effort: '', access: 'repo-read' },
+    ])).toEqual([
+      { model: 'kiro\u001fclaude-haiku-4.5', effort: '', access: 'repo-read' },
+    ])
+  })
+
+  it('oferece o catálogo Kiro como participante também no modo Consenso', async () => {
+    const user = userEvent.setup()
+    const catalog: ProviderCatalog = {
+      groups: [{
+        providerId: 'kiro',
+        providerLabel: 'Kiro',
+        ready: true,
+        options: [{ providerId: 'kiro', modelId: 'auto', label: 'auto' }],
+      }],
+    }
+    render(
+      <Composer
+        {...baseProps}
+        catalog={catalog}
+        seats={[{ model: '', effort: '', access: 'opinion' }]}
+      />,
+    )
+    await openParticipants(user)
+    await user.click(screen.getAllByRole('button', { name: 'Nenhum' })[0]!)
+
+    expect(await screen.findByText('Kiro')).toBeInTheDocument()
+    expect(await screen.findByText('auto')).toBeInTheDocument()
+  })
+
   it('o primeiro assento nasce "Lê o código" e o segundo "Opina"', async () => {
     const user = userEvent.setup()
     render(<StatefulComposer />)
@@ -117,6 +215,35 @@ describe('composer — participantes', () => {
     await user.click(screen.getByText('＋ Adicionar participante'))
     expect(screen.getByRole('button', { name: 'Lê o código' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Opina' })).toBeInTheDocument()
+  })
+
+  it('oferece repo-read para Kiro no Consenso e envia a escolha ao servidor', async () => {
+    const user = userEvent.setup()
+    const onSeatsChange = vi.fn()
+    const catalog: ProviderCatalog = {
+      groups: [{
+        providerId: 'kiro',
+        providerLabel: 'Kiro',
+        ready: true,
+        options: [{ providerId: 'kiro', modelId: 'auto', label: 'auto' }],
+      }],
+    }
+    render(
+      <Composer
+        {...baseProps}
+        catalog={catalog}
+        seats={[{ model: 'kiro\u001fauto', effort: '', access: 'opinion' }]}
+        onSeatsChange={onSeatsChange}
+      />,
+    )
+
+    await openParticipants(user)
+    await user.click(screen.getByRole('button', { name: 'Opina' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Lê o repositório' }))
+
+    expect(onSeatsChange).toHaveBeenCalledWith([
+      { model: 'kiro\u001fauto', effort: '', access: 'repo-read' },
+    ])
   })
 
   it(`o quinto botão de adicionar fica desabilitado (máximo ${MAX_PARTICIPANTS})`, async () => {
@@ -132,9 +259,9 @@ describe('composer — participantes', () => {
 
   it('em Chat a prova do plano desaparece, mas os agentes da conversa ficam', async () => {
     const user = userEvent.setup()
-    render(<Composer {...baseProps} mode="chat" />)
+    render(<Composer {...baseProps} mode="chat" selectedModelValue="" />)
     expect(screen.getByRole('button', { name: /participante/ })).toBeInTheDocument()
-    await user.click(screen.getByText('Manual'))
+    await user.click(screen.getByRole('button', { name: 'Manual' }))
     expect(screen.queryByText('Prova do plano')).toBeNull()
   })
 
@@ -195,6 +322,80 @@ describe('composer — participantes', () => {
     ])
   })
 
+  it('envia Kiro somente como opinião, mesmo que o assento legado diga repo', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    const catalog: ProviderCatalog = {
+      groups: [
+        {
+          providerId: 'primary',
+          providerLabel: 'Assinatura Anthropic',
+          ready: true,
+          options: [{ providerId: 'primary', modelId: 'claude-sonnet-4', label: 'Sonnet 4' }],
+        },
+        {
+          providerId: 'kiro',
+          providerLabel: 'Kiro',
+          ready: true,
+          options: [{ providerId: 'kiro', modelId: 'claude-haiku-4.5', label: 'Claude Haiku 4.5' }],
+        },
+      ],
+    }
+    render(
+      <Composer
+        {...baseProps}
+        catalog={catalog}
+        selectedModelValue={'primary\u001fclaude-sonnet-4'}
+        models={[{ value: 'claude-sonnet-4', displayName: 'Sonnet 4' }]}
+        seats={[{ model: 'kiro\u001fclaude-haiku-4.5', effort: '', access: 'repo' }]}
+        onSubmit={onSubmit}
+      />,
+    )
+    await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'considere a opinião')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+
+    expect(onSubmit.mock.calls[0]![0]!.participants).toEqual([
+      { providerId: 'kiro', modelId: 'claude-haiku-4.5', access: 'opinion' },
+    ])
+  })
+
+  it('envia repo-read para Kiro no Consenso', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    const catalog: ProviderCatalog = {
+      groups: [
+        {
+          providerId: 'primary',
+          providerLabel: 'Assinatura Anthropic',
+          ready: true,
+          options: [{ providerId: 'primary', modelId: 'claude-sonnet-4', label: 'Sonnet 4' }],
+        },
+        {
+          providerId: 'kiro',
+          providerLabel: 'Kiro',
+          ready: true,
+          options: [{ providerId: 'kiro', modelId: 'auto', label: 'auto' }],
+        },
+      ],
+    }
+    render(
+      <Composer
+        {...baseProps}
+        catalog={catalog}
+        selectedModelValue={'primary\u001fclaude-sonnet-4'}
+        models={[{ value: 'claude-sonnet-4', displayName: 'Sonnet 4' }]}
+        seats={[{ model: 'kiro\u001fauto', effort: '', access: 'repo-read' }]}
+        onSubmit={onSubmit}
+      />,
+    )
+    await user.type(screen.getByLabelText('Mensagem ou instrução técnica'), 'leia o repositório')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+
+    expect(onSubmit.mock.calls[0]![0]!.participants).toEqual([
+      { providerId: 'kiro', modelId: 'auto', access: 'repo-read' },
+    ])
+  })
+
   it('explica como habilitar o OmniRoute quando o catálogo não tem modelos', async () => {
     const user = userEvent.setup()
     const catalog: ProviderCatalog = {
@@ -208,7 +409,7 @@ describe('composer — participantes', () => {
         },
       ],
     }
-    render(<Composer {...baseProps} catalog={catalog} mode="chat" />)
+    render(<Composer {...baseProps} catalog={catalog} mode="chat" selectedModelValue="" />)
     await user.click(screen.getByText('Selecionar modelo'))
     expect(
       await screen.findByText('Nenhum modelo registrado · abra Modelos para configurar o OmniRoute.'),
@@ -312,6 +513,22 @@ describe('composer — participantes', () => {
 })
 
 describe('composer — modo (M4.2)', () => {
+  it('usa ícones compactos sem perder nomes acessíveis nos gatilhos', () => {
+    render(<Composer {...baseProps} />)
+
+    expect(screen.getByRole('button', { name: 'Consenso' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^GPT-5/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Manual' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '0 participantes' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Traduzir PT→EN' })).toBeInTheDocument()
+    expect(screen.queryByText('Consenso')).toBeNull()
+    expect(screen.queryByText(/^GPT-5/)).toBeNull()
+    expect(screen.queryByText('Manual')).toBeNull()
+    expect(screen.queryByText('Traduzir PT→EN')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Consenso' })).toHaveClass('size-8')
+    expect(screen.getByRole('button', { name: 'Traduzir PT→EN' })).toHaveClass('size-8')
+  })
+
   it('o modo é um seletor único, igual aos outros do composer — nunca um <select>', async () => {
     const user = userEvent.setup()
     const onModeChange = vi.fn()
@@ -392,7 +609,10 @@ describe('composer — adaptação em telas estreitas (M8)', () => {
     const { rerender } = render(<Composer {...baseProps} />)
     const sendButton = screen.getByRole('button', { name: 'Enviar' })
     expect(sendButton).toHaveClass('size-11')
-    expect(sendButton.querySelector('span')).toHaveClass('size-9', 'opacity-80')
+    expect(sendButton).toHaveClass('rounded-[7px]')
+    expect(sendButton).not.toHaveClass('rounded-full')
+    expect(sendButton.querySelector('span')).toHaveClass('size-9', 'rounded-[7px]', 'border-action', 'text-action')
+    expect(sendButton.querySelector('span')).not.toHaveClass('rounded-full')
 
     rerender(
       <TooltipProvider>
@@ -401,13 +621,27 @@ describe('composer — adaptação em telas estreitas (M8)', () => {
     )
     const stopButton = screen.getByRole('button', { name: 'Parar' })
     expect(stopButton).toHaveClass('size-11')
-    expect(stopButton.querySelector('span')).toHaveClass('size-9', 'opacity-80')
+    expect(stopButton).toHaveClass('rounded-[7px]')
+    expect(stopButton).not.toHaveClass('rounded-full')
+    expect(stopButton.querySelector('span')).toHaveClass('size-9', 'rounded-[7px]', 'border-danger', 'text-danger')
+    expect(stopButton.querySelector('span')).not.toHaveClass('rounded-full')
+  })
+
+  it('mantém o microfone próximo ao envio como ação futura, sem clique', async () => {
+    const user = userEvent.setup()
+    render(<Composer {...baseProps} />)
+
+    const microphone = screen.getByRole('button', { name: 'Microfone (em breve)' })
+    expect(microphone).toBeDisabled()
+    expect(microphone).toHaveAttribute('title', 'Microfone (em breve)')
+    expect(microphone).not.toHaveClass('rounded-full', 'border')
+    await user.click(microphone)
   })
 
   it('abre o seletor de modelo como Sheet em 390px', async () => {
     setViewport(390)
     const user = userEvent.setup()
-    render(<Composer {...baseProps} mode="chat" />)
+    render(<Composer {...baseProps} mode="chat" selectedModelValue="" />)
 
     await user.click(screen.getByRole('button', { name: 'Selecionar modelo' }))
 
@@ -422,7 +656,7 @@ describe('composer — adaptação em telas estreitas (M8)', () => {
   it('mantém o seletor de modelo como Popover no desktop', async () => {
     setViewport(1024)
     const user = userEvent.setup()
-    render(<Composer {...baseProps} mode="chat" />)
+    render(<Composer {...baseProps} mode="chat" selectedModelValue="" />)
 
     await user.click(screen.getByRole('button', { name: 'Selecionar modelo' }))
 
@@ -443,5 +677,41 @@ describe('composer — adaptação em telas estreitas (M8)', () => {
     expect(screen.getByRole('button', { name: 'Fechar' })).toBeInTheDocument()
     expect(document.querySelector('[data-slot="sheet-content"]')).not.toBeNull()
     expect(document.querySelector('[data-slot="popover-content"]')).toBeNull()
+  })
+
+  it('renderiza o toggle de tradução desligado por padrão e alterna persistindo no localStorage', async () => {
+    localStorage.removeItem('claudebr:translate-input')
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async (_payload: TurnPayload) => {})
+    render(<Composer {...baseProps} onSubmit={onSubmit} />)
+
+    const toggle = screen.getByRole('button', { name: /traduzir pt→en/i })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+    const textarea = screen.getByLabelText('Mensagem ou instrução técnica')
+    await user.type(textarea, 'Olá mundo')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: 'Olá mundo',
+        translate: false,
+      }),
+    )
+
+    // Clica no toggle para ativar
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(localStorage.getItem('claudebr:translate-input')).toBe('true')
+
+    await user.type(textarea, 'Segunda mensagem')
+    await user.click(screen.getByRole('button', { name: 'Enviar' }))
+
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: 'Segunda mensagem',
+        translate: true,
+      }),
+    )
   })
 })

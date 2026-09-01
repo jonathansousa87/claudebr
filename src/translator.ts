@@ -31,7 +31,9 @@ export type InputTranslator = {
 export async function translateUserInput(
   translator: InputTranslator,
   input: string,
+  translate = false,
 ): Promise<string> {
+  if (!translate) return input
   if (!input.startsWith('/')) return translator.translate(input, 'pt', 'en')
   const match = /^(\/\S+)(?:\s+([\s\S]+))?$/.exec(input)
   if (!match?.[2]) return input

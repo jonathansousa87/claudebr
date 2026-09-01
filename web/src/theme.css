@@ -21,77 +21,106 @@
  */
 @custom-variant dark (&:is(.dark *));
 
-@theme {
-  /* Canvas & superfícies elevadas */
-  --color-canvas: #090a0d;
-  --color-surface-subtle: #0f1117;
-  --color-surface: #141720;
-  --color-surface-elevated: #1a1e29;
-  --color-surface-active: #222736;
-  --color-surface-hover: #1c202b;
+/* Tipografia do produto auto-hospedada; `swap` mantém o texto visível durante
+ * o carregamento e a pilha declarada abaixo cobre falhas de asset. */
+@font-face {
+  font-family: "Geist Sans";
+  src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
 
-  /* Tipografia */
-  --color-ink-primary: #f3f4f6;
-  --color-ink-secondary: #9ca3af;
-  --color-ink-muted: #6b7280;
-  --color-ink-subtle: #4b5563;
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./assets/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme {
+  /* Fontes de instrumento */
+  --font-sans: "Geist Sans", "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Canvas & superfícies elevadas (OKLCH) */
+  --color-canvas: oklch(0.12 0.01 260);
+  --color-surface-subtle: oklch(0.15 0.01 260);
+  --color-surface: oklch(0.18 0.01 260);
+  --color-surface-elevated: oklch(0.22 0.02 260);
+  --color-surface-active: oklch(0.25 0.02 260);
+  --color-surface-hover: oklch(0.20 0.02 260);
+
+  /* Tipografia (OKLCH) */
+  --color-ink-primary: oklch(0.96 0.005 260);
+  --color-ink-secondary: oklch(0.72 0.01 260);
+  --color-ink-muted: oklch(0.55 0.01 260);
+  --color-ink-subtle: oklch(0.42 0.01 260);
 
   /* Linhas */
   --color-line: rgba(255, 255, 255, 0.07);
   --color-line-strong: rgba(255, 255, 255, 0.13);
-  --color-line-focus: #3b82f6;
+  --color-line-focus: oklch(0.62 0.21 255);
   --color-graph-grid: rgba(148, 163, 184, 0.12);
   --color-graph-trace: rgba(148, 163, 184, 0.24);
   --color-graph-trace-strong: rgba(148, 163, 184, 0.28);
   --color-graph-node: rgba(148, 163, 184, 0.5);
 
-  /* Acentos semânticos e de agente */
-  --color-claude: #e07a5f;
-  --color-claude-soft: rgba(224, 122, 95, 0.12);
-  --color-codex: #818cf8;
-  --color-codex-soft: rgba(129, 140, 248, 0.12);
-  --color-consensus: #10b981;
-  --color-consensus-soft: rgba(16, 185, 129, 0.12);
-  --color-warning: #f59e0b;
-  --color-warning-soft: rgba(245, 158, 11, 0.12);
-  --color-danger: #f43f5e;
-  --color-danger-soft: rgba(244, 63, 94, 0.12);
+  /* Acentos semânticos e de agente (OKLCH) */
+  --color-claude: oklch(0.68 0.16 48);
+  --color-claude-soft: color-mix(in oklch, var(--color-claude) 14%, transparent);
+  --color-codex: oklch(0.66 0.18 275);
+  --color-codex-soft: color-mix(in oklch, var(--color-codex) 14%, transparent);
+  --color-consensus: oklch(0.72 0.19 155);
+  --color-consensus-soft: color-mix(in oklch, var(--color-consensus) 14%, transparent);
+  --color-warning: oklch(0.75 0.17 75);
+  --color-warning-soft: color-mix(in oklch, var(--color-warning) 14%, transparent);
+  --color-danger: oklch(0.63 0.24 25);
+  --color-danger-soft: color-mix(in oklch, var(--color-danger) 14%, transparent);
+  --color-dot-on: var(--color-consensus);
+  --color-diff-add: oklch(0.78 0.15 155);
+  --color-diff-add-soft: color-mix(in oklch, var(--color-consensus) 12%, transparent);
+  --color-diff-remove: oklch(0.78 0.12 25);
+  --color-diff-remove-soft: color-mix(in oklch, var(--color-danger) 12%, transparent);
+  --theme-preview-obsidian: oklch(0.12 0.01 260);
+  --theme-preview-apple: oklch(0.17 0.008 255);
+  --theme-preview-light: oklch(0.93 0.008 260);
+  --theme-preview-neon: oklch(0.16 0.06 285);
 
-  /* Ação azul fica separada de `accent`, reservado às superfícies shadcn. */
-  --color-action: #3b82f6;
-  --color-action-soft: rgba(59, 130, 246, 0.1);
-  --color-action-hover: #60a5fa;
+  /* Ação azul */
+  --color-action: oklch(0.62 0.21 255);
+  --color-action-soft: color-mix(in oklch, var(--color-action) 12%, transparent);
+  --color-action-hover: oklch(0.72 0.18 250);
 
   /* Participantes do chat (paleta de 6 tons acessíveis no tema escuro) */
-  --color-speaker-1: #38bdf8;
-  --color-speaker-1-soft: rgba(56, 189, 248, 0.15);
-  --color-speaker-2: #a78bfa;
-  --color-speaker-2-soft: rgba(167, 139, 250, 0.15);
-  --color-speaker-3: #f472b6;
-  --color-speaker-3-soft: rgba(244, 114, 182, 0.15);
-  --color-speaker-4: #fb923c;
-  --color-speaker-4-soft: rgba(251, 146, 60, 0.15);
-  --color-speaker-5: #2dd4bf;
-  --color-speaker-5-soft: rgba(45, 212, 191, 0.15);
-  --color-speaker-6: #e879f9;
-  --color-speaker-6-soft: rgba(232, 121, 249, 0.15);
+  --color-speaker-1: oklch(0.75 0.15 225);
+  --color-speaker-1-soft: color-mix(in oklch, var(--color-speaker-1) 15%, transparent);
+  --color-speaker-2: oklch(0.72 0.16 295);
+  --color-speaker-2-soft: color-mix(in oklch, var(--color-speaker-2) 15%, transparent);
+  --color-speaker-3: oklch(0.72 0.18 355);
+  --color-speaker-3-soft: color-mix(in oklch, var(--color-speaker-3) 15%, transparent);
+  --color-speaker-4: oklch(0.75 0.17 55);
+  --color-speaker-4-soft: color-mix(in oklch, var(--color-speaker-4) 15%, transparent);
+  --color-speaker-5: oklch(0.78 0.14 175);
+  --color-speaker-5-soft: color-mix(in oklch, var(--color-speaker-5) 15%, transparent);
+  --color-speaker-6: oklch(0.74 0.20 320);
+  --color-speaker-6-soft: color-mix(in oklch, var(--color-speaker-6) 15%, transparent);
 
-  /* Geometria compartilhada pelos utilitários e pelos poucos estilos residuais. */
+  /* Geometria e profundidade de instrumento */
   --radius-xs: 3px;
   --radius-sm: 5px;
   --radius-md: 7px;
   --radius-lg: 10px;
   --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-panel: 0 8px 32px -4px rgba(0, 0, 0, 0.5);
+  --shadow-floating: 0 12px 40px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --canvas-depth: radial-gradient(120% 80% at 50% -20%, color-mix(in oklch, var(--color-surface) 35%, transparent), transparent 68%);
   --measure: 920px;
-  --tap: 42px;
+  --tap: 44px;
 
   /*
-   * Ponte semântica shadcn → tokens do Consenso. Os componentes de registry
-   * (popover, dropdown-menu, field, item, combobox, sheet, badge…) chegam
-   * com essas classes (`bg-popover`, `text-muted-foreground`…) e esperam
-   * essas variáveis. Mapear aqui, uma vez, é a adaptação por token da
-   * Parte 2 do PLANO-UI-MELHORIAS — nenhum componente é reescrito por dentro.
+   * Ponte semântica shadcn → tokens do Consenso.
    */
   --color-background: var(--color-canvas);
   --color-foreground: var(--color-ink-primary);
@@ -129,10 +158,7 @@
  ---break---
  */
 
-/*
- * O Consenso tem um tema só (escuro) — sem alternância :root/.dark. A
- * sidebar usa os mesmos tokens de superfície do resto do produto (M4).
- */
+/* Aliases semânticos compartilhados pelos três temas. */
 :root {
   /* Aliases de compatibilidade para a integração Sonner e efeitos do M6. */
   --bg-canvas: var(--color-canvas);
@@ -178,4 +204,189 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/*
+ * Fase B — os tokens operacionais vivem no elemento raiz para que uma troca
+ * de `data-theme` seja atômica e não dependa de classes ou JavaScript de
+ * apresentação. `@theme` acima continua sendo a fonte do registry Tailwind;
+ * estes blocos são os valores runtime consumidos pelos componentes.
+ */
+:root,
+[data-theme="obsidian"] {
+  --theme-color-scheme: dark;
+  --color-canvas: oklch(0.12 0.01 260);
+  --color-surface-subtle: oklch(0.15 0.01 260);
+  --color-surface: oklch(0.18 0.01 260);
+  --color-surface-elevated: oklch(0.22 0.02 260);
+  --color-surface-active: oklch(0.25 0.02 260);
+  --color-surface-hover: oklch(0.20 0.02 260);
+  --color-ink-primary: oklch(0.96 0.005 260);
+  --color-ink-secondary: oklch(0.72 0.01 260);
+  --color-ink-muted: oklch(0.55 0.01 260);
+  --color-ink-subtle: oklch(0.42 0.01 260);
+  --color-line: rgba(255, 255, 255, 0.07);
+  --color-line-strong: rgba(255, 255, 255, 0.13);
+  --color-graph-grid: rgba(148, 163, 184, 0.12);
+  --color-graph-trace: rgba(148, 163, 184, 0.24);
+  --color-graph-trace-strong: rgba(148, 163, 184, 0.28);
+  --color-graph-node: rgba(148, 163, 184, 0.5);
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius: var(--radius-md);
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-panel: 0 8px 32px -4px rgba(0, 0, 0, 0.5);
+  --shadow-floating: 0 12px 40px -8px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --color-primary-foreground: var(--color-canvas);
+  --color-destructive-foreground: #ffffff;
+}
+
+[data-theme="apple"] {
+  --theme-color-scheme: dark;
+  /* +5–6 pontos de luminosidade nas superfícies, com viés azul discreto. */
+  --color-canvas: oklch(0.17 0.008 255);
+  --color-surface-subtle: oklch(0.20 0.009 255);
+  --color-surface: oklch(0.235 0.012 255);
+  --color-surface-elevated: oklch(0.275 0.018 255);
+  --color-surface-active: oklch(0.31 0.022 255);
+  --color-surface-hover: oklch(0.26 0.016 255);
+  --color-ink-primary: oklch(0.97 0.004 255);
+  --color-ink-secondary: oklch(0.78 0.012 255);
+  --color-ink-muted: oklch(0.62 0.012 255);
+  --color-ink-subtle: oklch(0.50 0.012 255);
+  --color-line: rgba(220, 232, 255, 0.10);
+  --color-line-strong: rgba(220, 232, 255, 0.18);
+  --color-graph-grid: rgba(180, 201, 232, 0.14);
+  --color-graph-trace: rgba(180, 201, 232, 0.28);
+  --color-graph-trace-strong: rgba(180, 201, 232, 0.34);
+  --color-graph-node: rgba(180, 201, 232, 0.58);
+  --radius-xs: 10px;
+  --radius-sm: 14px;
+  --radius-md: 18px;
+  --radius-lg: 20px;
+  --radius: var(--radius-md);
+  --shadow-subtle: 0 2px 6px rgba(0, 7, 20, 0.24);
+  --shadow-panel: 0 14px 42px -8px rgba(0, 7, 20, 0.42);
+  --shadow-floating: 0 18px 52px -12px rgba(0, 7, 20, 0.52), 0 0 0 1px rgba(220, 232, 255, 0.12);
+  --color-primary-foreground: var(--color-canvas);
+  --color-destructive-foreground: #ffffff;
+}
+
+[data-theme="light"] {
+  --theme-color-scheme: light;
+  --color-canvas: oklch(0.93 0.008 260);
+  --color-surface-subtle: oklch(0.955 0.006 260);
+  --color-surface: oklch(0.975 0.004 260);
+  --color-surface-elevated: oklch(0.995 0.002 260);
+  --color-surface-active: oklch(0.90 0.012 260);
+  --color-surface-hover: oklch(0.945 0.008 260);
+  --color-ink-primary: oklch(0.22 0.012 260);
+  --color-ink-secondary: oklch(0.40 0.015 260);
+  --color-ink-muted: oklch(0.48 0.012 260);
+  /* Escurecidos para manter rótulos de 10–11px em AA sobre surface. */
+  --color-ink-subtle: oklch(0.54 0.012 260);
+  --color-line: rgba(24, 35, 52, 0.12);
+  --color-line-strong: rgba(24, 35, 52, 0.22);
+  --color-graph-grid: rgba(74, 91, 116, 0.14);
+  --color-graph-trace: rgba(74, 91, 116, 0.28);
+  --color-graph-trace-strong: rgba(74, 91, 116, 0.36);
+  --color-graph-node: rgba(74, 91, 116, 0.60);
+  --color-line-focus: oklch(0.50 0.18 255);
+  --color-action: oklch(0.52 0.19 255);
+  --color-action-soft: color-mix(in oklch, var(--color-action) 13%, transparent);
+  --color-action-hover: oklch(0.45 0.18 250);
+  --color-claude: oklch(0.55 0.15 48);
+  --color-codex: oklch(0.55 0.17 275);
+  --color-consensus: oklch(0.52 0.16 155);
+  --color-warning: oklch(0.54 0.17 75);
+  --color-danger: oklch(0.55 0.20 25);
+  --color-dot-on: var(--color-consensus);
+  --color-diff-add: oklch(0.52 0.14 155);
+  --color-diff-add-soft: color-mix(in oklch, var(--color-consensus) 13%, transparent);
+  --color-diff-remove: oklch(0.55 0.16 25);
+  --color-diff-remove-soft: color-mix(in oklch, var(--color-danger) 13%, transparent);
+  --color-speaker-1: oklch(0.52 0.15 225);
+  --color-speaker-2: oklch(0.55 0.16 295);
+  --color-speaker-3: oklch(0.56 0.17 355);
+  --color-speaker-4: oklch(0.55 0.17 55);
+  --color-speaker-5: oklch(0.51 0.14 175);
+  --color-speaker-6: oklch(0.56 0.18 320);
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 10px;
+  --radius: var(--radius-md);
+  --shadow-subtle: 0 1px 2px rgba(24, 35, 52, 0.12);
+  --shadow-panel: 0 10px 30px -6px rgba(24, 35, 52, 0.16);
+  --shadow-floating: 0 14px 42px -10px rgba(24, 35, 52, 0.20), 0 0 0 1px rgba(24, 35, 52, 0.08);
+  --color-primary-foreground: #ffffff;
+  --color-destructive-foreground: #ffffff;
+}
+
+/*
+ * Dark Neon Glass — vidro escuro com acento neon. Mesmos papéis semânticos
+ * dos outros temas; muda a matéria: superfícies mais translúcidas (o
+ * `--chrome-opacity` abaixo alimenta `.material-chrome`), linhas com tinta
+ * violeta e sombras que carregam brilho em vez de só profundidade.
+ */
+[data-theme="neon"] {
+  --theme-color-scheme: dark;
+  --chrome-opacity: 58%;
+  --color-canvas: oklch(0.13 0.045 285);
+  --color-surface-subtle: oklch(0.17 0.05 285);
+  --color-surface: oklch(0.20 0.055 285);
+  --color-surface-elevated: oklch(0.24 0.06 285);
+  --color-surface-active: oklch(0.29 0.07 285);
+  --color-surface-hover: oklch(0.235 0.06 285);
+  --color-ink-primary: oklch(0.97 0.015 285);
+  --color-ink-secondary: oklch(0.80 0.03 285);
+  --color-ink-muted: oklch(0.65 0.04 285);
+  --color-ink-subtle: oklch(0.54 0.045 285);
+  --color-line: rgba(168, 130, 255, 0.16);
+  --color-line-strong: rgba(168, 130, 255, 0.30);
+  --color-line-focus: oklch(0.78 0.19 195);
+  --color-graph-grid: rgba(168, 130, 255, 0.18);
+  --color-graph-trace: rgba(120, 235, 255, 0.30);
+  --color-graph-trace-strong: rgba(120, 235, 255, 0.42);
+  --color-graph-node: rgba(120, 235, 255, 0.62);
+  --color-action: oklch(0.78 0.17 195);
+  --color-action-soft: color-mix(in oklch, var(--color-action) 16%, transparent);
+  --color-action-hover: oklch(0.86 0.16 190);
+  --color-claude: oklch(0.78 0.19 40);
+  --color-codex: oklch(0.72 0.22 300);
+  --color-consensus: oklch(0.84 0.21 150);
+  --color-warning: oklch(0.85 0.18 85);
+  --color-danger: oklch(0.70 0.24 15);
+  --color-dot-on: var(--color-consensus);
+  --color-diff-add: oklch(0.86 0.19 150);
+  --color-diff-remove: oklch(0.78 0.19 15);
+  --color-speaker-1: oklch(0.82 0.17 200);
+  --color-speaker-2: oklch(0.78 0.20 300);
+  --color-speaker-3: oklch(0.78 0.21 350);
+  --color-speaker-4: oklch(0.84 0.18 70);
+  --color-speaker-5: oklch(0.85 0.16 165);
+  --color-speaker-6: oklch(0.76 0.22 325);
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius: var(--radius-md);
+  --shadow-subtle: 0 1px 3px rgba(4, 0, 20, 0.55);
+  --shadow-panel: 0 12px 38px -6px rgba(4, 0, 20, 0.72), 0 0 24px -12px color-mix(in oklch, var(--color-action) 70%, transparent);
+  --shadow-floating: 0 18px 52px -10px rgba(4, 0, 20, 0.78), 0 0 0 1px rgba(168, 130, 255, 0.22), 0 0 32px -14px color-mix(in oklch, var(--color-action) 80%, transparent);
+  --canvas-depth:
+    radial-gradient(80% 55% at 12% -10%, color-mix(in oklch, var(--color-codex) 22%, transparent), transparent 70%),
+    radial-gradient(70% 50% at 92% 4%, color-mix(in oklch, var(--color-action) 18%, transparent), transparent 72%);
+  --color-primary-foreground: var(--color-canvas);
+  --color-destructive-foreground: #ffffff;
+}
+
+:root,
+[data-theme="obsidian"],
+[data-theme="apple"],
+[data-theme="light"],
+[data-theme="neon"] {
+  color-scheme: var(--theme-color-scheme, dark);
 }

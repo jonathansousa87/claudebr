@@ -26,6 +26,8 @@ type Props = {
   children: ReactNode
   popoverClassName?: string
   sheetClassName?: string
+  /** Recheio do corpo. O cabeçalho tem o seu, fixo, para nunca encostar na borda. */
+  bodyClassName?: string
 }
 
 /**
@@ -42,6 +44,7 @@ export function ResponsivePopover({
   children,
   popoverClassName,
   sheetClassName,
+  bodyClassName = 'p-3',
 }: Props) {
   const isMobile = useIsMobile()
 
@@ -70,10 +73,12 @@ export function ResponsivePopover({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="start" className={cn('w-80 p-3', popoverClassName)}>
-        <PopoverTitle className="mb-2 text-sm">{title}</PopoverTitle>
-        {description && <p className="mb-2 text-xs text-ink-muted">{description}</p>}
-        {children}
+      <PopoverContent align="start" className={cn('w-80 overflow-hidden p-0', popoverClassName)}>
+        <div className="border-b border-line px-3 py-2.5">
+          <PopoverTitle className="text-sm text-ink-primary">{title}</PopoverTitle>
+          {description && <p className="mt-1 mb-0 text-xs text-ink-muted">{description}</p>}
+        </div>
+        <div className={cn('max-h-[min(70vh,560px)] min-w-0 overflow-y-auto', bodyClassName)}>{children}</div>
       </PopoverContent>
     </Popover>
   )

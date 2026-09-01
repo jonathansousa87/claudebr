@@ -1,0 +1,965 @@
+{
+  "generatedAt": "2026-08-30T21:28:45.216Z",
+  "status": "success",
+  "conclusion": "REDUÇÃO CONFIRMADA",
+  "conclusionScope": "somente A→B nesta coleta; economia de tokens no caminho Pi/Consenso→Claude ACP permanece INCONCLUSIVO",
+  "runtime": {
+    "claudeCliVersion": "2.1.251 (Claude Code)",
+    "acpPackage": "@agentclientprotocol/claude-agent-acp@0.70.0",
+    "model": "sonnet",
+    "effort": "low",
+    "workspace": "<temporary-workspace>"
+  },
+  "methodology": {
+    "sameWorkspace": true,
+    "sameUserPrompt": {
+      "chars": 193,
+      "bytes": 193,
+      "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+    },
+      "task": "text-only deterministic marker; no file or terminal operation requested",
+      "modelChoice": "sonnet selected because the prior real ACP gate rejected effort configuration for Haiku; all comparable profiles therefore used the same accepted model/effort pair",
+      "effort": "low",
+      "validExecutionCountPerProfile": 1,
+      "cliOutputFormat": "stream-json with verbose and partial messages, to expose structured usage/stream telemetry",
+      "profileBReason": "--bare officially skips OAuth/keychain; safe-mode is the minimum authenticated comparison used here",
+      "officialUsageRule": "Only runtime-reported usage is recorded; absent fields are NOT EXPOSED and bytes are never converted to tokens.",
+      "acpResponseByteRule": "The current client hook exposes outgoing messages and session/update notifications, but not ordinary incoming RPC response bytes; response bytes are NOT EXPOSED, not zero.",
+      "workspaceEntries": []
+  },
+  "profiles": [
+    {
+      "id": "A",
+      "label": "Claude Code normal/default",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-1>",
+      "inputTokens": 2,
+      "outputTokens": 16,
+      "cacheReadTokens": 16683,
+      "cacheWriteTokens": 21655,
+      "totalTokens": "NOT EXPOSED",
+      "durationMs": 3127.54,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "sentBytes": "NOT APPLICABLE",
+      "sessionUpdateCount": "NOT APPLICABLE",
+      "systemPromptMode": "runtime-default",
+      "semanticOverride": "NOT APPLICABLE"
+    },
+    {
+      "id": "B",
+      "label": "claude -p mínimo autenticado",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-2>",
+      "inputTokens": 2,
+      "outputTokens": 16,
+      "cacheReadTokens": 3289,
+      "cacheWriteTokens": 2034,
+      "totalTokens": "NOT EXPOSED",
+      "durationMs": 2657.47,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "sentBytes": "NOT APPLICABLE",
+      "sessionUpdateCount": "NOT APPLICABLE",
+      "systemPromptMode": "runtime-default",
+      "semanticOverride": "NOT APPLICABLE"
+    },
+    {
+      "id": "C",
+      "label": "claude-agent-acp default",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-3>",
+      "inputTokens": "NOT EXPOSED",
+      "outputTokens": "NOT EXPOSED",
+      "cacheReadTokens": "NOT EXPOSED",
+      "cacheWriteTokens": "NOT EXPOSED",
+      "totalTokens": "NOT EXPOSED",
+      "durationMs": 4505.25,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "sentBytes": 1037,
+      "receivedResponseBytes": "NOT EXPOSED",
+      "sessionUpdateBytes": 52361,
+      "sessionUpdateCount": 8,
+      "systemPromptMode": "runtime-default",
+      "semanticOverride": "NOT APPLICABLE"
+    },
+    {
+      "id": "D",
+      "label": "claude-agent-acp systemPrompt mínimo",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-4>",
+      "inputTokens": "NOT EXPOSED",
+      "outputTokens": "NOT EXPOSED",
+      "cacheReadTokens": "NOT EXPOSED",
+      "cacheWriteTokens": "NOT EXPOSED",
+      "totalTokens": "NOT EXPOSED",
+      "durationMs": 5173.71,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "sentBytes": 1213,
+      "receivedResponseBytes": "NOT EXPOSED",
+      "sessionUpdateBytes": 53054,
+      "sessionUpdateCount": 11,
+      "systemPromptMode": "override",
+      "semanticOverride": true
+    },
+    {
+      "id": "E",
+      "label": "adapter atual do Consenso → Claude ACP",
+      "status": "success",
+      "success": true,
+      "stopReason": "end_turn",
+      "sessionId": "<session-5>",
+      "inputTokens": 2,
+      "outputTokens": 16,
+      "cacheReadTokens": 29432,
+      "cacheWriteTokens": 0,
+      "totalTokens": 29450,
+      "durationMs": 3729.09,
+      "modelTurns": 1,
+      "toolCalls": 0,
+      "sentBytes": 1526,
+      "receivedResponseBytes": "NOT EXPOSED",
+      "sessionUpdateBytes": 53287,
+      "sessionUpdateCount": 12,
+      "systemPromptMode": "override",
+      "semanticOverride": "NOT APPLICABLE"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "A",
+      "label": "Claude Code normal/default",
+      "interface": "Claude Code CLI print mode",
+      "command": [
+        "claude",
+        "--print",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
+        "--max-turns",
+        "1",
+        "<same-user-prompt>"
+      ],
+      "configuration": "default settings/customizations; tools left at runtime default",
+      "systemPrompt": {
+        "mode": "runtime-default",
+        "chars": "NOT EXPOSED",
+        "bytes": "NOT EXPOSED"
+      },
+      "outcome": {
+        "status": "success",
+        "exitCode": 0,
+        "exitSignal": null,
+        "stopReason": "end_turn",
+        "sessionId": "<session-1>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": 2,
+        "outputTokens": 16,
+        "cacheReadTokens": 16683,
+        "cacheWriteTokens": 21655,
+        "raw": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 21655,
+          "cache_read_input_tokens": 16683,
+          "output_tokens": 16,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 21655,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "not_available",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 16,
+              "cache_read_input_tokens": 16683,
+              "cache_creation_input_tokens": 21655,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 21655
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard"
+        },
+        "modelUsage": {
+          "claude-sonnet-5": {
+            "inputTokens": 2,
+            "outputTokens": 16,
+            "cacheReadInputTokens": 16683,
+            "cacheCreationInputTokens": 21655,
+            "webSearchRequests": 0,
+            "costUSD": 0.09012060000000001,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 64000,
+            "canonicalModel": "claude-sonnet-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        }
+      },
+      "measurements": {
+        "durationMs": 3127.54,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "streamEvents": 7,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "systemPrompt": "NOT EXPOSED",
+        "protocol": {
+          "kind": "CLI stdout/stderr, not ACP JSON-RPC",
+          "sentBytes": "NOT APPLICABLE",
+          "receivedStdoutBytes": 36112,
+          "receivedStderrBytes": 0
+        },
+        "eventTypes": {
+          "system": 6,
+          "stream_event": 7,
+          "assistant": 1,
+          "rate_limit_event": 1,
+          "result": 1
+        },
+        "systemEventSubtypes": [
+          "hook_started",
+          "hook_response",
+          "init",
+          "status"
+        ],
+        "invalidJsonLines": 0,
+        "internalPromptTextExposed": "NOT EXPOSED"
+      }
+    },
+    {
+      "id": "B",
+      "label": "claude -p mínimo autenticado",
+      "interface": "Claude Code CLI print mode",
+      "command": [
+        "claude",
+        "--safe-mode",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--print",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
+        "--max-turns",
+        "1",
+        "<same-user-prompt>"
+      ],
+      "configuration": "safe-mode; tools disabled; no session persistence; OAuth-compatible",
+      "systemPrompt": {
+        "mode": "runtime-default",
+        "chars": "NOT EXPOSED",
+        "bytes": "NOT EXPOSED"
+      },
+      "outcome": {
+        "status": "success",
+        "exitCode": 0,
+        "exitSignal": null,
+        "stopReason": "end_turn",
+        "sessionId": "<session-2>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": 2,
+        "outputTokens": 16,
+        "cacheReadTokens": 3289,
+        "cacheWriteTokens": 2034,
+        "raw": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 2034,
+          "cache_read_input_tokens": 3289,
+          "output_tokens": 16,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 2034,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "not_available",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 16,
+              "cache_read_input_tokens": 3289,
+              "cache_creation_input_tokens": 2034,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 2034
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard"
+        },
+        "modelUsage": {
+          "claude-haiku-4-5-20251001": {
+            "inputTokens": 929,
+            "outputTokens": 11,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "webSearchRequests": 0,
+            "costUSD": 0.000984,
+            "contextWindow": 200000,
+            "maxOutputTokens": 32000,
+            "canonicalModel": "claude-haiku-4-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          },
+          "claude-sonnet-5": {
+            "inputTokens": 2,
+            "outputTokens": 16,
+            "cacheReadInputTokens": 3289,
+            "cacheCreationInputTokens": 2034,
+            "webSearchRequests": 0,
+            "costUSD": 0.008957799999999998,
+            "contextWindow": 1000000,
+            "maxOutputTokens": 64000,
+            "canonicalModel": "claude-sonnet-5",
+            "provider": "firstParty",
+            "costBasis": "list"
+          }
+        }
+      },
+      "measurements": {
+        "durationMs": 2657.47,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "streamEvents": 7,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "systemPrompt": "NOT EXPOSED",
+        "protocol": {
+          "kind": "CLI stdout/stderr, not ACP JSON-RPC",
+          "sentBytes": "NOT APPLICABLE",
+          "receivedStdoutBytes": 7774,
+          "receivedStderrBytes": 0
+        },
+        "eventTypes": {
+          "system": 2,
+          "stream_event": 7,
+          "rate_limit_event": 1,
+          "assistant": 1,
+          "result": 1
+        },
+        "systemEventSubtypes": [
+          "init",
+          "status"
+        ],
+        "invalidJsonLines": 0,
+        "internalPromptTextExposed": "NOT EXPOSED"
+      }
+    },
+    {
+      "id": "C",
+      "label": "claude-agent-acp default",
+      "interface": "ACP v1 JSON-RPC over stdio",
+      "command": [
+        "npx",
+        "--yes",
+        "@agentclientprotocol/claude-agent-acp@0.70.0"
+      ],
+      "configuration": "session/new without Claude Code systemPrompt override; model/effort selected by ACP",
+      "systemPrompt": {
+        "mode": "runtime-default",
+        "semanticMarker": "not-applicable"
+      },
+      "outcome": {
+        "status": "success",
+        "stopReason": "end_turn",
+        "sessionId": "<session-3>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": "NOT EXPOSED",
+        "outputTokens": "NOT EXPOSED",
+        "cacheReadTokens": "NOT EXPOSED",
+        "cacheWriteTokens": "NOT EXPOSED",
+        "totalTokens": "NOT EXPOSED",
+        "raw": {
+          "sessionUpdate": "usage_update",
+          "used": 38186,
+          "size": 1000000,
+          "cost": {
+            "amount": 0.13412100000000002,
+            "currency": "USD"
+          },
+          "_meta": {
+            "_claude/origin": {
+              "kind": "human"
+            }
+          }
+        },
+        "modelUsage": "NOT EXPOSED"
+      },
+      "measurements": {
+        "durationMs": 4505.25,
+        "initializeMs": 659.36,
+        "sessionCreateMs": 845.55,
+        "ttfbMs": 2307.86,
+        "promptDurationMs": 2953.89,
+        "shutdownMs": 24.04,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "systemPrompt": "NOT EXPOSED",
+        "protocol": {
+          "kind": "ACP JSON-RPC messages serialized with JSON.stringify plus newline",
+          "sentBytes": 1037,
+          "receivedResponseBytes": "NOT EXPOSED",
+          "sessionUpdateBytes": 52361
+        },
+        "sessionUpdateCount": 8,
+        "sessionUpdateTypes": {
+          "available_commands_update": 2,
+          "usage_update": 4,
+          "agent_message_chunk": 2
+        },
+        "wire": [
+          {
+            "direction": "outgoing",
+            "method": "initialize"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/new"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/set_config_option",
+            "sessionId": "<session-3>",
+            "configId": "model",
+            "value": "sonnet"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/set_config_option",
+            "sessionId": "<session-3>",
+            "configId": "effort",
+            "value": "low"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/prompt",
+            "sessionId": "<session-3>",
+            "promptField": "prompt",
+            "promptBlockCount": 1,
+            "promptChars": 193
+          }
+        ],
+        "notifications": [
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "available_commands_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "available_commands_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "agent_message_chunk",
+            "textChars": 16
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-3>",
+            "updateType": "usage_update"
+          }
+        ],
+        "internalPromptTextExposed": "NOT EXPOSED",
+        "shutdownEscalation": "eof",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "D",
+      "label": "claude-agent-acp systemPrompt mínimo",
+      "interface": "ACP v1 JSON-RPC over stdio",
+      "command": [
+        "npx",
+        "--yes",
+        "@agentclientprotocol/claude-agent-acp@0.70.0"
+      ],
+      "configuration": "session/new with _meta.claudeCode.options.systemPrompt; model/effort selected by ACP",
+      "systemPrompt": {
+        "mode": "override",
+        "chars": 121,
+        "bytes": 121,
+        "sha256": "5246b3eb1c7a0d9d1fa14b04c9539a594859f46671551b2f741e0c8cdc1daa58",
+        "semanticMarker": "SYSTEM_OVERRIDE_OK"
+      },
+      "outcome": {
+        "status": "success",
+        "stopReason": "end_turn",
+        "sessionId": "<session-4>",
+        "response": {
+          "text": "SYSTEM_OVERRIDE_OK",
+          "truncated": false
+        },
+        "expectedText": "SYSTEM_OVERRIDE_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": "NOT EXPOSED",
+        "outputTokens": "NOT EXPOSED",
+        "cacheReadTokens": "NOT EXPOSED",
+        "cacheWriteTokens": "NOT EXPOSED",
+        "totalTokens": "NOT EXPOSED",
+        "raw": {
+          "sessionUpdate": "usage_update",
+          "used": 29376,
+          "size": 1000000,
+          "cost": {
+            "amount": 0.0090975,
+            "currency": "USD"
+          },
+          "_meta": {
+            "_claude/origin": {
+              "kind": "human"
+            }
+          }
+        },
+        "modelUsage": "NOT EXPOSED"
+      },
+      "measurements": {
+        "durationMs": 5173.71,
+        "initializeMs": 656.58,
+        "sessionCreateMs": 822.64,
+        "ttfbMs": 3406.77,
+        "promptDurationMs": 3634.26,
+        "shutdownMs": 22.08,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "systemPrompt": {
+          "chars": 121,
+          "bytes": 121,
+          "sha256": "5246b3eb1c7a0d9d1fa14b04c9539a594859f46671551b2f741e0c8cdc1daa58"
+        },
+        "protocol": {
+          "kind": "ACP JSON-RPC messages serialized with JSON.stringify plus newline",
+          "sentBytes": 1213,
+          "receivedResponseBytes": "NOT EXPOSED",
+          "sessionUpdateBytes": 53054
+        },
+        "sessionUpdateCount": 11,
+        "sessionUpdateTypes": {
+          "available_commands_update": 2,
+          "usage_update": 4,
+          "agent_message_chunk": 5
+        },
+        "wire": [
+          {
+            "direction": "outgoing",
+            "method": "initialize"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/new",
+            "systemPromptForwarded": true
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/set_config_option",
+            "sessionId": "<session-4>",
+            "configId": "model",
+            "value": "sonnet"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/set_config_option",
+            "sessionId": "<session-4>",
+            "configId": "effort",
+            "value": "low"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/prompt",
+            "sessionId": "<session-4>",
+            "promptField": "prompt",
+            "promptBlockCount": 1,
+            "promptChars": 193
+          }
+        ],
+        "notifications": [
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "available_commands_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "available_commands_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "agent_message_chunk",
+            "textChars": 9
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "agent_message_chunk",
+            "textChars": 6
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-4>",
+            "updateType": "usage_update"
+          }
+        ],
+        "internalPromptTextExposed": "NOT EXPOSED",
+        "shutdownEscalation": "eof",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "E",
+      "label": "adapter atual do Consenso → Claude ACP",
+      "interface": "ACP v1 JSON-RPC over stdio",
+      "command": [
+        "npx",
+        "--yes",
+        "@agentclientprotocol/claude-agent-acp@0.70.0"
+      ],
+      "configuration": "ClaudeCodeAdapter de produção; session/new + set_config_option + prompt",
+      "systemPrompt": {
+        "mode": "override",
+        "chars": 434,
+        "bytes": 434,
+        "sha256": "fa3cb61f398184186ba1ffa3d1d60c2308237acccfba62c988aab6d517a731dd",
+        "semanticMarker": "not-applicable"
+      },
+      "outcome": {
+        "status": "success",
+        "stopReason": "end_turn",
+        "sessionId": "<session-5>",
+        "response": {
+          "text": "BENCHMARK_TASK_OK",
+          "truncated": false
+        },
+        "expectedText": "BENCHMARK_TASK_OK",
+        "success": true
+      },
+      "officialUsage": {
+        "status": "EXPOSED",
+        "inputTokens": 2,
+        "outputTokens": 16,
+        "cacheReadTokens": 29432,
+        "cacheWriteTokens": 0,
+        "totalTokens": 29450,
+        "raw": {
+          "inputTokens": 2,
+          "outputTokens": 16,
+          "cachedReadTokens": 29432,
+          "cachedWriteTokens": 0,
+          "totalTokens": 29450
+        },
+        "modelUsage": "NOT EXPOSED"
+      },
+      "measurements": {
+        "durationMs": 3729.09,
+        "initializeMs": 642.73,
+        "sessionCreateMs": 838.44,
+        "ttfbMs": 1955.81,
+        "promptDurationMs": 2199.51,
+        "shutdownMs": 21.65,
+        "modelTurns": 1,
+        "toolCalls": 0,
+        "adapterEvents": [
+          "claude_delta",
+          "claude_delta",
+          "claude_delta",
+          "claude_delta",
+          "claude_delta",
+          "claude_delta",
+          "done"
+        ],
+        "prompt": {
+          "chars": 193,
+          "bytes": 193,
+          "sha256": "4eef1b6bb6f95f15909e343ee58a5b070488055e47b8aa400d3f68bdcd5b1a0d"
+        },
+        "systemPrompt": {
+          "chars": 434,
+          "bytes": 434,
+          "sha256": "fa3cb61f398184186ba1ffa3d1d60c2308237acccfba62c988aab6d517a731dd"
+        },
+        "protocol": {
+          "kind": "ACP JSON-RPC messages serialized with JSON.stringify plus newline",
+          "sentBytes": 1526,
+          "receivedResponseBytes": "NOT EXPOSED",
+          "sessionUpdateBytes": 53287
+        },
+        "sessionUpdateCount": 12,
+        "sessionUpdateTypes": {
+          "available_commands_update": 2,
+          "usage_update": 4,
+          "agent_message_chunk": 6
+        },
+        "wire": [
+          {
+            "direction": "outgoing",
+            "method": "initialize"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/new",
+            "systemPromptForwarded": true
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/set_config_option",
+            "sessionId": "<session-5>",
+            "configId": "model",
+            "value": "sonnet"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/set_config_option",
+            "sessionId": "<session-5>",
+            "configId": "effort",
+            "value": "low"
+          },
+          {
+            "direction": "outgoing",
+            "method": "session/prompt",
+            "sessionId": "<session-5>",
+            "promptField": "prompt",
+            "promptBlockCount": 1,
+            "promptChars": 193
+          }
+        ],
+        "notifications": [
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "available_commands_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "available_commands_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "agent_message_chunk",
+            "textChars": 2
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "agent_message_chunk",
+            "textChars": 8
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "agent_message_chunk",
+            "textChars": 2
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "agent_message_chunk",
+            "textChars": 3
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "agent_message_chunk",
+            "textChars": 1
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "usage_update"
+          },
+          {
+            "method": "session/update",
+            "sessionId": "<session-5>",
+            "updateType": "usage_update"
+          }
+        ],
+        "internalPromptTextExposed": "NOT EXPOSED",
+        "shutdownEscalation": "eof",
+        "exitCode": 0
+      }
+    }
+  ],
+  "systemPromptExperiment": {
+    "userPrompt": "same prompt in every profile; full prompt is represented by hash/size only",
+    "overrideMarker": "SYSTEM_OVERRIDE_OK",
+    "result": {
+      "text": "SYSTEM_OVERRIDE_OK",
+      "truncated": false
+    },
+    "internalPromptText": "NOT EXPOSED",
+    "internalInstructionSignal": "runtime metadata/events only; no internal prompt text was exposed"
+  },
+  "comparison": {
+    "tokenComparison": "A→B reported materially lower cache read/write while preserving input/output and success; C/D do not expose token breakdown; E exposes adapter usage fields.",
+    "observableOverhead": "Compare duration, JSON-RPC/CLI bytes, session updates, event counts and model turns; these are not token estimates.",
+    "acpAddedCost": "INCONCLUSIVO for token cost because direct ACP does not expose input/output/cache fields; protocol/time overhead is observable.",
+    "minimumSystemPromptReduction": "INCONCLUSIVO as token reduction; C→D usage_update.used was lower, but wire bytes, update count and latency were not lower."
+  },
+  "sanitization": {
+    "sessionIds": "aliased",
+    "prompts": "not persisted; sizes and SHA-256 only",
+    "systemPromptOverride": "size/hash and semantic marker only",
+    "stderr": "truncated and only retained inside per-profile failure evidence",
+    "credentials": "not persisted"
+  },
+  "sources": [
+    "https://code.claude.com/docs/en/headless",
+    "https://code.claude.com/docs/en/cli-usage",
+    "https://code.claude.com/docs/en/agent-sdk/modifying-system-prompts"
+  ]
+}

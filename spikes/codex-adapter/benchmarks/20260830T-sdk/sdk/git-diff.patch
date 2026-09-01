@@ -1,0 +1,15 @@
+diff --git a/src/request-options.js b/src/request-options.js
+index a18fbdb..b4dd8fb 100644
+--- a/src/request-options.js
++++ b/src/request-options.js
+@@ -8,5 +8,9 @@ const DEFAULT_OPTIONS = Object.freeze({
+ })
+ 
+ export function buildRequestOptions(overrides = {}) {
+-  return { ...DEFAULT_OPTIONS, ...overrides }
++  return {
++    ...DEFAULT_OPTIONS,
++    ...overrides,
++    headers: { ...DEFAULT_OPTIONS.headers, ...overrides.headers },
++  }
+ }

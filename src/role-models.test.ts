@@ -4,16 +4,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import {
+  buildImplementerChoices,
   buildProviderModelCatalog,
   chosenImplementer,
   chosenImplementerEffort,
   implementerChoices,
+  listModelsForRole,
   parseLocalModels,
   publishPrimaryModels,
   readLocalModels,
+  resolveRoleSelection,
   resolveProviderModelSelection,
+  ROLE_MATRIX,
   serializeLocalModels,
   validateLocalModelInput,
+  RoleSelectionError,
+  type RoleId,
+  type RoleRuntime,
   type ProviderModelCatalog,
 } from './role-models.js'
 import { defaultClaudeProviderProfiles } from './provider-profiles.js'
@@ -156,6 +163,369 @@ describe('provider model catalog', () => {
       assert.equal(serialized.includes(secret), false, `vazou ${secret}`)
     }
   })
+
+  test('adds a Kiro group only from the discovered CLI model list', () => {
+    const built = catalog({
+      kiro: {
+        ready: true,
+        models: [
+          { id: 'claude-haiku-4.5', displayName: 'Claude Haiku 4.5' },
+          { id: 'gpt-5.6-luna', displayName: 'GPT-5.6 Luna', supportedEfforts: ['low', 'high'] },
+        ],
+      },
+    })
+    const kiro = built.groups.find(entry => entry.providerId === 'kiro')
+
+    assert.deepEqual(kiro, {
+      providerId: 'kiro',
+      providerLabel: 'Kiro',
+      role: 'kiro',
+      roles: ['brain', 'participant', 'implementer', 'reviewer'],
+      ready: true,
+      options: [
+        {
+          providerId: 'kiro',
+          modelId: 'claude-haiku-4.5',
+          label: 'Claude Haiku 4.5',
+          source: 'kiro',
+        },
+        {
+          providerId: 'kiro',
+          modelId: 'gpt-5.6-luna',
+          label: 'GPT-5.6 Luna',
+          source: 'kiro',
+          supportedEfforts: ['low', 'high'],
+        },
+      ],
+    })
+  })
+
+  test('keeps Kiro visible as unavailable when model discovery fails', () => {
+    const built = catalog({
+      kiro: { ready: false, models: [], issue: 'kiro-models-unavailable' },
+    })
+    const kiro = built.groups.find(entry => entry.providerId === 'kiro')
+
+    assert.equal(kiro?.ready, false)
+    assert.equal(kiro?.issue, 'kiro-models-unavailable')
+    assert.deepEqual(kiro?.options, [])
+  })
+
+  test('publishes every Antigravity model id regardless of its vendor name', () => {
+    const built = catalog({
+      antigravity: {
+        ready: true,
+        models: [
+          { id: 'claude-runtime-model', displayName: 'Claude Runtime Model' },
+          { id: 'gpt-oss-runtime-model', displayName: 'GPT-OSS Runtime Model' },
+        ],
+      },
+    })
+    const antigravity = built.groups.find(entry => entry.providerId === 'antigravity')
+
+    assert.deepEqual(
+      antigravity?.options.map(option => ({
+        providerId: option.providerId,
+        modelId: option.modelId,
+        label: option.label,
+      })),
+      [
+        { providerId: 'antigravity', modelId: 'claude-runtime-model', label: 'Claude Runtime Model' },
+        { providerId: 'antigravity', modelId: 'gpt-oss-runtime-model', label: 'GPT-OSS Runtime Model' },
+      ],
+    )
+
+    for (const role of ['brain', 'participant', 'implementer', 'reviewer'] as const) {
+      assert.deepEqual(
+        listModelsForRole(role, { catalog: built, codexModels: [] })
+          .filter(option => option.providerId === 'antigravity')
+          .map(option => option.modelId),
+        ['claude-runtime-model', 'gpt-oss-runtime-model'],
+        role,
+      )
+    }
+  })
+
+  test('publishes Claude Code models for the CLI implementer/reviewer roles', () => {
+    const built = catalog({
+      claudeCode: {
+        ready: true,
+        models: [{ id: 'haiku', displayName: 'Haiku', supportedEfforts: ['low', 'medium'] }],
+      },
+    })
+    const claudeCode = built.groups.find(entry => entry.providerId === 'claude-code')
+
+    assert.deepEqual(claudeCode, {
+      providerId: 'claude-code',
+      providerLabel: 'Claude Code',
+      role: 'claude-code',
+      roles: ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer'],
+      ready: true,
+      options: [{
+        providerId: 'claude-code',
+        modelId: 'haiku',
+        label: 'Haiku',
+        source: 'claude-code',
+        supportedEfforts: ['low', 'medium'],
+      }],
+    })
+    assert.deepEqual(
+      listModelsForRole('brain', { catalog: built, codexModels: [] })
+        .filter(option => option.providerId === 'claude-code')
+        .map(option => option.modelId),
+      ['haiku'],
+    )
+    assert.deepEqual(
+      listModelsForRole('implementer', { catalog: built, codexModels: [] })
+        .filter(option => option.providerId === 'claude-code')
+        .map(option => option.modelId),
+      ['haiku'],
+    )
+    assert.deepEqual(
+      listModelsForRole('reviewer', { catalog: built, codexModels: [] })
+        .filter(option => option.providerId === 'claude-code')
+        .map(option => option.modelId),
+      ['haiku'],
+    )
+    assert.deepEqual(
+      buildImplementerChoices({ catalog: built, codexModels: [] })
+        .map(choice => choice.runtime === 'claude'
+          ? { runtime: choice.runtime, providerId: choice.providerId, modelId: choice.modelId }
+          : undefined)
+        .filter(choice => choice?.providerId === 'claude-code'),
+      [{ runtime: 'claude', providerId: 'claude-code', modelId: 'haiku' }],
+    )
+  })
+
+  test('publishes Codex in the provider catalog for every supported role', () => {
+    const built = catalog({
+      codex: {
+        ready: true,
+        models: [{
+          id: 'gpt-5.6-luna',
+          displayName: 'GPT-5.6 Luna',
+          isDefault: true,
+          supportedEfforts: ['low', 'medium'],
+        }],
+      },
+    })
+    const codex = built.groups.find(entry => entry.providerId === 'codex')
+
+    assert.deepEqual(codex, {
+      providerId: 'codex',
+      providerLabel: 'Codex',
+      role: 'codex',
+      roles: ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer'],
+      ready: true,
+      options: [{
+        providerId: 'codex',
+        modelId: 'gpt-5.6-luna',
+        label: 'GPT-5.6 Luna',
+        source: 'codex',
+        isDefault: true,
+        supportedEfforts: ['low', 'medium'],
+      }],
+    })
+
+    for (const role of ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer'] as const) {
+      assert.deepEqual(
+        listModelsForRole(role, {
+          catalog: built,
+          // An old caller must not duplicate the authoritative catalog group.
+          codexModels: [{ id: 'gpt-5.6-luna', displayName: 'duplicado' }],
+        }).filter(option => option.providerId === 'codex').map(option => option.modelId),
+        ['gpt-5.6-luna'],
+        role,
+      )
+    }
+  })
+
+  test('keeps Codex visible as unavailable while discovery is checking or fails', () => {
+    const checking = catalog({
+      codex: { ready: false, models: [], issue: 'codex-checking' },
+    })
+    const unavailable = catalog({
+      codex: { ready: false, models: [], issue: 'codex-unavailable' },
+    })
+
+    assert.deepEqual(checking.groups.find(entry => entry.providerId === 'codex'), {
+      providerId: 'codex',
+      providerLabel: 'Codex',
+      role: 'codex',
+      roles: ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer'],
+      ready: false,
+      issue: 'codex-checking',
+      options: [],
+    })
+    assert.equal(unavailable.groups.find(entry => entry.providerId === 'codex')?.issue, 'codex-unavailable')
+  })
+})
+
+describe('role-aware model catalog', () => {
+  const roleCatalog = () => catalog({
+    kiro: {
+      ready: true,
+      models: [{ id: 'kiro-a', displayName: 'Kiro A' }],
+    },
+    antigravity: {
+      ready: true,
+      models: [{ id: 'agy-a', displayName: 'Antigravity A' }],
+    },
+  })
+  const codexModels = [{ id: 'codex-a', displayName: 'Codex A', supportedEfforts: ['low', 'medium'] }]
+
+  test('keeps the enabled role matrix explicit for every runtime', () => {
+    const roles: RoleId[] = ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer']
+    const runtimes: RoleRuntime[] = ['claude', 'codex', 'kiro', 'antigravity']
+
+    for (const runtime of runtimes) {
+      for (const role of roles) {
+        assert.equal(typeof ROLE_MATRIX[runtime][role], 'boolean', `${runtime}/${role}`)
+      }
+    }
+    assert.deepEqual(ROLE_MATRIX, {
+      claude: { brain: true, participant: true, 'brain-fallback': true, implementer: true, reviewer: true },
+      codex: { brain: true, participant: true, 'brain-fallback': true, implementer: true, reviewer: true },
+      kiro: { brain: true, participant: true, 'brain-fallback': false, implementer: true, reviewer: true },
+      antigravity: { brain: true, participant: true, 'brain-fallback': false, implementer: true, reviewer: true },
+    })
+  })
+
+  test('projects one catalog into the same runtime-qualified list for every enabled role', () => {
+    const input = { catalog: roleCatalog(), codexModels }
+    const expected = [
+      'claude:primary/default',
+      'claude:primary/sonnet',
+      'claude:implementer/deepseek',
+      'kiro:kiro/kiro-a',
+      'antigravity:antigravity/agy-a',
+      'codex:codex/codex-a',
+    ]
+    const enabledRoles: RoleId[] = ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer']
+
+    for (const role of enabledRoles) {
+      const listed = listModelsForRole(role, input)
+      const expectedForRole = expected.filter(entry => {
+        const runtime = entry.slice(0, entry.indexOf(':')) as RoleRuntime
+        return ROLE_MATRIX[runtime][role]
+      })
+      assert.deepEqual(
+        listed.map(option => `${option.runtime}:${option.providerId}/${option.modelId}`),
+        expectedForRole,
+        role,
+      )
+    }
+  })
+
+  test('resolves selections through the role matrix before execution', () => {
+    const input = { catalog: roleCatalog(), codexModels }
+
+    assert.equal(
+      resolveRoleSelection('participant', {
+        runtime: 'kiro',
+        providerId: 'kiro',
+        modelId: 'kiro-a',
+      }, input).label,
+      'Kiro A',
+    )
+    assert.equal(
+      resolveRoleSelection('reviewer', {
+        runtime: 'codex',
+        providerId: 'codex',
+        modelId: 'codex-a',
+      }, input).label,
+      'Codex A',
+    )
+    assert.equal(
+      resolveRoleSelection('reviewer', {
+        runtime: 'kiro',
+        providerId: 'kiro',
+        modelId: 'kiro-a',
+      }, input).label,
+      'Kiro A',
+    )
+    assert.equal(
+      resolveRoleSelection('implementer', {
+        runtime: 'antigravity',
+        providerId: 'antigravity',
+        modelId: 'agy-a',
+      }, input).label,
+      'Antigravity A',
+    )
+    assert.equal(
+      resolveRoleSelection('reviewer', {
+        runtime: 'antigravity',
+        providerId: 'antigravity',
+        modelId: 'agy-a',
+      }, input).label,
+      'Antigravity A',
+    )
+  })
+
+  test('validates every runtime and role combination against the matrix', () => {
+    const input = { catalog: roleCatalog(), codexModels }
+
+    for (const runtime of ['claude', 'codex', 'kiro', 'antigravity'] as const) {
+      for (const role of ['brain', 'participant', 'brain-fallback', 'implementer', 'reviewer'] as const) {
+        const candidate = listModelsForRole(role, input).find(option => option.runtime === runtime)
+        if (ROLE_MATRIX[runtime][role]) {
+          assert.ok(candidate, `${runtime}/${role} deveria ter um modelo selecionável`)
+          assert.equal(
+            resolveRoleSelection(role, {
+              runtime,
+              providerId: candidate.providerId,
+              modelId: candidate.modelId,
+            }, input).modelId,
+            candidate.modelId,
+          )
+        } else {
+          assert.throws(
+            () => resolveRoleSelection(role, {
+              runtime,
+              providerId: runtime === 'kiro'
+                ? 'kiro'
+                : runtime === 'antigravity'
+                  ? 'antigravity'
+                  : candidate?.providerId,
+              modelId: candidate?.modelId ?? 'kiro-a',
+            }, input),
+            (error: unknown) => error instanceof RoleSelectionError && error.code === 'role-disabled',
+            `${runtime}/${role} deveria ser rejeitado pela matriz`,
+          )
+        }
+      }
+    }
+  })
+
+  test('resolves Kiro as the consensus brain when the matrix enables the role', () => {
+    const input = { catalog: roleCatalog(), codexModels }
+
+    assert.deepEqual(
+      resolveRoleSelection('brain', {
+        runtime: 'kiro',
+        providerId: 'kiro',
+        modelId: 'kiro-a',
+      }, input),
+      {
+        providerId: 'kiro',
+        modelId: 'kiro-a',
+        label: 'Kiro A',
+        providerLabel: 'Kiro',
+        source: 'kiro',
+        runtime: 'kiro',
+      },
+    )
+  })
+
+  test('makes implementer choices a projection of the implementer role', () => {
+    const input = { catalog: roleCatalog(), codexModels }
+    const projected = listModelsForRole('implementer', input)
+      .map(option => `${option.runtime}:${option.providerId}/${option.modelId}`)
+    const choices = implementerChoices(input)
+      .map(choice => `${choice.runtime}:${choice.runtime === 'codex' ? 'codex' : choice.providerId}/${choice.modelId}`)
+
+    assert.deepEqual(choices, projected)
+  })
 })
 
 describe('provider model selection', () => {
@@ -195,6 +565,37 @@ describe('provider model selection', () => {
 
     assert.equal(selected.modelId, 'deepseek')
     assert.notEqual(selected.modelId, 'default')
+  })
+
+  test('resolves models by displayName alias or resolvedModel case-insensitively', () => {
+    const built = catalog()
+    const byDisplayName = resolveProviderModelSelection(built, {
+      providerId: 'primary',
+      modelId: 'sonnet',
+    })
+    assert.equal(byDisplayName.modelId, 'sonnet')
+
+    const byResolvedModel = resolveProviderModelSelection(built, {
+      providerId: 'primary',
+      modelId: 'claude-opus-5',
+    })
+    assert.equal(byResolvedModel.modelId, 'default')
+  })
+
+  test('reports when catalog is not yet loaded for empty groups', () => {
+    const emptyCatalog = catalog({ primaryModels: [] })
+    assert.throws(
+      () => resolveProviderModelSelection(emptyCatalog, { providerId: 'primary', modelId: 'opus' }),
+      /Modelo desconhecido para Assinatura Anthropic: opus \(catálogo ainda não carregado\)\./,
+    )
+  })
+
+  test('lists available models when the requested model is not found in a populated group', () => {
+    const built = catalog()
+    assert.throws(
+      () => resolveProviderModelSelection(built, { providerId: 'primary', modelId: 'unknown-model' }),
+      /Modelo desconhecido para Assinatura Anthropic: unknown-model\. Disponíveis: default, sonnet\./,
+    )
   })
 })
 

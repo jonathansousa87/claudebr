@@ -84,7 +84,7 @@ async function main(): Promise<void> {
   let sessionId: string | undefined
 
   const runTurn = async (portuguesePrompt: string): Promise<void> => {
-    const prompt = await translateUserInput(translator, portuguesePrompt)
+    const prompt = await translateUserInput(translator, portuguesePrompt, config.translate)
     let printed = false
     let sawResult = false
 

@@ -8,6 +8,7 @@ import type {
   SessionMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { CodexModelInfo } from './codex-app-server.js'
+import type { EnabledKiroAccess } from './kiro-access.js'
 import type { TranslationCache } from './translation-cache.js'
 import { platformSkillBlock, type PlatformSkill } from './platform-skills.js'
 
@@ -36,6 +37,7 @@ const SESSION_HISTORY_VERSION = 1
 const CODEX_THREAD_MAPPING_VERSION = 1
 export const CODEX_CONSULT_THREAD_VERSION = 1
 export const CLAUDE_CONSULT_SESSION_VERSION = 1
+export const CLAUDE_CLI_SESSION_VERSION = 1
 const WEB_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const
 const TURN_MODES = ['chat', 'consensus'] as const
 const IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
@@ -160,7 +162,7 @@ export function consensusPreparationPrompt(
     'Codex. Investigate the project with whatever read tools you need, but do not edit files at this ' +
     'stage. Do not run or invoke the `codex` command, the Codex CLI or the app-server through tools: the ' +
     'orchestrator will start Codex automatically once your position is ready. Spell out the proposed ' +
-    `solution, risks, evidence and validations. Answer in English.\n\n${PLAN_BLOCK_REQUIREMENT}` +
+    `solution, risks, evidence and validations. Responda em português do Brasil.\n\n${PLAN_BLOCK_REQUIREMENT}` +
     `\n\n${instructionsBlock(instructions)}${platformSkillBlock(skills, 'research')}TAREFA DO USUÁRIO:\n${prompt}`
 }
 
@@ -205,8 +207,10 @@ export type ReviewerSelection = {
   effort?: string
 }
 
+export type ParticipantAccess = 'repo' | EnabledKiroAccess
+
 export type ParticipantSelection = ReviewerSelection & {
-  access: 'opinion' | 'repo'
+  access: ParticipantAccess
 }
 
 /** Optional model tuple used only when an objective escalation is triggered. */
@@ -315,9 +319,17 @@ export function parseParticipants(value: unknown): ParticipantSelection[] {
     if (candidate.effort !== undefined && typeof candidate.effort !== 'string') {
       throw new Error('Esforço do participante inválido.')
     }
-    const access: ParticipantSelection['access'] =
-      candidate.access === undefined ? 'repo' : (candidate.access as ParticipantSelection['access'])
-    if (access !== 'opinion' && access !== 'repo') {
+    const access: ParticipantSelection['access'] = candidate.access === undefined
+      ? candidate.providerId === 'kiro' || candidate.providerId === 'antigravity' ? 'opinion' : 'repo'
+      : (candidate.access as ParticipantSelection['access'])
+    const validAccess = candidate.providerId === 'kiro'
+      // `repo` is accepted at the wire boundary only as a legacy value so the
+      // server can return the old, explicit migration error for stale clients.
+      ? access === 'opinion' || access === 'repo-read' || access === 'repo'
+      : candidate.providerId === 'antigravity'
+        ? access === 'opinion' || access === 'repo'
+      : access === 'opinion' || access === 'repo'
+    if (!validAccess) {
       throw new Error('Acesso do participante inválido.')
     }
     const participant = {
@@ -341,6 +353,48 @@ export function requestedCodexModel(value: unknown, models: CodexModelInfo[]): s
   if (!selected) return undefined
   if (!models.some(model => model.id === selected)) throw new Error('Modelo do Codex inválido.')
   return selected
+}
+
+export type ImplementationReviewerSelection = {
+  providerId: string
+  modelId: string
+  effort?: string
+}
+
+export function parseImplementationReviewer(
+  value: unknown,
+  effort?: unknown,
+): ImplementationReviewerSelection | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    const candidate = value as Record<string, unknown>
+    if (typeof candidate.providerId === 'string' && typeof candidate.modelId === 'string') {
+      const providerId = candidate.providerId.trim()
+      const modelId = candidate.modelId.trim()
+      if (!providerId || !modelId) return undefined
+      const eff =
+        typeof candidate.effort === 'string' && candidate.effort.trim()
+          ? candidate.effort.trim()
+          : typeof effort === 'string' && effort.trim()
+            ? effort.trim()
+            : undefined
+      return { providerId, modelId, ...(eff ? { effort: eff } : {}) }
+    }
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return undefined
+    const index = trimmed.indexOf('\u001f')
+    const eff = typeof effort === 'string' && effort.trim() ? effort.trim() : undefined
+    if (index >= 0) {
+      const providerId = trimmed.slice(0, index).trim()
+      const modelId = trimmed.slice(index + 1).trim()
+      if (!providerId || !modelId) return undefined
+      return { providerId, modelId, ...(eff ? { effort: eff } : {}) }
+    }
+    return { providerId: 'codex', modelId: trimmed, ...(eff ? { effort: eff } : {}) }
+  }
+  throw new Error('Revisor da implementação inválido.')
 }
 
 type ImageMediaType = (typeof IMAGE_MEDIA_TYPES)[number]
@@ -506,6 +560,44 @@ export async function writeClaudeConsultSession(
   sessionId: string,
 ): Promise<void> {
   await cache.set(claudeConsultSessionCacheKey(conversationId, sessionKey), sessionId)
+}
+
+export function claudeCliSessionCacheKey(
+  conversationId: string,
+  sessionKey: string,
+): string {
+  return JSON.stringify([
+    'claudebr-claude-cli-session',
+    CLAUDE_CLI_SESSION_VERSION,
+    conversationId,
+    sessionKey,
+  ])
+}
+
+export async function readClaudeCliSession(
+  cache: TranslationCache,
+  conversationId: string,
+  sessionKey: string,
+): Promise<string | undefined> {
+  const value = await cache.get(claudeCliSessionCacheKey(conversationId, sessionKey))
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+export async function writeClaudeCliSession(
+  cache: TranslationCache,
+  conversationId: string,
+  sessionKey: string,
+  sessionId: string,
+): Promise<void> {
+  await cache.set(claudeCliSessionCacheKey(conversationId, sessionKey), sessionId)
+}
+
+export async function clearClaudeCliSession(
+  cache: TranslationCache,
+  conversationId: string,
+  sessionKey: string,
+): Promise<void> {
+  await cache.set(claudeCliSessionCacheKey(conversationId, sessionKey), '')
 }
 
 export async function readPersistedSessionHistory(

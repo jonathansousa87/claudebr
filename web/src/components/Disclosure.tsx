@@ -27,7 +27,7 @@ export function Disclosure({ className, summary, children, initialOpen = false }
           aria-hidden="true"
           className={`disclosure-chevron size-3.5 shrink-0 transition-transform${open ? ' rotate-90' : ''}`}
         />
-        <span className="min-w-0">{summary}</span>
+        <span className="disclosure-summary-content min-w-0">{summary}</span>
       </summary>
       <div className="disclosure-content">
         <div className="min-h-0 overflow-hidden">{children}</div>

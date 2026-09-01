@@ -58,4 +58,10 @@ describe('turn request', () => {
       implementationReviewerEffort: 'high',
     })
   })
+
+  it('inclui a flag de tradução quando definida', () => {
+    expect(buildTurnRequest({ ...payload, translate: true })).toMatchObject({ translate: true })
+    expect(buildTurnRequest({ ...payload, translate: false })).toMatchObject({ translate: false })
+    expect(buildTurnRequest(payload)).not.toHaveProperty('translate')
+  })
 })

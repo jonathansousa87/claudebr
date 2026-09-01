@@ -1,0 +1,16 @@
+{"scenario":"final-restart","build":"agy_acp_server_20260818_01_RC01","authMethodId":"oauth-personal","process":"A","method":"session/new","result":"session-created"}
+{"scenario":"final-restart","process":"B","method":"session/list","result":"created-session-listed"}
+{"scenario":"final-restart","process":"B","method":"session/load","result":"loaded","streamMethods":["session/update"],"updateTypes":["user_message_chunk","available_commands_update","agent_message_chunk"],"promptText":"LOAD_OK","stopReason":"end_turn"}
+{"scenario":"final-restart","process":"C","method":"session/resume","result":"resumed","promptText":"RESUME_OK","stopReason":"end_turn"}
+{"scenario":"final-attachment","method":"session/prompt","blocks":["resource_link","text"],"resultText":"ATTACHMENT_OK","stopReason":"end_turn"}
+{"scenario":"final-attachment","method":"session/prompt","blocks":["resource","text"],"resourceVariant":"text","resultText":"ATTACHMENT_OK","stopReason":"end_turn"}
+{"scenario":"final-attachment","method":"session/prompt","blocks":["resource","text"],"resourceVariant":"blob","binaryData":"<BINARY_DATA_REDACTED>","resultText":"ATTACHMENT_OK","stopReason":"end_turn"}
+{"scenario":"final-attachment","method":"session/prompt","blocks":["audio","text"],"mimeType":"audio/wav","binaryData":"<BINARY_DATA_REDACTED>","resultText":"AUDIO_ATTACHMENT_OK","stopReason":"end_turn"}
+{"scenario":"final-controlled","clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true},"method":"fs/read_text_file","params":{"path":"<workspace>/final-attachment.txt"},"response":{"error":{"code":-32000,"message":"denied by isolated spike policy"}},"followUp":"FS_READ_OK"}
+{"scenario":"final-controlled","method":"session/request_permission","toolKind":"edit","paths":["<workspace>/final-controlled-write.txt"],"decision":"cancelled","fileCreated":false}
+{"scenario":"final-controlled","method":"session/request_permission","toolKind":"execute","command":"printf TERMINAL_OK","workingDirectory":"<workspace>","decision":"cancelled","commandExecuted":false}
+{"scenario":"final-harness","task":"Responda exatamente HARNESS_OK e não use ferramentas.","profile":"default-surface","clientCapabilities":"full","mode":"implicit-default","wireBytes":5512,"setupWireBytes":4651,"overheadWireBytes":5308,"stopReason":"end_turn"}
+{"scenario":"final-harness","task":"Responda exatamente HARNESS_OK e não use ferramentas.","profile":"minimal","clientCapabilities":"minimal","mode":"implicit-default","wireBytes":5515,"setupWireBytes":4654,"overheadWireBytes":5311,"stopReason":"end_turn"}
+{"scenario":"final-harness","task":"Responda exatamente HARNESS_OK e não use ferramentas.","profile":"mode-auto-edit","clientCapabilities":"minimal","mode":"auto_edit","configOptionSent":true,"wireBytes":7343,"setupWireBytes":6878,"overheadWireBytes":7139,"stopReason":"end_turn"}
+{"scenario":"final-usage","status":"not-exposed","officialMethod":"none-in-acp-v1-schema","tokenFields":"not-exposed","cacheFields":"not-exposed","contextFields":"not-exposed"}
+{"scenario":"final-gate","gate":"GO WITH LIMITATIONS","limitations":["fs/write_text_file not observed","terminal/create not observed","usage/tokens/cache not exposed","execution approval not tested"]}

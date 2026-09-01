@@ -17,16 +17,16 @@ export function DiffPreview({ diff }: { diff: DiffPreviewData }) {
       <div className="diff-code grid max-h-[380px] grid-cols-[42px_20px_minmax(max-content,1fr)] content-start overflow-auto py-1" aria-live="off">
         {(diff.removed ?? []).map((line, index) => (
           <div className="diff-line removed contents" key={`r${index}`}>
-            <span className="diff-number min-h-5 border-r border-line px-1.5 py-0.25 text-right font-mono text-[11.5px] leading-[1.5] text-ink-subtle select-none [background:rgba(244,63,94,0.1)]">{index + 1}</span>
-            <span className="diff-marker min-h-5 px-1 py-0.25 text-center font-mono text-[11.5px] font-bold leading-[1.5] text-[#fca5a5] select-none [background:rgba(244,63,94,0.1)]">−</span>
-            <code className="min-h-5 whitespace-pre px-1 py-0.25 pr-2.5 font-mono text-[11.5px] leading-[1.5] text-[#fca5a5] [background:rgba(244,63,94,0.1)]">{line || ' '}</code>
+            <span className="diff-number min-h-5 border-r border-line px-1.5 py-0.25 text-right font-mono text-[11.5px] leading-[1.5] text-ink-subtle select-none [background:var(--color-diff-remove-soft)]">{index + 1}</span>
+            <span className="diff-marker min-h-5 px-1 py-0.25 text-center font-mono text-[11.5px] font-bold leading-[1.5] text-[var(--color-diff-remove)] select-none [background:var(--color-diff-remove-soft)]">−</span>
+            <code className="min-h-5 whitespace-pre px-1 py-0.25 pr-2.5 font-mono text-[11.5px] leading-[1.5] text-[var(--color-diff-remove)] [background:var(--color-diff-remove-soft)]">{line || ' '}</code>
           </div>
         ))}
         {(diff.added ?? []).map((line, index) => (
           <div className="diff-line added contents" key={`a${index}`}>
-            <span className="diff-number min-h-5 border-r border-line px-1.5 py-0.25 text-right font-mono text-[11.5px] leading-[1.5] text-ink-subtle select-none [background:rgba(16,185,129,0.1)]">{index + 1}</span>
-            <span className="diff-marker min-h-5 px-1 py-0.25 text-center font-mono text-[11.5px] font-bold leading-[1.5] text-[#6ee7b7] select-none [background:rgba(16,185,129,0.1)]">+</span>
-            <code className="min-h-5 whitespace-pre px-1 py-0.25 pr-2.5 font-mono text-[11.5px] leading-[1.5] text-[#6ee7b7] [background:rgba(16,185,129,0.1)]">{line || ' '}</code>
+            <span className="diff-number min-h-5 border-r border-line px-1.5 py-0.25 text-right font-mono text-[11.5px] leading-[1.5] text-ink-subtle select-none [background:var(--color-diff-add-soft)]">{index + 1}</span>
+            <span className="diff-marker min-h-5 px-1 py-0.25 text-center font-mono text-[11.5px] font-bold leading-[1.5] text-[var(--color-diff-add)] select-none [background:var(--color-diff-add-soft)]">+</span>
+            <code className="min-h-5 whitespace-pre px-1 py-0.25 pr-2.5 font-mono text-[11.5px] leading-[1.5] text-[var(--color-diff-add)] [background:var(--color-diff-add-soft)]">{line || ' '}</code>
           </div>
         ))}
       </div>

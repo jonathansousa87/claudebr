@@ -54,7 +54,7 @@ export function ResponseActions({ text, meta, timestamp, fileName = 'resposta.md
   }
 
   return (
-    <div className="response-actions hover-reveal mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-muted" aria-label="Ações da resposta">
+    <div className="response-actions hover-reveal mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px] text-ink-muted" aria-label={`Ações da resposta de ${meta}`}>
       <button
         type="button"
         className="inline-flex min-h-7 items-center gap-1 rounded-xs px-1.5 transition hover:bg-surface-hover hover:text-ink-primary"
@@ -73,11 +73,8 @@ export function ResponseActions({ text, meta, timestamp, fileName = 'resposta.md
         <Download aria-hidden="true" className="size-3.5" />
         <span>Baixar .md</span>
       </button>
-      <span className="response-meta rounded-xs border border-line px-1.5 py-0.5 font-mono" title={timestamp ? new Date(timestampInMilliseconds(timestamp)).toLocaleString('pt-BR') : undefined}>
-        {meta}
-      </span>
       {timestamp !== undefined && (
-        <time className="response-time tabular-nums" dateTime={new Date(timestampInMilliseconds(timestamp)).toISOString()}>
+        <time className="response-time tabular-nums" title={new Date(timestampInMilliseconds(timestamp)).toLocaleString('pt-BR')} dateTime={new Date(timestampInMilliseconds(timestamp)).toISOString()}>
           {relativeTimestamp(timestamp)}
         </time>
       )}

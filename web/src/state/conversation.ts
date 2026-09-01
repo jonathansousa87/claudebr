@@ -122,7 +122,7 @@ export type ConversationItem =
       requestedModel?: string
       origin?: 'brain' | 'participant' | 'debate'
       speakerLabel?: string
-      speakerRuntime?: 'claude' | 'codex'
+      speakerRuntime?: 'claude' | 'codex' | 'kiro' | 'antigravity'
     }
   | {
       kind: 'codex-message'
@@ -136,7 +136,7 @@ export type ConversationItem =
       model?: string
       origin?: 'brain' | 'participant' | 'debate'
       speakerLabel?: string
-      speakerRuntime?: 'claude' | 'codex'
+      speakerRuntime?: 'claude' | 'codex' | 'kiro' | 'antigravity'
     }
   | {
       kind: 'codex-reasoning'
@@ -153,6 +153,7 @@ export type ConversationItem =
       id: number
       key?: string
       agent?: string
+      speakerRuntime?: 'claude' | 'codex' | 'kiro' | 'antigravity'
       toolName: string
       details?: string
       diff?: DiffPreviewData
@@ -161,7 +162,12 @@ export type ConversationItem =
     }
   | { kind: 'consensus-status'; id: number; phase: string; label: string }
   | { kind: 'review-status'; id: number; index: number; providerLabel: string; label: string }
-  | { kind: 'implementation-review-status'; id: number; modelLabel: string }
+  | {
+      kind: 'implementation-review-status'
+      id: number
+      modelLabel: string
+      runtime?: 'claude' | 'codex' | 'kiro' | 'antigravity'
+    }
   | {
       kind: 'review-card'
       id: number
@@ -236,6 +242,8 @@ const CONSENSUS_LABELS: Record<string, string> = {
   proof_grounded: 'Prova do plano executada e falhou hoje',
   proof_refuted: 'A prova do plano já passa hoje; o consenso não fecha.',
   proof_inconclusive: 'A prova do plano não pôde ser executada.',
+  convergence_attempt:
+    'Divergência persistente: tentativa de convergência dirigida antes do fallback do cérebro.',
   re_debate: 'Novo ciclo de debate iniciado com os pareceres como contexto',
   unavailable: 'Codex indisponível · use Somente Claude',
 }
@@ -244,6 +252,8 @@ function consensusLabel(event: Record<string, any>): string {
   if (event.phase === 'started') return `Debate Claude ↔ Codex iniciado · até ${event.rounds} rodadas`
   if (event.phase === 'codex') return `Codex em ação · rodada ${event.round}`
   if (event.phase === 'claude') return `Claude em ação · rodada ${event.round}`
+  if (event.phase === 'kiro') return `Kiro em ação · rodada ${event.round}`
+  if (event.phase === 'antigravity') return `Antigravity em ação · rodada ${event.round}`
   if (event.phase === 'reached') return `Consenso alcançado na rodada ${event.round}`
   if (event.phase === 'implementing')
     return `Implementação iniciada em ${event.modelLabel || event.providerLabel || 'Codex'}`
@@ -359,7 +369,16 @@ export function applyConversationEvent(
       const last = state.items[state.items.length - 1]
       if (last && last.kind === 'assistant' && last.streamed) {
         return updateById(state, last.id, item =>
-          item.kind === 'assistant' ? { ...item, text: (item.text ?? '') + delta, live: true } : item,
+          item.kind === 'assistant'
+            ? {
+                ...item,
+                text: (item.text ?? '') + delta,
+                live: true,
+                ...(event.origin ? { origin: event.origin } : {}),
+                ...(event.speakerLabel ? { speakerLabel: event.speakerLabel } : {}),
+                ...(event.speakerRuntime ? { speakerRuntime: event.speakerRuntime } : {}),
+              }
+            : item,
         )
       }
       return append(state, {
@@ -369,6 +388,9 @@ export function applyConversationEvent(
         text: delta,
         live: true,
         streamed: true,
+        ...(event.origin ? { origin: event.origin } : {}),
+        ...(event.speakerLabel ? { speakerLabel: event.speakerLabel } : {}),
+        ...(event.speakerRuntime ? { speakerRuntime: event.speakerRuntime } : {}),
       })
     }
     case 'user': {
@@ -398,6 +420,22 @@ export function applyConversationEvent(
             ? stripChatConsensusLines(event.text)
             : event.text
           : undefined
+      const last = state.items[state.items.length - 1]
+      if (last && last.kind === 'assistant' && last.streamed) {
+        return updateById(state, last.id, item => ({
+          kind: 'codex-message',
+          id: item.id,
+          html: event.html,
+          ...(rawText !== undefined ? { text: rawText } : {}),
+          live: false,
+          timestamp: typeof event.timestamp === 'number' ? event.timestamp : undefined,
+          round: event.round,
+          model: event.model,
+          origin,
+          speakerLabel,
+          speakerRuntime,
+        }))
+      }
       return append(state, {
         kind: 'codex-message',
         id: state.nextId,
@@ -450,6 +488,7 @@ export function applyConversationEvent(
       const agent = event.type === 'codex_activity' ? 'Codex' : undefined
       const base = {
         agent,
+        ...(event.speakerRuntime ? { speakerRuntime: event.speakerRuntime } : {}),
         toolName: event.type === 'codex_activity' ? event.name : event.toolName,
         details: event.details,
         diff: event.diff,
@@ -512,6 +551,9 @@ export function applyConversationEvent(
           kind: 'implementation-review-status',
           id: state.nextId,
           modelLabel: event.modelLabel,
+          ...(event.runtime === 'codex' || event.runtime === 'kiro' || event.runtime === 'antigravity'
+            ? { runtime: event.runtime }
+            : {}),
         })
       }
       if (event.phase === 'failed') {
@@ -522,10 +564,17 @@ export function applyConversationEvent(
           label: `A revisão da implementação falhou (${event.modelLabel}): ${event.message}. O código implementado continua no lugar.`,
         })
       }
+      const runtimeLabel = event.runtime === 'kiro'
+        ? 'Kiro'
+        : event.runtime === 'antigravity'
+          ? 'Antigravity'
+          : event.runtime === 'claude'
+            ? 'Claude'
+            : 'Codex'
       return append(state, {
         kind: 'review-card',
         id: state.nextId,
-        title: `Parecer sobre a implementação · Codex / ${event.modelLabel}`,
+        title: `Parecer sobre a implementação · ${runtimeLabel} / ${event.modelLabel}`,
         parecer: event.parecer,
         open: true,
       })

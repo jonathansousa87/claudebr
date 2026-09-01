@@ -1,0 +1,1283 @@
+{
+  "generatedAt": "2026-08-31T20:25:36.664Z",
+  "phase": "Fase 2.5 — experimento de sessão persistida do spike Claude CLI",
+  "gate": "RESUME VIABLE WITH LIMITATIONS",
+  "gateRationale": "O --resume retomou a mesma sessão em novo processo, com streaming, end_turn, modelo/effort e tools/mcp vazios observáveis. Permanece WITH LIMITATIONS porque retomar exige abandonar --no-session-persistence e devolve parte do histórico/configuração ao armazenamento e harness internos do Claude Code; system prompt, CLAUDE.md, memória, settings e permissões internas não são expostos integralmente.",
+  "runtime": {
+    "command": "claude",
+    "version": "2.1.251 (Claude Code)",
+    "model": "haiku",
+    "effort": "low",
+    "authentication": "autenticação oficial já presente no Claude Code; nenhum OAuth/token foi lido ou copiado",
+    "workspace": "<temporary-workspace>"
+  },
+  "methodology": {
+    "sameWorkspace": true,
+    "sameModel": true,
+    "sameEffort": true,
+    "sameLogicalTask": true,
+    "firstPrompt": {
+      "chars": 114,
+      "bytes": 114,
+      "sha256": "5969922efe0fa358b1a9c3abdef668ba7a79fbff864cf472aa6bd23edd0155d0"
+    },
+    "secondPrompt": {
+      "chars": 85,
+      "bytes": 85,
+      "sha256": "ad67b40fb84a295e5ae72262632663097f222a73a5484775143bb59c29b877eb"
+    },
+    "task": "primeiro turno fixa marcador; segundo turno recupera marcador; nenhum arquivo/comando é solicitado",
+    "actions": "zero ações; PlatformActionExecutor não foi invocado; o CLI recebeu tools vazias",
+    "profileA": "ClaudeCliTransport atual: novo processo por turno, histórico explicitamente composto pelo Consenso, --no-session-persistence",
+    "profileB": "runner isolado deste spike: primeiro processo persistente; segundo processo com --resume; histórico não retransmitido",
+    "noProductionChanges": true
+  },
+  "cliHelp": {
+    "source": "claude --help",
+    "relevantLines": [
+      "with --resume or --continue)",
+      "--no-session-persistence              Disable session persistence - sessions will not be saved to disk and cannot be resumed (only works with --print)",
+      "-r, --resume [value]                  Resume a conversation by session ID, or",
+      "<id>` opens it again, `claude --resume`"
+    ],
+    "resumeMentioned": true,
+    "noSessionPersistenceBlocksResume": true,
+    "requiresRemovingNoSessionPersistence": true
+  },
+  "profiles": {
+    "A": {
+      "id": "A",
+      "label": "ClaudeCliTransport stateless atual",
+      "configuration": "produção atual: --safe-mode; --tools \"\"; --no-session-persistence; novo processo por turno",
+      "turns": [
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 3231.04
+          },
+          "outcome": {
+            "status": "success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-1>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "RESUME_FIRST_OK",
+              "truncated": false
+            },
+            "expectedText": "RESUME_FIRST_OK"
+          },
+          "officialUsage": {
+            "inputTokens": 3533,
+            "outputTokens": 142,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3533,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 142,
+              "output_tokens_details": {
+                "thinking_tokens": 129
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "type": "system",
+                "subtype": "init",
+                "sessionId": "<session-1>",
+                "cwd": "<temporary-workspace>",
+                "tools": [],
+                "mcpServers": [],
+                "model": "claude-haiku-4-5-20251001",
+                "permissionMode": "default",
+                "outputStyle": "default",
+                "claudeCodeVersion": "2.1.251",
+                "apiKeySource": "none",
+                "skills": [
+                  "design-sync",
+                  "dataviz",
+                  "update-config",
+                  "verify",
+                  "debug",
+                  "code-review",
+                  "simplify",
+                  "batch",
+                  "fewer-permission-prompts",
+                  "doctor",
+                  "loop",
+                  "schedule",
+                  "claude-api",
+                  "run",
+                  "run-skill-generator"
+                ],
+                "plugins": [
+                  {
+                    "name": "caveman",
+                    "source": "caveman@caveman",
+                    "version": "NOT EXPOSED"
+                  },
+                  {
+                    "name": "i-have-adhd",
+                    "source": "i-have-adhd@i-have-adhd",
+                    "version": "0.2.0"
+                  },
+                  {
+                    "name": "mattpocock-skills",
+                    "source": "mattpocock-skills@claude-plugins-official",
+                    "version": "1.2.3"
+                  }
+                ],
+                "claudeMd": "NOT EXPOSED",
+                "memory": "NOT EXPOSED",
+                "settings": "NOT EXPOSED",
+                "systemPrompt": "NOT EXPOSED"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.01,
+                  "resetsAt": 1788225000
+                }
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-1>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.005224,
+              "isError": false,
+              "permissionDenials": 0,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 4459,
+                  "outputTokens": 153,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.005224
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true,
+            "claudeMd": "NOT EXPOSED",
+            "memory": "NOT EXPOSED",
+            "settings": "NOT EXPOSED",
+            "systemPrompt": "NOT EXPOSED",
+            "permissionInternals": "NOT EXPOSED"
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 114,
+              "bytes": 114,
+              "sha256": "5969922efe0fa358b1a9c3abdef668ba7a79fbff864cf472aa6bd23edd0155d0"
+            },
+            "context": {
+              "source": "novo processo; nenhum histórico manual no primeiro turno",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 114
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 114,
+              "receivedStdoutBytes": 11630,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 15,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "samples": [
+                {
+                  "eventType": "message_start"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "signature_delta"
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "text_delta",
+                  "textDeltaChars": 15
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "message_delta"
+                }
+              ],
+              "invalidJsonLines": 0
+            },
+            "actions": {
+              "count": 0,
+              "executor": "PlatformActionExecutor não foi invocado; tools Claude desabilitadas e tarefa textual."
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2745.36
+          },
+          "outcome": {
+            "status": "success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-2>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "RESUME_SPIKE_TASK_OK",
+              "truncated": false
+            },
+            "expectedText": "RESUME_SPIKE_TASK_OK"
+          },
+          "officialUsage": {
+            "inputTokens": 3606,
+            "outputTokens": 107,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3606,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 107,
+              "output_tokens_details": {
+                "thinking_tokens": 91
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "type": "system",
+                "subtype": "init",
+                "sessionId": "<session-2>",
+                "cwd": "<temporary-workspace>",
+                "tools": [],
+                "mcpServers": [],
+                "model": "claude-haiku-4-5-20251001",
+                "permissionMode": "default",
+                "outputStyle": "default",
+                "claudeCodeVersion": "2.1.251",
+                "apiKeySource": "none",
+                "skills": [
+                  "design-sync",
+                  "dataviz",
+                  "update-config",
+                  "verify",
+                  "debug",
+                  "code-review",
+                  "simplify",
+                  "batch",
+                  "fewer-permission-prompts",
+                  "doctor",
+                  "loop",
+                  "schedule",
+                  "claude-api",
+                  "run",
+                  "run-skill-generator"
+                ],
+                "plugins": [
+                  {
+                    "name": "caveman",
+                    "source": "caveman@caveman",
+                    "version": "NOT EXPOSED"
+                  },
+                  {
+                    "name": "i-have-adhd",
+                    "source": "i-have-adhd@i-have-adhd",
+                    "version": "0.2.0"
+                  },
+                  {
+                    "name": "mattpocock-skills",
+                    "source": "mattpocock-skills@claude-plugins-official",
+                    "version": "1.2.3"
+                  }
+                ],
+                "claudeMd": "NOT EXPOSED",
+                "memory": "NOT EXPOSED",
+                "settings": "NOT EXPOSED",
+                "systemPrompt": "NOT EXPOSED"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.01,
+                  "resetsAt": 1788225000
+                }
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-2>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.0052,
+              "isError": false,
+              "permissionDenials": 0,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 4605,
+                  "outputTokens": 119,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.0052
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true,
+            "claudeMd": "NOT EXPOSED",
+            "memory": "NOT EXPOSED",
+            "settings": "NOT EXPOSED",
+            "systemPrompt": "NOT EXPOSED",
+            "permissionInternals": "NOT EXPOSED"
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 346,
+              "bytes": 353,
+              "sha256": "4340cb962f30d145171a87ea08d213fc79b389c772fb16d09d314fc4dd702907"
+            },
+            "context": {
+              "source": "Consenso retransmitiu explicitamente o histórico no prompt composto",
+              "historyMessagesSent": 2,
+              "manuallyRetransmitted": true,
+              "manualHistoryContentBytes": 129,
+              "composedPromptBytes": 353
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 353,
+              "receivedStdoutBytes": 11319,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 20,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "samples": [
+                {
+                  "eventType": "message_start"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "signature_delta"
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "text_delta",
+                  "textDeltaChars": 20
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "message_delta"
+                }
+              ],
+              "invalidJsonLines": 0
+            },
+            "actions": {
+              "count": 0,
+              "executor": "PlatformActionExecutor não foi invocado; tools Claude desabilitadas e tarefa textual."
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "success": true,
+        "status": "success",
+        "distinctProcesses": true,
+        "sessionIds": [
+          "<session-1>",
+          "<session-2>"
+        ],
+        "sameSession": false
+      }
+    },
+    "B": {
+      "id": "B",
+      "label": "ClaudeCliTransport com --resume",
+      "configuration": "spike-only: --safe-mode; --tools \"\"; sessão persistente oficial; sem --no-session-persistence",
+      "turns": [
+        {
+          "command": [
+            "-p",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2929.18
+          },
+          "outcome": {
+            "status": "success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-3>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "RESUME_FIRST_OK",
+              "truncated": false
+            },
+            "expectedText": "RESUME_FIRST_OK"
+          },
+          "officialUsage": {
+            "inputTokens": 3533,
+            "outputTokens": 135,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3533,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 135,
+              "output_tokens_details": {
+                "thinking_tokens": 122
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "type": "system",
+                "subtype": "init",
+                "sessionId": "<session-3>",
+                "cwd": "<temporary-workspace>",
+                "tools": [],
+                "mcpServers": [],
+                "model": "claude-haiku-4-5-20251001",
+                "permissionMode": "default",
+                "outputStyle": "default",
+                "claudeCodeVersion": "2.1.251",
+                "apiKeySource": "none",
+                "skills": [
+                  "design-sync",
+                  "dataviz",
+                  "update-config",
+                  "verify",
+                  "debug",
+                  "code-review",
+                  "simplify",
+                  "batch",
+                  "fewer-permission-prompts",
+                  "doctor",
+                  "loop",
+                  "schedule",
+                  "claude-api",
+                  "run",
+                  "run-skill-generator"
+                ],
+                "plugins": [
+                  {
+                    "name": "caveman",
+                    "source": "caveman@caveman",
+                    "version": "NOT EXPOSED"
+                  },
+                  {
+                    "name": "i-have-adhd",
+                    "source": "i-have-adhd@i-have-adhd",
+                    "version": "0.2.0"
+                  },
+                  {
+                    "name": "mattpocock-skills",
+                    "source": "mattpocock-skills@claude-plugins-official",
+                    "version": "1.2.3"
+                  }
+                ],
+                "claudeMd": "NOT EXPOSED",
+                "memory": "NOT EXPOSED",
+                "settings": "NOT EXPOSED",
+                "systemPrompt": "NOT EXPOSED"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.01,
+                  "resetsAt": 1788225000
+                }
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-3>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.005189,
+              "isError": false,
+              "permissionDenials": 0,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 4459,
+                  "outputTokens": 146,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.005189
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true,
+            "claudeMd": "NOT EXPOSED",
+            "memory": "NOT EXPOSED",
+            "settings": "NOT EXPOSED",
+            "systemPrompt": "NOT EXPOSED",
+            "permissionInternals": "NOT EXPOSED"
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 114,
+              "bytes": 114,
+              "sha256": "5969922efe0fa358b1a9c3abdef668ba7a79fbff864cf472aa6bd23edd0155d0"
+            },
+            "context": {
+              "source": "sessão oficial criada pelo Claude CLI; nenhum histórico manual",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 114
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 114,
+              "receivedStdoutBytes": 11478,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 15,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "rate_limit_event": 1,
+                "assistant": 2,
+                "result": 1
+              },
+              "samples": [
+                {
+                  "eventType": "message_start"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "signature_delta"
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "text_delta",
+                  "textDeltaChars": 15
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "message_delta"
+                }
+              ],
+              "invalidJsonLines": 0
+            },
+            "actions": {
+              "count": 0,
+              "executor": "PlatformActionExecutor não foi invocado; tools Claude desabilitadas e tarefa textual."
+            }
+          }
+        },
+        {
+          "command": [
+            "-p",
+            "--resume",
+            "<session-3>",
+            "--safe-mode",
+            "--tools",
+            "",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "<prompt>"
+          ],
+          "process": {
+            "spawnedSeparately": true,
+            "exitCode": 0,
+            "exitSignal": null,
+            "closed": true,
+            "durationMs": 2623.99
+          },
+          "outcome": {
+            "status": "success",
+            "success": true,
+            "stopReason": "end_turn",
+            "sessionId": "<session-3>",
+            "model": "claude-haiku-4-5-20251001",
+            "effort": "low",
+            "response": {
+              "text": "RESUME_SPIKE_TASK_OK",
+              "truncated": false
+            },
+            "expectedText": "RESUME_SPIKE_TASK_OK"
+          },
+          "officialUsage": {
+            "inputTokens": 3725,
+            "outputTokens": 93,
+            "cacheReadTokens": 0,
+            "cacheWriteTokens": 0,
+            "raw": {
+              "input_tokens": 3725,
+              "cache_creation_input_tokens": 0,
+              "cache_read_input_tokens": 0,
+              "output_tokens": 93,
+              "output_tokens_details": {
+                "thinking_tokens": 77
+              },
+              "server_tool_use": {
+                "web_search_requests": 0,
+                "web_fetch_requests": 0
+              },
+              "service_tier": "standard",
+              "cache_creation": {
+                "ephemeral_1h_input_tokens": 0,
+                "ephemeral_5m_input_tokens": 0
+              },
+              "inference_geo": "not_available",
+              "speed": "standard"
+            }
+          },
+          "runtime": {
+            "init": [
+              {
+                "type": "system",
+                "subtype": "init",
+                "sessionId": "<session-3>",
+                "cwd": "<temporary-workspace>",
+                "tools": [],
+                "mcpServers": [],
+                "model": "claude-haiku-4-5-20251001",
+                "permissionMode": "default",
+                "outputStyle": "default",
+                "claudeCodeVersion": "2.1.251",
+                "apiKeySource": "none",
+                "skills": [
+                  "design-sync",
+                  "dataviz",
+                  "update-config",
+                  "verify",
+                  "debug",
+                  "code-review",
+                  "simplify",
+                  "batch",
+                  "fewer-permission-prompts",
+                  "doctor",
+                  "loop",
+                  "schedule",
+                  "claude-api",
+                  "run",
+                  "run-skill-generator"
+                ],
+                "plugins": [
+                  {
+                    "name": "caveman",
+                    "source": "caveman@caveman",
+                    "version": "NOT EXPOSED"
+                  },
+                  {
+                    "name": "i-have-adhd",
+                    "source": "i-have-adhd@i-have-adhd",
+                    "version": "0.2.0"
+                  },
+                  {
+                    "name": "mattpocock-skills",
+                    "source": "mattpocock-skills@claude-plugins-official",
+                    "version": "1.2.3"
+                  }
+                ],
+                "claudeMd": "NOT EXPOSED",
+                "memory": "NOT EXPOSED",
+                "settings": "NOT EXPOSED",
+                "systemPrompt": "NOT EXPOSED"
+              }
+            ],
+            "rateLimitEvents": [
+              {
+                "status": "allowed",
+                "rateLimitType": "five_hour",
+                "overageStatus": "rejected",
+                "isUsingOverage": false,
+                "fiveHour": {
+                  "utilization": 0.01,
+                  "resetsAt": 1788225000
+                }
+              }
+            ],
+            "result": {
+              "stopReason": "end_turn",
+              "sessionId": "<session-3>",
+              "terminalReason": "completed",
+              "numTurns": 1,
+              "totalCostUSD": 0.00419,
+              "isError": false,
+              "permissionDenials": 0,
+              "modelUsage": {
+                "claude-haiku-4-5-20251001": {
+                  "inputTokens": 3725,
+                  "outputTokens": 93,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "costUSD": 0.00419
+                }
+              }
+            },
+            "toolsEmpty": true,
+            "mcpServersEmpty": true,
+            "claudeMd": "NOT EXPOSED",
+            "memory": "NOT EXPOSED",
+            "settings": "NOT EXPOSED",
+            "systemPrompt": "NOT EXPOSED",
+            "permissionInternals": "NOT EXPOSED"
+          },
+          "measurements": {
+            "modelTurns": 1,
+            "toolCalls": 0,
+            "prompt": {
+              "chars": 85,
+              "bytes": 85,
+              "sha256": "ad67b40fb84a295e5ae72262632663097f222a73a5484775143bb59c29b877eb"
+            },
+            "context": {
+              "source": "sessão Claude retomada por --resume; histórico não retransmitido pelo Consenso",
+              "historyMessagesSent": 0,
+              "manuallyRetransmitted": false,
+              "manualHistoryContentBytes": 0,
+              "composedPromptBytes": 85
+            },
+            "protocol": {
+              "kind": "Claude CLI stream-json over stdout/stderr; no ACP JSON-RPC wire",
+              "promptArgumentBytes": 85,
+              "receivedStdoutBytes": 11139,
+              "receivedStderrBytes": 0,
+              "sentProtocolBytes": "NOT APPLICABLE"
+            },
+            "stream": {
+              "incremental": true,
+              "textDeltaCount": 1,
+              "textDeltaChars": 20,
+              "eventCount": 19,
+              "eventTypes": {
+                "system": 4,
+                "stream_event": 11,
+                "assistant": 2,
+                "rate_limit_event": 1,
+                "result": 1
+              },
+              "samples": [
+                {
+                  "eventType": "message_start"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "thinking_delta"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "signature_delta"
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "content_block_start"
+                },
+                {
+                  "eventType": "content_block_delta",
+                  "deltaType": "text_delta",
+                  "textDeltaChars": 20
+                },
+                {
+                  "eventType": "content_block_stop"
+                },
+                {
+                  "eventType": "message_delta"
+                }
+              ],
+              "invalidJsonLines": 0
+            },
+            "actions": {
+              "count": 0,
+              "executor": "PlatformActionExecutor não foi invocado; tools Claude desabilitadas e tarefa textual."
+            }
+          }
+        }
+      ],
+      "sessionBehavior": {
+        "firstSessionId": "<session-3>",
+        "secondSessionId": "<session-3>",
+        "sameSession": true,
+        "firstAndSecondAreSeparateProcesses": true,
+        "resumeArgument": "<session-3>",
+        "noContinue": true,
+        "noNoSessionPersistence": true
+      },
+      "security": {
+        "toolsEmpty": true,
+        "mcpServersEmpty": true,
+        "noFilesystemOrTerminalObserved": true,
+        "platformActionExecutor": "não invocado no texto-only probe; nenhuma tool Claude foi disponibilizada",
+        "claudeMd": "NOT EXPOSED",
+        "memory": "NOT EXPOSED",
+        "settings": "NOT EXPOSED",
+        "systemPrompt": "NOT EXPOSED",
+        "permissionInternals": "NOT EXPOSED",
+        "observablePermissionMode": [
+          [
+            "default"
+          ],
+          [
+            "default"
+          ]
+        ],
+        "modelConsistent": true,
+        "effortArgConsistent": true,
+        "runtimeEffortField": "NOT EXPOSED"
+      },
+      "cancellation": {
+        "command": [
+          "-p",
+          "--resume",
+          "<session-3>",
+          "--safe-mode",
+          "--tools",
+          "",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--include-partial-messages",
+          "--model",
+          "haiku",
+          "--effort",
+          "low",
+          "<prompt>"
+        ],
+        "sessionId": "<session-3>",
+        "requestedAfterMs": 150,
+        "process": {
+          "exitCode": null,
+          "exitSignal": "SIGTERM",
+          "closed": true,
+          "durationMs": 157.74,
+          "cancelRequested": true
+        },
+        "resultObserved": false,
+        "cleanup": true,
+        "success": true
+      },
+      "outcome": {
+        "status": "success",
+        "success": true,
+        "stopReason": "end_turn"
+      }
+    }
+  },
+  "comparison": {
+    "profiles": [
+      {
+        "id": "A",
+        "label": "ClaudeCliTransport stateless atual",
+        "success": true,
+        "stopReasons": [
+          "end_turn",
+          "end_turn"
+        ],
+        "model": "claude-haiku-4-5-20251001",
+        "effort": "low",
+        "inputTokens": 7139,
+        "outputTokens": 249,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "durationMs": 5976.4,
+        "promptBytes": 467,
+        "receivedStdoutBytes": 22949,
+        "modelTurns": 2,
+        "toolCalls": 0,
+        "manuallyRetransmittedMessages": 2,
+        "manuallyRetransmittedBytes": 129
+      },
+      {
+        "id": "B",
+        "label": "ClaudeCliTransport com --resume",
+        "success": true,
+        "stopReasons": [
+          "end_turn",
+          "end_turn"
+        ],
+        "model": "claude-haiku-4-5-20251001",
+        "effort": "low",
+        "inputTokens": 7258,
+        "outputTokens": 228,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 0,
+        "durationMs": 5553.17,
+        "promptBytes": 199,
+        "receivedStdoutBytes": 22617,
+        "modelTurns": 2,
+        "toolCalls": 0,
+        "manuallyRetransmittedMessages": 0,
+        "manuallyRetransmittedBytes": 0
+      }
+    ],
+    "primaryMetric": "consumo de cota por tarefa concluída; total_cost_usd e usage somente quando expostos pelo CLI",
+    "quotaWindow": {
+      "A": [
+        {
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.01,
+            "resetsAt": 1788225000
+          }
+        },
+        {
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.01,
+            "resetsAt": 1788225000
+          }
+        }
+      ],
+      "B": [
+        {
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.01,
+            "resetsAt": 1788225000
+          }
+        },
+        {
+          "status": "allowed",
+          "rateLimitType": "five_hour",
+          "overageStatus": "rejected",
+          "isUsingOverage": false,
+          "fiveHour": {
+            "utilization": 0.01,
+            "resetsAt": 1788225000
+          }
+        }
+      ],
+      "before": {
+        "status": "allowed",
+        "rateLimitType": "five_hour",
+        "overageStatus": "rejected",
+        "isUsingOverage": false,
+        "fiveHour": {
+          "utilization": 0.01,
+          "resetsAt": 1788225000
+        }
+      },
+      "after": {
+        "status": "allowed",
+        "rateLimitType": "five_hour",
+        "overageStatus": "rejected",
+        "isUsingOverage": false,
+        "fiveHour": {
+          "utilization": 0.01,
+          "resetsAt": 1788225000
+        }
+      }
+    },
+    "interpretation": "Uma amostra por perfil; não converter bytes em tokens e não atribuir ao --resume custo interno que o CLI não separa."
+  },
+  "security": {
+    "noClaudeTools": true,
+    "noMcp": true,
+    "noFilesystemOrTerminal": true,
+    "noContinue": true,
+    "AHasNoSessionPersistence": true,
+    "BHasNoSessionPersistence": false,
+    "observedStableModel": true,
+    "observedStableEffort": true,
+    "claudeMd": "NOT EXPOSED",
+    "memory": "NOT EXPOSED",
+    "settings": "NOT EXPOSED",
+    "systemPrompt": "NOT EXPOSED",
+    "internalPermissions": "NOT EXPOSED",
+    "note": "safe-mode, tools vazias e mcp_servers vazios foram observados nos system/init; isso não expõe nem prova a ausência do harness interno completo."
+  },
+  "cancellation": {
+    "command": [
+      "-p",
+      "--resume",
+      "<session-3>",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--model",
+      "haiku",
+      "--effort",
+      "low",
+      "<prompt>"
+    ],
+    "sessionId": "<session-3>",
+    "requestedAfterMs": 150,
+    "process": {
+      "exitCode": null,
+      "exitSignal": "SIGTERM",
+      "closed": true,
+      "durationMs": 157.74,
+      "cancelRequested": true
+    },
+    "resultObserved": false,
+    "cleanup": true,
+    "success": true
+  },
+  "workspaceEffect": {
+    "before": [],
+    "after": [],
+    "unchanged": true
+  },
+  "architecture": {
+    "productionUnchanged": true,
+    "statelessRemainsBaseline": true,
+    "resumeNotEnabledInProduction": true,
+    "platformOwnsActions": true,
+    "claudeOwns": [
+      "inferência",
+      "stream-json",
+      "sessão persistente quando --resume é usado"
+    ],
+    "consensoOwns": [
+      "contexto explícito no perfil A",
+      "tools",
+      "filesystem",
+      "terminal",
+      "permissions",
+      "PlatformActionExecutor",
+      "lifecycle da tarefa"
+    ]
+  },
+  "evidence": {
+    "sessionIds": "aliased; o alias compartilhado entre B primeiro/segundo comprova igualdade sem gravar o UUID",
+    "stream": "eventos stream_event/content_block_delta/text_delta observados em A e B; result final sanitizado em cada turno",
+    "usage": "input/output/cache read/cache write preservados somente quando o evento result os expôs; NOT EXPOSED não é estimado",
+    "process": "A e B usam processos distintos por turno; B cancelamento encerra o subprocesso por SIGTERM e verifica close"
+  },
+  "sanitization": {
+    "sessionIds": "aliased",
+    "prompts": "sizes and SHA-256; somente marcadores esperados aparecem em excerpts limitados",
+    "pluginPaths": "removed",
+    "stderr": "bounded",
+    "credentials": "not persisted",
+    "workspace": "<temporary-workspace>"
+  },
+  "baselineReferences": [
+    "./reports/phase2-5-benchmark-20260830.json",
+    "./reports/phase2-5-benchmark-20260830.md",
+    "./README.md"
+  ]
+}

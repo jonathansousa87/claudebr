@@ -65,6 +65,19 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     expect(document.querySelector('[data-empty-state="degraded"]')).not.toBeNull()
   })
 
+  it('usa rótulos de telemetria compactos sem alterar seus textos', () => {
+    render(<RightPanel {...baseProps} mode="consensus" />)
+
+    for (const label of ['RODADA', 'CONTEXTO', 'CUSTO']) {
+      expect(screen.getByText(label)).toHaveClass(
+        'text-[10px]',
+        'font-medium',
+        'tracking-[0.06em]',
+        'text-ink-subtle',
+      )
+    }
+  })
+
   it('mantém quatro participantes e a décima rodada representados', () => {
     render(
       <RightPanel
@@ -163,5 +176,32 @@ describe('RightPanel — U3: painel direito acompanha o modo', () => {
     )
     expect(document.querySelectorAll('.participant-card-done')).toHaveLength(1)
     expect(document.querySelectorAll('.participant-card-running')).toHaveLength(1)
+  })
+
+  it('resume a topologia e deixa a evidência dos participantes para revelação progressiva', () => {
+    render(
+      <RightPanel
+        {...baseProps}
+        mode="consensus"
+        liveAvailable
+        seats={[
+          { seat: 0, label: 'Cérebro', runtime: 'claude', access: 'repo' },
+          { seat: 1, label: 'Revisor', runtime: 'codex', access: 'repo' },
+          { seat: 2, label: 'Opinião', runtime: 'claude', access: 'opinion' },
+        ]}
+        statuses={{
+          '0': { state: 'done', verdict: 'agreed', evidence: 2 },
+          '1': { state: 'running' },
+          '2': { state: 'done', verdict: 'objected', evidence: 1 },
+        }}
+      />,
+    )
+
+    const inspector = screen.getByTestId('evidence-inspector')
+    expect(inspector).toHaveAttribute('data-live-available', 'true')
+    expect(screen.getByText('Inspetor de evidências')).toBeInTheDocument()
+    expect(screen.getByTestId('topology-summary')).toHaveTextContent('2 de 3 concluídos')
+    expect(screen.getAllByText('Revelar evidência').length).toBeGreaterThan(0)
+    expect(screen.getByText('Estado: Executando')).toBeInTheDocument()
   })
 })

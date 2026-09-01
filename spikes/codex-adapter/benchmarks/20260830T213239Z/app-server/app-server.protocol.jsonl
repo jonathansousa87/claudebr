@@ -1,0 +1,3 @@
+{"direction":"outgoing","id":1,"method":"initialize","params":{"clientInfo":{"name":"consenso-codex-phase1-5-benchmark","title":"Consenso","version":"0.1.0"}}}
+{"direction":"incoming","id":1,"result":{"userAgent":"consenso-codex-phase1-5-benchmark/0.150.1 (CachyOS Linux Rolling Release; x86_64) Konsole/260800 (consenso-codex-phase1-5-benchmark; 0.1.0)","codexHome":"/home/kadabra/.codex","platformFamily":"unix","platformOs":"linux"}}
+{"direction":"incoming","method":"remoteControl/status/changed","params":{"status":"disabled","serverName":"cachyos","installationId":"1a9d77c6-f034-4505-a409-0c9f4a99a209","environmentId":null},"emittedAtMs":1788125895092}

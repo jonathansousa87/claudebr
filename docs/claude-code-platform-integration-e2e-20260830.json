@@ -1,0 +1,79 @@
+{
+  "date": "2026-08-30",
+  "gate": "GO WITH LIMITATIONS",
+  "runtime": {
+    "executable": "claude",
+    "version": "captured from /api/state",
+    "model": "haiku",
+    "effort": "low",
+    "authentication": "official Claude Code CLI login; no token/OAuth read",
+    "flags": [
+      "-p",
+      "--safe-mode",
+      "--tools",
+      "",
+      "--no-session-persistence",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages"
+    ]
+  },
+  "invariants": {
+    "claudeTools": [],
+    "mcpServers": [],
+    "claudeFilesystem": false,
+    "claudeTerminal": false,
+    "sessionPersistence": "none",
+    "platformOwnsActions": true,
+    "acpMainDispatch": false
+  },
+  "error": "O Chat CLI não devolveu conversationId. Claude Code CLI terminou com erro: limite externo da conta (api_error_status=429); reset informado pelo CLI: 00:30 America/Sao_Paulo.",
+  "evidence": {
+    "latestAttempt": {
+      "server": "started",
+      "discovery": "claude 2.1.251",
+      "firstTurn": "blocked_before_conversationId",
+      "providerError": "api_error_status=429",
+      "classification": "external_account_spend_or_session_limit"
+    },
+    "previousObservedPartialRun": {
+      "chat": "PASS",
+      "secondTurnExplicitHistory": "PASS",
+      "consensusReached": "PASS",
+      "implementerWriteTestPlanProof": "PASS",
+      "cancellationCleanup": "PASS",
+      "reviewerAfterFinalAllowlistFix": "NOT CONFIRMED"
+    },
+    "check": {
+      "command": "npm run check",
+      "status": "PASS",
+      "vitest": "38 files / 235 tests"
+    }
+  },
+  "finalization": {
+    "report": "claude-code-platform-finalization-e2e-20260831.json",
+    "gate": "GO",
+    "reviewer": "PASS: read-only review; hash unchanged; no reviewer mutation observed; implementation diff unchanged",
+    "simpleTurn": {
+      "status": "PASS",
+      "model": "haiku",
+      "effort": "low",
+      "stopReason": "end_turn",
+      "inputTokens": 411,
+      "outputTokens": 131,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "streamingDeltas": 1,
+      "sessionPersistence": "none",
+      "resumeOrContinueUsed": false,
+      "claudeTools": [],
+      "mcpServers": []
+    },
+    "check": {
+      "command": "npm run check",
+      "status": "PASS",
+      "vitest": "38 files / 237 tests"
+    }
+  }
+}

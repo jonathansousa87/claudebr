@@ -29,6 +29,8 @@ export type TechnicalLeg = {
 export type ConversationRecord = {
   version: number
   conversationId: string
+  /** Canonical project root explicitly associated with this conversation. */
+  projectRoot?: string
   activeProviderId?: ProviderId
   activeModelId?: string
   codexThreadId?: string
@@ -125,6 +127,7 @@ export type ConversationState = {
 
 export type ConversationSummary = {
   conversationId: string
+  projectRoot?: string
   activeProviderId?: ProviderId
   activeModelId?: string
   updatedAt: number
@@ -153,6 +156,8 @@ export type WorkflowSessionStore = {
   listTaskTelemetry(conversationId: string): Promise<TaskTelemetry[]>
   findConversationBySessionId(sessionId: string): Promise<string | undefined>
   listConversations(limit: number): Promise<ConversationSummary[]>
+  /** Associates an existing conversation with a project after confirmation. */
+  setProjectRoot(conversationId: string, projectRoot: string): Promise<void>
   commitTransfer(commit: TransferCommit): Promise<void>
   /** Removes the conversation and everything hanging off it. A no-op when absent. */
   deleteConversation(conversationId: string): Promise<void>
@@ -160,8 +165,18 @@ export type WorkflowSessionStore = {
   close(): void
 }
 
-export function newConversationRecord(conversationId: string, now: number): ConversationRecord {
-  return { version: CONVERSATION_VERSION, conversationId, createdAt: now, updatedAt: now }
+export function newConversationRecord(
+  conversationId: string,
+  now: number,
+  projectRoot?: string,
+): ConversationRecord {
+  return {
+    version: CONVERSATION_VERSION,
+    conversationId,
+    ...(projectRoot ? { projectRoot } : {}),
+    createdAt: now,
+    updatedAt: now,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -687,6 +702,7 @@ function summarize(state: ConversationState): ConversationSummary {
   const title = firstUser ? (eventText(firstUser).split('\n')[0] ?? '').slice(0, 120) : undefined
   return {
     conversationId: state.record.conversationId,
+    ...(state.record.projectRoot ? { projectRoot: state.record.projectRoot } : {}),
     ...(state.record.activeProviderId ? { activeProviderId: state.record.activeProviderId } : {}),
     ...(state.record.activeModelId ? { activeModelId: state.record.activeModelId } : {}),
     updatedAt: state.record.updatedAt,
@@ -806,6 +822,12 @@ export class MemoryWorkflowSessionStore implements WorkflowSessionStore {
       .map(summarize)
   }
 
+  async setProjectRoot(conversationId: string, projectRoot: string): Promise<void> {
+    const state = this.conversations.get(conversationId)
+    if (!state) return
+    state.record = { ...state.record, projectRoot, updatedAt: Date.now() }
+  }
+
   async commitTransfer(commit: TransferCommit): Promise<void> {
     const state = this.state(commit.conversationId)
     await this.saveLeg(commit.conversationId, commit.leg)
@@ -859,6 +881,7 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
   private readonly listTaskTelemetryRows: StatementSync
   private readonly selectBySession: StatementSync
   private readonly listRecent: StatementSync
+  private readonly updateProjectRoot: StatementSync
   private readonly deleteEvents: StatementSync
   private readonly deleteContext: StatementSync
   private readonly deleteTaskTelemetry: StatementSync
@@ -875,6 +898,7 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       CREATE TABLE IF NOT EXISTS workflow_conversations (
         conversation_id TEXT PRIMARY KEY,
         version INTEGER NOT NULL,
+        project_root TEXT,
         active_provider_id TEXT,
         active_model_id TEXT,
         codex_thread_id TEXT,
@@ -934,15 +958,22 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       CREATE INDEX IF NOT EXISTS workflow_task_telemetry_conversation
         ON workflow_task_telemetry(conversation_id);
     `)
+    const conversationColumns = this.database.prepare(
+      'PRAGMA table_info(workflow_conversations)',
+    ).all() as Array<{ name?: string }>
+    if (!conversationColumns.some(column => column.name === 'project_root')) {
+      this.database.exec('ALTER TABLE workflow_conversations ADD COLUMN project_root TEXT')
+    }
     this.selectConversation = this.database.prepare(
       'SELECT * FROM workflow_conversations WHERE conversation_id = ?',
     )
     this.upsertConversation = this.database.prepare(`
       INSERT INTO workflow_conversations
-        (conversation_id, version, active_provider_id, active_model_id, codex_thread_id, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+        (conversation_id, version, project_root, active_provider_id, active_model_id, codex_thread_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(conversation_id) DO UPDATE SET
         version = excluded.version,
+        project_root = excluded.project_root,
         active_provider_id = excluded.active_provider_id,
         active_model_id = excluded.active_model_id,
         codex_thread_id = excluded.codex_thread_id,
@@ -999,6 +1030,9 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     )
     this.listRecent = this.database.prepare(
       'SELECT conversation_id FROM workflow_conversations ORDER BY updated_at DESC LIMIT ?',
+    )
+    this.updateProjectRoot = this.database.prepare(
+      'UPDATE workflow_conversations SET project_root = ?, updated_at = ? WHERE conversation_id = ?',
     )
     // No foreign keys between these tables, so the cascade is written out here.
     // Dropping only the record would leave legs and events as rows nothing can
@@ -1104,6 +1138,7 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     return {
       version: Number(row.version),
       conversationId: String(row.conversation_id),
+      ...(row.project_root ? { projectRoot: String(row.project_root) } : {}),
       ...(row.active_provider_id
         ? { activeProviderId: String(row.active_provider_id) as ProviderId }
         : {}),
@@ -1148,6 +1183,7 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
     this.upsertConversation.run(
       record.conversationId,
       record.version,
+      record.projectRoot ?? null,
       record.activeProviderId ?? null,
       record.activeModelId ?? null,
       record.codexThreadId ?? null,
@@ -1291,6 +1327,10 @@ export class SqliteWorkflowSessionStore implements WorkflowSessionStore {
       if (state) summaries.push(summarize(state))
     }
     return summaries
+  }
+
+  async setProjectRoot(conversationId: string, projectRoot: string): Promise<void> {
+    this.updateProjectRoot.run(projectRoot, Date.now(), conversationId)
   }
 
   /** Leg, cursor, active provider and the transfer event move as one unit. */

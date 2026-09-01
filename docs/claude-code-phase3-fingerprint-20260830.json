@@ -1,0 +1,99 @@
+{
+  "date": "2026-08-30",
+  "purpose": "Fingerprint sanitizado capturado antes/depois da Fase 3 para identificar regressões nos branches existentes.",
+  "baseline": "capturado no início da Fase 3, antes das alterações desta fase",
+  "files": [
+    {
+      "path": "package.json",
+      "beforeSha256": "9b7753ac9a11fc9431828731340def160e036c9da043aaab8dce6a225c4f3a36",
+      "afterSha256": "76026424531257a43dfc3466bfdc8ea43b6b190ea16817d8494e9cc68245ab22",
+      "changed": true,
+      "reason": "comando explícito do E2E da Fase 3"
+    },
+    {
+      "path": "src/claude-cli-transport.ts",
+      "beforeSha256": "0081949cc12f8329095826d0bc4429edf02ca9d52760ce20ef998d1199c500fb",
+      "afterSha256": "483998e48809ed69869259fe879acd5ce33fe3c84bab9faf6a24fd1229bc372e",
+      "changed": true,
+      "reason": "schema estruturado oficial, parsing e telemetria do transporte"
+    },
+    {
+      "path": "src/claude-code-adapter.ts",
+      "beforeSha256": "8d7a4baf332eb543161ab2a3219cf6e9e2cc9eae2682daef8cbf48dfe82a12c7",
+      "afterSha256": "8d7a4baf332eb543161ab2a3219cf6e9e2cc9eae2682daef8cbf48dfe82a12c7",
+      "changed": false,
+      "reason": "adapter ACP congelado"
+    },
+    {
+      "path": "src/web-server.ts",
+      "beforeSha256": "1f9f9aacd5ec2066dc1b15be93a9152e14a666660c3d68d4cbd8ae67b9e74dc1",
+      "afterSha256": "6b47d2a999579bbf139d3d03e08470874d3907397c4b81c29410b9c456aa6ea8",
+      "changed": true,
+      "reason": "dispatch CLI, bridge de ações, papéis e plan-proof"
+    },
+    {
+      "path": "src/role-models.ts",
+      "beforeSha256": "ebfd57a93d7b715c299ace0db08aed8a9587632869deb25c96d4532639106793",
+      "afterSha256": "40a46be63f8d1e126fcc37a60735143f7f3ddcda32ada2876f8915641bd2d49f",
+      "changed": true,
+      "reason": "Claude Code habilitado para implementador/revisor"
+    },
+    {
+      "path": "src/turn-orchestrator.ts",
+      "beforeSha256": "59add8432e8d99ed7afa21f24af93638a8c72b4b53a2aa25f76f31ae063db414",
+      "afterSha256": "59add8432e8d99ed7afa21f24af93638a8c72b4b53a2aa25f76f31ae063db414",
+      "changed": false,
+      "reason": "TurnPorts preservado"
+    },
+    {
+      "path": "src/consensus-debate.ts",
+      "beforeSha256": "6a25033f0fc473bf6a05ef5a8b33547cfe91fde11e3fb3527e9edfcb8537cf77",
+      "afterSha256": "6a25033f0fc473bf6a05ef5a8b33547cfe91fde11e3fb3527e9edfcb8537cf77",
+      "changed": false,
+      "reason": "debate preservado"
+    },
+    {
+      "path": "src/plan-proof.ts",
+      "beforeSha256": "7bc9f2cdae4ba25b13411324b4c23aa6cf744edf14108a1fd83dc714ebd50d38e",
+      "afterSha256": "7bc9f2cdae4ba25b13411324b4c23aa6cf744edf14108a1fd83dc714ebd50d38e",
+      "changed": false,
+      "reason": "prova existente preservada"
+    },
+    {
+      "path": "src/codex-app-server.ts",
+      "beforeSha256": "5902eb89f08e596e05e7ec9ae4c90b02dd2ec89d9c7491dc52a9520e2ce2b031",
+      "afterSha256": "5902eb89f08e596e05e7ec9ae4c90b02dd2ec89d9c7491dc52a9520e2ce2b031",
+      "changed": false,
+      "reason": "Codex preservado"
+    },
+    {
+      "path": "src/kiro-adapter.ts",
+      "beforeSha256": "ce2e8ab81207d7f0062a89a536813735f9ef9a3905319c43106d0eadf595224f",
+      "afterSha256": "ce2e8ab81207d7f0062a89a536813735f9ef9a3905319c43106d0eadf595224f",
+      "changed": false,
+      "reason": "Kiro preservado"
+    },
+    {
+      "path": "src/claude-code-cli-adapter.ts",
+      "beforeSha256": null,
+      "afterSha256": "c8529fb8bfb9d5a5a5a78d59556ff9763b7aeba5ab3228d0225f8bcf7d12e019",
+      "changed": true,
+      "reason": "novo loop stateless de ações da plataforma"
+    },
+    {
+      "path": "src/platform-actions.ts",
+      "beforeSha256": null,
+      "afterSha256": "78330b295d0aaa2a0c36b96ff667756fd454f7f4c46bc0906bf54ca912adab6f",
+      "changed": true,
+      "reason": "novo executor provider-neutral"
+    }
+  ],
+  "verification": {
+    "npmRunCheck": "passed",
+    "fullNodeSuites": 40,
+    "fullVitestFiles": 38,
+    "fullVitestTests": 235,
+    "e2eGate": "GO",
+    "phase4Started": false
+  }
+}

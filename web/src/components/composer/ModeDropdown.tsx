@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, MessageSquare } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -6,7 +6,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { COMPOSER_TRIGGER_CLASS } from './types'
+import { COMPOSER_ICON_TRIGGER_CLASS } from './types'
 import type { Mode } from '../Composer'
 
 const MODES: Array<{ value: Mode; label: string }> = [
@@ -35,8 +35,13 @@ export function ModeDropdown({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={COMPOSER_TRIGGER_CLASS}>
-          <span>{current?.label ?? 'Chat'}</span>
+        <button
+          type="button"
+          className={COMPOSER_ICON_TRIGGER_CLASS}
+          aria-label={current?.label ?? 'Chat'}
+          title={`Modo: ${current?.label ?? 'Chat'}`}
+        >
+          <MessageSquare aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
           <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-muted" />
         </button>
       </DropdownMenuTrigger>

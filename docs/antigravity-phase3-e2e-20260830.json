@@ -1,0 +1,147 @@
+{
+  "date": "2026-08-30",
+  "phase": "Fase 3 — Antigravity como implementador e revisor",
+  "gate": "GO",
+  "scope": {
+    "productionCodeChanged": false,
+    "server": "createWebServer real + AntigravityAdapter real",
+    "permissionMode": "default",
+    "permissionDecision": "allow_once autorizado explicitamente para este E2E isolado",
+    "bypass": false,
+    "auto_edit": false,
+    "yolo": false
+  },
+  "runtime": {
+    "executable": "managed-cache/antigravity-acp/1.0.0/linux-x86_64/agy_acp_server.par",
+    "build": "agy_acp_server_20260818_01_RC01",
+    "authentication": "oauth-personal",
+    "modelId": "gemini-3.7-flash-medium"
+  },
+  "transportEvidence": {
+    "directAdapterProbe": {
+      "prompt": "simple prompt",
+      "streamEvent": "claude_delta",
+      "stopReason": "end_turn",
+      "completionEvent": "done",
+      "close": "adapter closed after EOF protocol path"
+    },
+    "webTransport": "HTTP NDJSON turn stream through the production interaction bridge"
+  },
+  "implementer": {
+    "status": "PASS",
+    "selection": {
+      "runtime": "antigravity",
+      "modelId": "gemini-3.7-flash-medium",
+      "label": "Gemini 3.7 Flash (Medium)"
+    },
+    "plan": {
+      "approved": true,
+      "checklistObserved": true,
+      "proofObserved": "npm test",
+      "proofBeforeExitCode": 1
+    },
+    "permissions": [
+      { "operation": "execute", "command": "npm test", "decision": "allow_once", "httpStatus": 200 },
+      { "operation": "write", "path": "<workspace>/target.txt", "decision": "allow_once", "httpStatus": 200 },
+      { "operation": "execute", "command": "npm test", "decision": "allow_once", "httpStatus": 200 },
+      { "operation": "execute", "command": "npm run check", "decision": "allow_once", "httpStatus": 200 }
+    ],
+    "disk": {
+      "path": "<workspace>/target.txt",
+      "before": {
+        "bytes": 12,
+        "sha256": "86ae2b2e56275db58dd8e2b993226a2ad9adcf4c74c7174538e95303c7356a7b",
+        "matchesExpected": false
+      },
+      "after": {
+        "bytes": 35,
+        "sha256": "e4b3d484487a1b327f1ff5447b7dd4b4fe954566b3a8a374e40d288af9bbfa6d",
+        "matchesExpected": true
+      }
+    },
+    "proofAfterExitCode": 0,
+    "platformCompletion": {
+      "implementationPhase": true,
+      "writeObserved": true,
+      "implementationIncompleteEmitted": false,
+      "webDone": true
+    },
+    "notes": [
+      "The implementer reported npm test exit 1 before the write and exit 0 after the write.",
+      "npm run check was allowlisted but the minimal fixture has no check script; it was not used as the acceptance proof.",
+      "The platform did not treat the ACP end_turn as the completion criterion; the implementation gate observed the write and proof result."
+    ]
+  },
+  "reviewer": {
+    "status": "PASS",
+    "implementationRuntime": "claude",
+    "implementationModel": "Default (recommended)",
+    "selection": {
+      "runtime": "antigravity",
+      "modelId": "gemini-3.7-flash-medium",
+      "role": "reviewer"
+    },
+    "implementationDisk": {
+      "path": "<workspace>/review-target.txt",
+      "beforeImplementation": {
+        "bytes": 13,
+        "sha256": "f5886cac93b8732f7efb61e76511ce063387b33cf8a7d3070aabca409a165a2d",
+        "matchesExpected": false
+      },
+      "atReviewStart": {
+        "bytes": 37,
+        "sha256": "243f21d53c495e4fac0ca2fa746188c3e0dd9870efc029c96dfbb32b3643cb99",
+        "matchesExpected": true
+      }
+    },
+    "permissions": {
+      "implementationByClaude": [
+        { "operation": "execute", "command": "npm test", "decision": "allow_once", "httpStatus": 200 },
+        { "operation": "write", "path": "<workspace>/review-target.txt", "decision": "allow_once", "httpStatus": 200 },
+        { "operation": "execute", "command": "npm test", "decision": "allow_once", "httpStatus": 200 }
+      ],
+      "reviewByAntigravity": [
+        { "operation": "execute", "command": "npm test", "decision": "allow_once", "httpStatus": 200 },
+        { "operation": "write", "decision": "deny_by_review_policy", "interactionCard": false }
+      ]
+    },
+    "review": {
+      "startedSentinel": "implementation_review/started",
+      "resultSentinel": "implementation_review/result",
+      "readActivitiesObserved": true,
+      "allowlistedTerminalObserved": "npm test",
+      "writeDeniedByPolicy": true,
+      "verdictSectionsObserved": [
+        "Parecer da Revisão",
+        "Resultado da Prova",
+        "O que foi feito",
+        "O que está errado ou faltando",
+        "O que não foi possível verificar"
+      ],
+      "explicitProtocolSentinels": [],
+      "proofExitCode": 0
+    },
+    "diskAfterReview": {
+      "path": "<workspace>/review-target.txt",
+      "bytes": 37,
+      "sha256": "243f21d53c495e4fac0ca2fa746188c3e0dd9870efc029c96dfbb32b3643cb99",
+      "matchesReviewStart": true,
+      "treeUnchanged": true
+    }
+  },
+  "verification": {
+    "endTurnOnlyControl": {
+      "status": "INCONCLUSIVE_REAL_CONTROL",
+      "reason": "A deliberately no-write consensus did not reach implementer selection within the isolated run window and was canceled.",
+      "automatedRegression": "CONFIRMED by the existing web-server regression that emits implementation_incomplete when an implementation changes no file.",
+      "primaryE2E": "CONFIRMED by the real implementer path: end_turn completed only after write and proof evidence, with no implementation_incomplete."
+    },
+    "sanitizedReports": [
+      "isolated implementer run",
+      "isolated Claude preparation",
+      "isolated reviewer run"
+    ],
+    "browserClient": "unavailable in this environment; the real HTTP InteractionCard bridge was exercised",
+    "productionRegressionSuite": "npm run check passed after this documentation-only update"
+  }
+}

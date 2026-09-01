@@ -6,7 +6,9 @@ import {
   createWebServer,
   type CodexClient,
 } from './web-server.js'
+import type { AntigravityDiscovery } from './antigravity-discovery.js'
 import { MemoryWorkflowSessionStore } from './workflow-sessions.js'
+import { MemoryUserPreferencesStore } from './user-preferences.js'
 
 type QueryFactory = (input: {
   prompt: string | AsyncIterable<SDKUserMessage>
@@ -111,6 +113,15 @@ function codexAvailable(): CodexClient {
   }
 }
 
+const unavailableAntigravityDiscovery: AntigravityDiscovery = {
+  status: 'unavailable',
+  available: false,
+  authenticated: false,
+  error: 'Antigravity desativado neste teste.',
+  issue: 'antigravity-cli-not-found',
+  models: [],
+}
+
 async function withTelemetryServer(
   queryFactory: QueryFactory,
   codexFactory: () => CodexClient = codexUnavailable,
@@ -120,6 +131,7 @@ async function withTelemetryServer(
     cwd: process.cwd(),
     translate: false,
     workflowStore: store,
+    preferencesStore: new MemoryUserPreferencesStore(),
     resolvePermissionMode: async () => 'default',
     fetchClaudeCatalog: async () => ({
       commands: [],
@@ -131,6 +143,7 @@ async function withTelemetryServer(
     }),
     probeClaudeProfile: async () => ({ commands: [], models: [] }),
     createCodex: codexFactory,
+    discoverAntigravity: async () => unavailableAntigravityDiscovery,
     createQuery: queryFactory,
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
