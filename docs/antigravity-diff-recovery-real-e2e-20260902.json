@@ -1,0 +1,171 @@
+{
+  "observedAt": "2026-09-02",
+  "scenario": "Chat + Automático: diff -u read-only, negação de pipe e recuperação de estratégia",
+  "runtime": {
+    "agent": "Antigravity ACP",
+    "authentication": "oauth-personal",
+    "version": "agy_acp_server_20260818_01_RC01",
+    "model": "gemini-3.8-flash-medium"
+  },
+  "discovery": [
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.8-flash-low",
+    "gemini-3.7-flash-high",
+    "gemini-3.7-flash-medium",
+    "gemini-3.7-flash-low",
+    "gemini-3.6-flash-high",
+    "gemini-3.6-flash-medium",
+    "gemini-3.6-flash-low",
+    "gemini-pro-agent",
+    "gemini-3.1-pro-low"
+  ],
+  "diffExecutions": [],
+  "denials": [],
+  "completion": {
+    "done": true,
+    "failures": [],
+    "implementationStates": [
+      "[ ]",
+      "[x]"
+    ],
+    "finalImplementationState": "[x]",
+    "resumoContent": "LINHAS=42",
+    "finalContent": "DIFF_E2E_OK",
+    "orphanAcpCount": 0
+  },
+  "gate": "GO — inspeção read-only segura e recuperação auxiliar provadas em E2E real",
+  "assertions": [
+    {
+      "label": "diff -u seguro executa automaticamente (ou o agente adaptou sem diff)",
+      "passed": true
+    },
+    {
+      "label": "diff -u seguro não é negado pela política",
+      "passed": true
+    },
+    {
+      "label": "negação auxiliar não encerra prematuramente a implementação",
+      "passed": true
+    },
+    {
+      "label": "resumo.txt existe com o conteúdo esperado",
+      "passed": true
+    },
+    {
+      "label": "final.txt existe com o conteúdo esperado",
+      "passed": true
+    },
+    {
+      "label": "[x] somente com evidência",
+      "passed": true
+    },
+    {
+      "label": "turno terminou com done e stopReason válido",
+      "passed": true
+    },
+    {
+      "label": "nenhum provider_failure/error ()",
+      "passed": true
+    },
+    {
+      "label": "nenhum orphan ACP",
+      "passed": true
+    }
+  ],
+  "evidence": {
+    "activities": [
+      {
+        "toolName": "Antigravity: tool_call",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: autorização concedida",
+        "lifecycle": "completed",
+        "command": "diff -u wireframes-v8.html wireframes-v8-final.html"
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: autorização concedida",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: autorização concedida",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call",
+        "lifecycle": "started",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "completed",
+        "command": null
+      },
+      {
+        "toolName": "Antigravity: tool_call_update",
+        "lifecycle": "completed",
+        "command": null
+      }
+    ],
+    "adapterLogs": []
+  }
+}

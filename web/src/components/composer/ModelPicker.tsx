@@ -96,8 +96,14 @@ export function ModelPicker({
 
   const selectedLabel = useMemo(() => {
     if (selectedOption) return selectedOption.label || selectedOption.modelId
+    // A selection persisted before a catalog refresh may name a model the
+    // runtime no longer announces. Keep it visible and marked, never silently
+    // swapped: starting a turn with it is rejected by the server.
+    if (identity.modelId) {
+      return `${identity.modelId} · Indisponível no catálogo atual`
+    }
     return placeholder
-  }, [placeholder, selectedOption])
+  }, [placeholder, selectedOption, identity.modelId])
 
   const normalizedQuery = query.trim().toLowerCase()
 

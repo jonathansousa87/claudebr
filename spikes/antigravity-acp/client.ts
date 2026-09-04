@@ -566,6 +566,8 @@ export class AcpClient {
   private readonly pending = new Map<string, PendingRequest>()
   private readonly pendingServerRequests = new Map<string, PendingServerRequest>()
   private readonly _diagnostics: AcpDiagnostic[] = []
+  /** Spike instrumentation: JSON-RPC responses that arrived with no pending request (e.g. after client timeout). */
+  readonly lateResponses: Array<{ at: number; id: unknown; result: unknown; error: unknown }> = []
   private closePromise: Promise<ShutdownResult> | undefined
   private resolveClose: ((result: ShutdownResult) => void) | undefined
   private closeResult: ShutdownResult | undefined
@@ -871,6 +873,15 @@ export class AcpClient {
     return this.closingPromise
   }
 
+  get childPid(): number | null {
+    return this.child?.pid ?? null
+  }
+
+  get childAlive(): boolean {
+    const child = this.child
+    return child !== undefined && !this.closed && child.exitCode === null && child.signalCode === null
+  }
+
   private async performClose(child: ChildProcessWithoutNullStreams): Promise<ShutdownResult> {
     this.shutdownStartedAt = performance.now()
     if (!child.stdin.destroyed && child.stdin.writable) {
@@ -981,6 +992,7 @@ export class AcpClient {
     const pending = this.pending.get(key)
     if (!pending) {
       this.recordDiagnostic('unmatched-response', 'ACP response did not match a pending request')
+      this.lateResponses.push({ at: performance.now(), id: message.id, result: message.result ?? null, error: message.error ?? null })
       return
     }
     this.pending.delete(key)

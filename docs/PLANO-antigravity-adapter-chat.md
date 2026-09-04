@@ -561,9 +561,11 @@ Evidência sanitizada observada no log do build oficial
 `agy_acp_server_20260818_01_RC01` (sessão `42208582…`):
 
 - o runtime leu/listou o workspace e iniciou a análise do plano;
-- solicitou `run_command` com `CommandLine: "ls -la <workspace>"`;
-- na versão da aplicação que gerou esse log, a allowlist ainda aceitava apenas
-  `ls`/`ls .`, então `ls -la` foi corretamente negado pela política vigente;
+- solicitou `run_command` com `CommandLine: "ls -lh <workspace>/wireframes-v8.html"`;
+- na versão da aplicação que gerou esse log, a allowlist não continha a flag
+  explícita `-lh`, então a leitura segura foi corretamente negada pela política
+  vigente. Isso era uma lacuna da allowlist, não uma falha de containment nem
+  uma decisão do frontend;
 - o runtime também tentou `create_file`/`editFile`; uma solicitação sem path
   confiável não é autorizada pelo adapter, e o conteúdo do arquivo não pode
   ser usado para inferir o destino;
@@ -575,13 +577,13 @@ Evidência sanitizada observada no log do build oficial
   ACP de `session/prompt` com `stopReason`.
 
 Após essa captura, a política foi corrigida de forma restrita: `ls` aceita
-somente as flags conhecidas (`-a`, `-al`, `-la`, `-l`, `--all`,
+somente as flags conhecidas (`-a`, `-al`, `-la`, `-l`, `-lh`, `--all`,
 `--almost-all`, `--long`) e os paths fornecidos ao comando passam pela mesma
-validação de `realpath`/containment. Assim, `ls -la <workspace>` é permitido,
-mas `ls -la /tmp`, `python3 -c …`, comandos com shell e qualquer comando
-desconhecido continuam sendo negados. A ausência de path em `create_file`
-continua sendo deny explícito; não há autorização automática baseada em
-descrição, conteúdo ou texto produzido pelo agente.
+validação de `realpath`/containment. Assim, `ls -lh <workspace>/arquivo` é
+permitido, mas `ls -lR <workspace>`, `ls -la /tmp`, `python3 -c …`, comandos
+com shell e qualquer comando desconhecido continuam sendo negados. A ausência
+de path em `create_file` continua sendo deny explícito; não há autorização
+automática baseada em descrição, conteúdo ou texto produzido pelo agente.
 
 O adapter também passou a preservar o estado `pending`/`running` das atividades,
 rejeitar stream sem resposta final como erro de protocolo (nunca como
@@ -590,11 +592,12 @@ placeholder `primary` e ignorar somente respostas atrasadas para IDs de
 requests já encerrados. IDs ACP desconhecidos continuam sendo registrados como
 diagnóstico.
 
-As regressões cobrem a listagem `ls -la` dentro e fora do workspace, ausência de
-mutação, atividade ACP pendente/falha, stream sem `stopReason`, resposta tardia
-após timeout/erro e atribuição da falha ao provider Antigravity. O teste real
-mínimo de Chat Automático continua PASS para criação de arquivo e validação
-com `printf`, mas ele não exercita o artifact/tool call específico do plano
+As regressões cobrem as listagens `ls -la` e `ls -lh` dentro do workspace,
+flags recursivas e paths externos, ausência de mutação, atividade ACP
+pendente/falha, stream sem `stopReason`, resposta tardia após timeout/erro e
+atribuição da falha ao provider Antigravity. O teste real mínimo de Chat
+Automático continua PASS para criação de arquivo e validação com `printf`, mas
+ele não exercita o artifact/tool call específico do plano
 `wireframes-v7.html.md`.
 
 **Gate Chat + Automático para o plano real: GO WITH LIMITATIONS.** O problema
@@ -637,6 +640,27 @@ instrução curta de recuperação; respostas ACP para requests já encerrados s
 ignoradas somente quando o ID possui tombstone. IDs desconhecidos continuam
 sendo diagnóstico.
 
+Em 2026-09-02, a reprodução adicional do Chat Automático também capturou o
+erro `Agent execution error: could not find doneCh for checkpoint`. Esse erro
+agora é normalizado como falha recuperável de checkpoint: a plataforma registra
+o motivo, mantém a implementação em `[~]`, tenta uma única retomada na mesma
+sessão e só avança se houver execução e prova objetiva. Se a retomada não
+produzir evidência, não há `done` nem promoção para `[x]`. Um
+`tool_call_update` autorizado mas sem execução continua sendo
+`AUTHORIZED_NOT_EXECUTED`; autorização nunca é confundida com efeito.
+
+A mesma investigação encontrou uma diferença de lifecycle no adapter: ele
+chamava `session/resume` antes de cada segundo `session/prompt`, inclusive
+quando o processo ACP e a sessão já estavam ativos. O spike comprovou
+`session/resume` para retomada após reinício, mas os turnos seguintes na mesma
+conexão usaram somente `session/prompt`; o fluxo v1 também separa
+`session/load` (restauração de sessão existente) de `session/prompt` (mensagem).
+O adapter agora chama `session/load` somente ao iniciar com um `sessionId`
+persistido e reutiliza a sessão ativa diretamente nos prompts seguintes. Isso
+evita reabrir um checkpoint já ativo e elimina a causa observada para a
+repetição de `doneCh`, sem remover o suporte do cliente ACP ao método
+`session/resume` para experimentos/fallbacks explícitos.
+
 #### Gate E2E real do Chat Automático
 
 O E2E final foi executado em 2026-08-31 pelo mesmo caminho de produção
@@ -660,7 +684,7 @@ Resultado objetivo:
 - operações autorizadas mas não executadas não foram confundidas com as
   execuções equivalentes posteriores; não houve resposta ACP órfã: **PASS**.
 - npm run check: **PASS** (build verde, testes Node verdes e 38 arquivos /
-  244 testes Vitest verdes).
+  245 testes Vitest verdes).
 
 A evidência bruta sanitizada está em
 [docs/antigravity-chat-auto-resilient-e2e-20260831.json](antigravity-chat-auto-resilient-e2e-20260831.json).
@@ -671,10 +695,66 @@ saída, os hashes e o estado final. O gate deste ensaio controlado é
 
 Esse gate não transforma Automático em autorização irrestrita: ele comprova
 uma tarefa multi-etapa com operações seguras e uma sequência composta
-explicitamente allowlisted. O runtime ainda pode produzir artifacts ou
-estratégias de ferramenta que a plataforma não suporta; nesses casos a
-recuperação mantém [~] até haver prova, e comandos desconhecidos continuam
-em **deny**.
+explicitamente allowlisted, incluindo a regressão de `ls -lh`. O runtime ainda
+pode produzir artifacts ou estratégias de ferramenta que a plataforma não
+suporta; nesses casos a recuperação mantém [~] até haver prova, e comandos
+desconhecidos continuam em **deny**.
+
+### Fechamento da regressão `ls -lh`/checkpoint — 2026-09-02
+
+A correção foi verificada após a reprodução reportada pelo usuário. A mudança
+de produção ficou restrita a incluir a flag `-lh` na allowlist já existente;
+não foram liberados shell arbitrário, `-R`, `python3 -c` ou comandos novos. A
+validação de paths continua usando realpath/containment. Os testes focados
+passaram: política 6/6, permissões Antigravity 9/9 e servidor web 219/219.
+
+O E2E real do mesmo script de Chat Automático foi reexecutado contra o cache
+gerenciado, com autenticação oficial e o build
+`agy_acp_server_20260818_01_RC01`. Houve streaming, duas escritas verificadas
+por conteúdo/hash, comando allowlisted com `exitCode: 0`, `npm test` com
+resultado esperado e `providerFailure: false`. O runtime ainda emitiu dois
+`tool_call_update` com `rawOutput: "Tool call was approved but never
+executed."` para propostas de escrita de alto nível; eles não foram tratados
+como execução, mas também não invalidaram as escritas posteriores comprovadas
+em disco. Não houve resposta ACP órfã. A evidência sanitizada atualizada está
+em [docs/antigravity-chat-auto-resilient-e2e-20260831.json](antigravity-chat-auto-resilient-e2e-20260831.json).
+
+O caso `Agent execution error: could not find doneCh for checkpoint` também
+possui regressão: a plataforma o classifica, faz no máximo uma recuperação na
+mesma sessão e mantém `[~]`/falha quando a segunda tentativa não produz prova.
+Portanto `end_turn`, autorização e checklist textual não encerram uma
+implementação sem efeito verificável. O gate permanece **GO** para o cenário
+controlado de operações seguras e **GO WITH LIMITATIONS** para planos que
+dependam de artifacts/estratégias ainda não suportados pelo runtime.
+
+A reprodução do usuário mostrou por que a mensagem aparecia de forma
+genérica: o Antigravity entregava o erro dentro de
+`agent_thought_chunk.update.content.text`, enquanto o adapter lançava apenas o
+erro de stream sem `stopReason`. O classificador passou a inspecionar também os
+detalhes sanitizados das atividades, sem considerar esse update como execução.
+Quando a mesma falha é repetida na tentativa de recuperação, a plataforma
+fecha o adapter, remove a sessão do mapa em memória e invalida a sessão
+persistida; o próximo `Continue` explícito cria uma sessão nova. Não há uma
+terceira tentativa silenciosa nem promoção para `[x]`.
+
+Há regressão de unidade/integração para o payload aninhado e para o ciclo
+sessão saudável → duas falhas de checkpoint → novo `Continue` com sessão nova,
+incluindo prova de escrita em disco. O E2E autenticado do fluxo saudável foi
+reexecutado contra o build oficial e permaneceu verde; a falha interna
+`doneCh` não é deterministicamente reproduzível no agente real sem reutilizar
+o checkpoint quebrado do usuário, portanto essa parte é protegida pelo fake
+com o payload real e pelo descarte controlado da sessão.
+
+O gate completo final `npm run check` passou com build verde, 38 arquivos e
+245 testes Vitest, além de todas as suítes Node aprovadas.
+
+O lifecycle foi depois revalidado em E2E real curto: dois prompts na mesma
+instância mantiveram a sessão `394cf776…`, retornaram `OK` e `CONTINUE` com
+`end_turn` e não registraram `doneCh`; em uma segunda execução, após fechar o
+primeiro processo, a sessão `872f35c3…` foi carregada pelo novo adapter e
+retornou `LOAD_SEED`/`LOAD_CONTINUE`, também com `end_turn` e sem `doneCh`. A
+evidência sanitizada está em
+[`docs/antigravity-chat-session-lifecycle-e2e-20260902.json`](antigravity-chat-session-lifecycle-e2e-20260902.json).
 
 ## Guard-rails globais
 

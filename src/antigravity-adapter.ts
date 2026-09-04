@@ -86,8 +86,48 @@ export type AntigravityAdapterRunResult = {
 
 export type AntigravityAdapterClient = Pick<
   AcpClient,
-  'initialize' | 'authenticate' | 'newSession' | 'loadSession' | 'resumeSession' | 'promptStream' | 'request' | 'cancel' | 'close'
+  'initialize' | 'authenticate' | 'newSession' | 'loadSession' | 'resumeSession' | 'promptStream' | 'request' | 'cancel' | 'close' | 'childPid' | 'childAlive'
 >
+
+/**
+ * Prompt lifecycle tuning, centralized here so no magic numbers spread through
+ * the code. Defaults come from real production evidence:
+ * - INITIAL_WAIT 120s: the former DEFAULT_REQUEST_TIMEOUT_MS; expiring it no
+ *   longer fails the turn (see docs/antigravity-wait-expired-probe.json: the
+ *   runtime answered end_turn 53s after our client had given up).
+ * - INACTIVITY 120s: healthy real turns never showed update gaps near this.
+ * - CANCEL_GRACE 30s: bounded window for the spec-mandated cancelled response.
+ * - MAX_TOTAL 30min: hard ceiling, independent of activity.
+ */
+export type AntigravityPromptLifecycleConfig = {
+  initialWaitMs: number
+  inactivityTimeoutMs: number
+  cancelGraceMs: number
+  maxTotalMs: number
+}
+
+const DEFAULT_PROMPT_LIFECYCLE: AntigravityPromptLifecycleConfig = {
+  initialWaitMs: 120_000,
+  inactivityTimeoutMs: 120_000,
+  cancelGraceMs: 30_000,
+  maxTotalMs: 30 * 60_000,
+}
+
+function positiveEnvNumber(name: string): number | undefined {
+  const raw = process.env[name]
+  if (!raw) return undefined
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+}
+
+export function antigravityPromptLifecycleConfig(env: NodeJS.ProcessEnv = process.env): AntigravityPromptLifecycleConfig {
+  return {
+    initialWaitMs: positiveEnvNumber('ANTIGRAVITY_PROMPT_INITIAL_WAIT_MS') ?? DEFAULT_PROMPT_LIFECYCLE.initialWaitMs,
+    inactivityTimeoutMs: positiveEnvNumber('ANTIGRAVITY_PROMPT_INACTIVITY_TIMEOUT_MS') ?? DEFAULT_PROMPT_LIFECYCLE.inactivityTimeoutMs,
+    cancelGraceMs: positiveEnvNumber('ANTIGRAVITY_PROMPT_CANCEL_GRACE_MS') ?? DEFAULT_PROMPT_LIFECYCLE.cancelGraceMs,
+    maxTotalMs: positiveEnvNumber('ANTIGRAVITY_PROMPT_MAX_TOTAL_MS') ?? DEFAULT_PROMPT_LIFECYCLE.maxTotalMs,
+  }
+}
 
 export type AntigravityAdapterOptions = {
   cwd: string
@@ -299,7 +339,6 @@ export class AntigravityAdapter {
   private currentSessionId: string | undefined
   private sessionReady = false
   private modelConfigured = false
-  private prompted = false
   private startPromise: Promise<void> | undefined
   private closePromise: Promise<void> | undefined
   private activeEventSink: ((event: AntigravityAgentEvent) => void) | undefined
@@ -325,6 +364,23 @@ export class AntigravityAdapter {
 
   get sessionId(): string | undefined {
     return this.currentSessionId
+  }
+
+  /** PID of the spawned ACP child, when one exists (diagnostics only). */
+  get childPid(): number | null {
+    return this.client?.childPid ?? null
+  }
+
+  /** True while the runtime child has not exited (diagnostics only). */
+  get childAlive(): boolean {
+    return this.client?.childAlive ?? false
+  }
+
+  /** Bounded runtime stderr tail for the opt-in incomplete-session capture. */
+  get stderrTail(): string | undefined {
+    const client = this.client as { stderr?: unknown } | undefined
+    const stderr = typeof client?.stderr === 'string' ? client.stderr : ''
+    return stderr ? stderr.slice(-400) : undefined
   }
 
   /**
@@ -378,13 +434,10 @@ export class AntigravityAdapter {
     let usage: JsonObject | undefined
     let final: AcpPromptEndEvent | undefined
     let lastUpdateType: string | undefined
+    let lastToolCallSummary = 'none'
     let settled = false
     const previousEventSink = this.activeEventSink
     this.activeEventSink = input.onEvent
-    // A prompt was sent to this session, even if the runtime later closes the
-    // stream without a final response. A bounded recovery can therefore ask
-    // the same session to continue instead of silently creating a new context.
-    this.prompted = true
     const cancel = (): void => {
       if (settled) return
       this.client?.cancel(sessionId)
@@ -393,9 +446,36 @@ export class AntigravityAdapter {
 
     try {
       const client = this.requireClient()
-      for await (const event of client.promptStream(sessionId, promptBlocks(input))) {
+      let waitExpiredNotified = false
+      const lifecycleConfig = antigravityPromptLifecycleConfig(this.env)
+      for await (const event of client.promptStream(sessionId, promptBlocks(input), {
+        lifecycle: {
+          ...lifecycleConfig,
+          onWaitExpired: ({ afterMs }) => {
+            // WAIT_EXPIRED_RUNTIME_ACTIVE: the runtime is still executing the
+            // same request; never report a failure here.
+            if (waitExpiredNotified) return
+            waitExpiredNotified = true
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: wait_expired',
+              details: `WAIT_EXPIRED_RUNTIME_ACTIVE: o runtime continua executando o mesmo request (ativo ha ${Math.round(afterMs / 1000)}s).`,
+              lifecycle: 'started',
+            })
+          },
+        },
+      })) {
         if (event.type === 'session_update') {
           lastUpdateType = event.update.updateType
+          if (/^tool_call/.test(event.update.updateType)) {
+            const raw = isRecord(event.update.raw.params)
+              ? (isRecord(event.update.raw.params.update) ? event.update.raw.params.update : event.update.raw.params)
+              : {}
+            const toolCallId = typeof raw.toolCallId === 'string' ? raw.toolCallId : 'unknown'
+            const status = typeof raw.status === 'string' ? raw.status : 'unknown'
+            const kind = typeof raw.kind === 'string' ? raw.kind : 'unknown'
+            lastToolCallSummary = `${toolCallId.slice(0, 24)} kind=${kind} status=${status}`
+          }
           usage = event.update.usage ?? usage
           const mapped = mapUpdate(event.update)
           if (!mapped) continue
@@ -416,9 +496,21 @@ export class AntigravityAdapter {
     }
 
     if (!final) {
-      const lastUpdate = lastUpdateType ? ` (último update: ${lastUpdateType})` : ''
+      // Structured sub-classification of an incomplete ACP turn. The platform
+      // keeps ACP_TURN_INCOMPLETE as the parent category; the detail explains
+      // what the runtime did last, without logging any prompt content.
+      const alive = this.client?.childAlive ?? false
+      const pid = this.client?.childPid ?? null
+      const subClass = !alive
+        ? 'ACP_PROCESS_EXITED'
+        : lastUpdateType === 'tool_call'
+          ? 'ACP_TOOL_STALLED'
+          : 'ACP_RESPONSE_MISSING'
       throw new AcpProtocolError(
-        `O prompt do Antigravity terminou sem resposta ACP de session/prompt com stopReason${lastUpdate}.`,
+        `ACP_TURN_INCOMPLETE (${subClass}): ` +
+        `O prompt do Antigravity terminou sem resposta ACP de session/prompt com stopReason` +
+        ` (último update: ${lastUpdateType ?? 'none'}; sessionId=${sessionId}; pid=${pid ?? 'unknown'}; ` +
+        `tool=${lastToolCallSummary}; childAlive=${alive})`,
       )
     }
     const done: AntigravityAgentEvent = {
@@ -462,8 +554,6 @@ export class AntigravityAdapter {
     } else if (!this.sessionReady) {
       await this.requireClient().loadSession(this.cwd, this.currentSessionId)
       this.sessionReady = true
-    } else if (this.prompted) {
-      await this.requireClient().resumeSession(this.cwd, this.currentSessionId)
     }
 
     if (!this.currentSessionId) throw new AcpProtocolError('O adapter do Antigravity não tem uma sessão.')

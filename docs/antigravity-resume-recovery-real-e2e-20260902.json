@@ -1,0 +1,96 @@
+{
+  "generatedAt": "2026-09-03T05:05:28.456Z",
+  "command": "/home/kadabra/.local/share/claudebr/agents/antigravity-acp/1.0.0/linux-x86_64/agy_acp_server.par",
+  "args": [
+    "--uid="
+  ],
+  "cwd": "/tmp/antigravity-resume-recovery",
+  "authMethodId": "oauth-personal",
+  "requestTimeoutMs": 120000,
+  "capabilities": {
+    "loadSession": true,
+    "list": true,
+    "resume": true,
+    "serverVersion": "agy_acp_server_20260818_01_RC01"
+  },
+  "capabilitiesVerified": true,
+  "baseline": {
+    "status": "success",
+    "sessionId": "a912c7c8-07c7-42a8-88e4-2ef70fedbbad",
+    "sessionCreateMs": 614.52,
+    "firstPrompt": {
+      "stopReason": "end_turn",
+      "text": "BASELINE_OK"
+    },
+    "listFoundSession": true,
+    "resumeStatus": "success",
+    "resumePrompt": {
+      "stopReason": "end_turn",
+      "text": "BASELINE_RESUME_OK"
+    },
+    "gate": "PASS"
+  },
+  "loadVsResume": {
+    "load": {
+      "status": "success",
+      "replayedUpdates": 0,
+      "prompt": {
+        "stopReason": "end_turn",
+        "text": "LOAD_OK"
+      }
+    },
+    "resume": {
+      "status": "success",
+      "replayedUpdates": 0,
+      "prompt": {
+        "stopReason": "end_turn",
+        "text": "RESUME_OK"
+      }
+    },
+    "semanticDifference": "load replay observado nos updates de success; resume replay observado nos updates de success\n"
+  },
+  "realAttempts": [
+    {
+      "attemptId": "probe-1",
+      "status": "success",
+      "stopReason": "end_turn",
+      "prompt": {
+        "stopReason": "end_turn",
+        "text": "PROBE_1_OK"
+      }
+    },
+    {
+      "attemptId": "probe-2",
+      "status": "success",
+      "stopReason": "end_turn",
+      "prompt": {
+        "stopReason": "end_turn",
+        "text": "PROBE_2_OK"
+      }
+    }
+  ],
+  "comparison": {
+    "hardReset": {
+      "sessionCreateMs": 614.52,
+      "wireBytes": 5482,
+      "requiresHandoff": true
+    },
+    "resume": {
+      "listResumeMs": 440,
+      "wireBytes": 5712,
+      "requiresHandoff": false
+    }
+  },
+  "gate": "INCONCLUSIVE",
+  "blockers": [
+    "ACP_TURN_INCOMPLETE real não reproduzido nesta bateria; script pronto para capturar a próxima ocorrência"
+  ],
+  "logs": [
+    "/home/kadabra/Documentos/projetos/back/consenso/spikes/antigravity-acp/protocol-log/resume-recovery-create.jsonl",
+    "/home/kadabra/Documentos/projetos/back/consenso/spikes/antigravity-acp/protocol-log/resume-recovery-baseline-resume.jsonl",
+    "/home/kadabra/Documentos/projetos/back/consenso/spikes/antigravity-acp/protocol-log/resume-recovery-load-comparison.jsonl",
+    "/home/kadabra/Documentos/projetos/back/consenso/spikes/antigravity-acp/protocol-log/resume-recovery-resume-comparison.jsonl",
+    "/home/kadabra/Documentos/projetos/back/consenso/spikes/antigravity-acp/protocol-log/resume-recovery-probe-1.jsonl",
+    "/home/kadabra/Documentos/projetos/back/consenso/spikes/antigravity-acp/protocol-log/resume-recovery-probe-2.jsonl"
+  ]
+}

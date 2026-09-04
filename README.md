@@ -693,6 +693,9 @@ individualmente allowlisted e seguras, a plataforma não concede a sequência
 silenciosamente: ela abre o **InteractionCard** para decisão humana. Comandos
 perigosos/desconhecidos, paths externos e symlink escape continuam sendo
 negados, sem ampliar a allowlist.
+Listagens seguras como `ls -lh <arquivo>` também são aceitas somente com
+flags explicitamente allowlisted e containment no workspace; variantes
+recursivas ou comandos desconhecidos continuam sendo negados.
 A Fase 3 habilita o runtime como implementador e revisor: o implementador pode
 alterar o workspace pela ponte de permissões, enquanto o revisor fica em
 leitura e validação. Escrita não usa `auto_edit`. O encerramento da

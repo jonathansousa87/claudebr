@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs'
 import type { ModelInfo, PermissionUpdate, SessionMessage } from '@anthropic-ai/claude-agent-sdk'
 import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -1449,6 +1449,883 @@ describe('Antigravity chat integration', () => {
       assert.equal(events.some(event => event.type === 'message' && event.text === 'Recuperação concluída.'), true)
       assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
       assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('Chat automático identifica falha de checkpoint e mantém a implementação aberta', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-checkpoint-'))
+    let runs = 0
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          runs += 1
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: agent_thought_chunk',
+            details: JSON.stringify({
+              sessionId: 'agy-checkpoint-recovery',
+              update: {
+                content: {
+                  text: 'Agent execution error: could not find doneCh for checkpoint',
+                  type: 'text',
+                },
+                sessionUpdate: 'agent_thought_chunk',
+              },
+            }),
+            lifecycle: 'completed',
+          })
+          throw new Error('O prompt do Antigravity terminou sem resposta ACP de session/prompt com stopReason (último update: agent_thought_chunk)')
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(runs, 1, 'uma falha de checkpoint não deve retomar a mesma sessão quebrada')
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[~]' && /CHECKPOINT_LIFECYCLE_FAILURE|doneCh|checkpoint/i.test(String(event.message))), true)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && /turno terminou sem evidência/i.test(String(event.message))), false)
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_incomplete'), true)
+      assert.equal(events.some(event => event.type === 'provider_failure'), true, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'done'), false)
+      assert.equal(events.some(event => event.type === 'message' && event.text === 'Sem prova.'), false)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('descarta uma sessão Antigravity presa em checkpoint antes do próximo continue', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-chat-auto-checkpoint-reset-'))
+    const target = join(workspace, 'result.txt')
+    let adapterCreations = 0
+    const sessionOptions: Array<string | undefined> = []
+    const running = await withServer({
+      cwd: workspace,
+      translationCache: new MemoryTranslationCache(),
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: options => {
+        adapterCreations += 1
+        sessionOptions.push(options.sessionId)
+        const adapterNumber = adapterCreations
+        let runs = 0
+        return {
+          run: async input => {
+            runs += 1
+            if (adapterNumber === 1 && runs === 1) {
+              return { text: 'Sessão inicial.', stopReason: 'end_turn', sessionId: 'agy-stale-checkpoint' }
+            }
+            if (adapterNumber === 1) {
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: agent_thought_chunk',
+                details: JSON.stringify({
+                  sessionId: 'agy-stale-checkpoint',
+                  update: {
+                    content: {
+                      text: 'Agent execution error: could not find doneCh for checkpoint',
+                      type: 'text',
+                    },
+                    sessionUpdate: 'agent_thought_chunk',
+                  },
+                }),
+                lifecycle: 'completed',
+              })
+              throw new Error('O prompt do Antigravity terminou sem resposta ACP de session/prompt com stopReason (último update: agent_thought_chunk)')
+            }
+            writeFileSync(target, 'RECUPERADO\n')
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: tool_call_update',
+              details: JSON.stringify({ update: { kind: 'edit', status: 'completed', path: target } }),
+              lifecycle: 'completed',
+            })
+            return { text: 'Arquivo recuperado.', stopReason: 'end_turn', sessionId: 'agy-fresh-checkpoint' }
+          },
+          close: async () => undefined,
+        }
+      },
+    })
+    try {
+      const first = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Responda apenas OK.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+      const conversationId = first.find(event => event.type === 'done')?.conversationId
+      assert.equal(typeof conversationId, 'string')
+
+      const failed = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+          conversationId,
+        },
+        () => undefined,
+      )
+      assert.equal(adapterCreations, 1)
+      assert.equal(failed.some(event => event.type === 'done'), false)
+      assert.equal(failed.some(event => event.type === 'provider_failure'), true, JSON.stringify(failed))
+      assert.equal(existsSync(target), false)
+
+      const recovered = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+          conversationId,
+        },
+        () => undefined,
+      )
+      assert.equal(adapterCreations, 2)
+      assert.equal(sessionOptions[1], undefined)
+      assert.equal(readFileSync(target, 'utf8'), 'RECUPERADO\n')
+      assert.equal(recovered.some(event => event.type === 'done'), true, JSON.stringify(recovered))
+      assert.equal(recovered.some(event => event.type === 'provider_failure'), false, JSON.stringify(recovered))
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+  test('o eco do prompt de recuperação não é diagnosticado como estratégia de ferramenta não suportada', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-echo-recovery-'))
+    const target = join(workspace, 'result.txt')
+    let runs = 0
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          runs += 1
+          if (runs === 1) {
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: agent_thought_chunk',
+              details: JSON.stringify({
+                update: {
+                  content: {
+                    text: 'Não repita a abordagem anterior, que não produziu execução comprovada. artifact não é suportado aqui.',
+                    type: 'text',
+                  },
+                  sessionUpdate: 'agent_thought_chunk',
+                },
+              }),
+              lifecycle: 'completed',
+            })
+            return { text: '', stopReason: 'end_turn', sessionId: 'agy-echo' }
+          }
+          writeFileSync(target, 'ECHO_OK\n')
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({ update: { kind: 'edit', status: 'completed', path: target } }),
+            lifecycle: 'completed',
+          })
+          return { text: 'Concluído.', stopReason: 'end_turn', sessionId: 'agy-echo' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(runs, 2)
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+      assert.equal(
+        events.some(event => event.type === 'consensus' && /estratégia de ferramenta\/artifact/.test(String(event.message))),
+        false,
+        JSON.stringify(events),
+      )
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[x]'), true)
+      assert.equal(readFileSync(target, 'utf8'), 'ECHO_OK\n')
+      assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('troca para outro modelo Antigravity quando o runtime não produz nenhuma saída', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-model-fallback-'))
+    const target = join(workspace, 'result.txt')
+    const usedModels: Array<string | undefined> = []
+    const running = await withServer({
+      cwd: workspace,
+      translationCache: new MemoryTranslationCache(),
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [
+          { id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' },
+          { id: 'gemini-3.7-flash-high', displayName: 'Gemini 3.7 Flash High' },
+        ],
+      }),
+      createAntigravityAdapter: options => {
+        usedModels.push(options.model)
+        if (options.model === 'gemini-3.7-flash-medium') {
+          return {
+            run: async input => {
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: available_commands_update',
+                details: JSON.stringify({
+                  update: {
+                    availableCommands: [{ name: 'plan', description: 'Plan carefully.' }],
+                    sessionUpdate: 'available_commands_update',
+                  },
+                }),
+                lifecycle: 'completed',
+              })
+              return { text: '', stopReason: 'end_turn', sessionId: 'agy-stuck-model' }
+            },
+            close: async () => undefined,
+          }
+        }
+        return {
+          run: async input => {
+            writeFileSync(target, 'FALLBACK_OK\n')
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: tool_call_update',
+              details: JSON.stringify({ update: { kind: 'edit', status: 'completed', path: target } }),
+              lifecycle: 'completed',
+            })
+            return { text: 'Arquivo criado pelo fallback.', stopReason: 'end_turn', sessionId: 'agy-fallback-model' }
+          },
+          close: async () => undefined,
+        }
+      },
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.deepEqual(usedModels, ['gemini-3.7-flash-medium', 'gemini-3.7-flash-high'])
+      assert.equal(readFileSync(target, 'utf8'), 'FALLBACK_OK\n')
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'status' && /gemini-3\.7-flash-high/.test(String(event.text))), true, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[x]'), true)
+      assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('falha de checkpoint vai direto para sessão nova com modelo alternativo, sem retomar a sessão quebrada', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-checkpoint-fallback-'))
+    const target = join(workspace, 'result.txt')
+    const usedModels: Array<string | undefined> = []
+    const runsPerAdapter: number[] = []
+    const running = await withServer({
+      cwd: workspace,
+      translationCache: new MemoryTranslationCache(),
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [
+          { id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' },
+          { id: 'gemini-3.7-flash-high', displayName: 'Gemini 3.7 Flash High' },
+        ],
+      }),
+      createAntigravityAdapter: options => {
+        usedModels.push(options.model)
+        runsPerAdapter.push(0)
+        const index = runsPerAdapter.length - 1
+        return {
+          run: async input => {
+            runsPerAdapter[index] = (runsPerAdapter[index] ?? 0) + 1
+            if (options.model === 'gemini-3.7-flash-medium') {
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: agent_thought_chunk',
+                details: JSON.stringify({
+                  update: {
+                    content: {
+                      text: 'Agent execution error: could not find doneCh for checkpoint',
+                      type: 'text',
+                    },
+                    sessionUpdate: 'agent_thought_chunk',
+                  },
+                }),
+                lifecycle: 'completed',
+              })
+              throw new Error('O prompt do Antigravity terminou sem resposta ACP de session/prompt com stopReason (último update: agent_thought_chunk)')
+            }
+            writeFileSync(target, 'CHECKPOINT_FALLBACK_OK\n')
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: tool_call_update',
+              details: JSON.stringify({ update: { kind: 'edit', status: 'completed', path: target } }),
+              lifecycle: 'completed',
+            })
+            return { text: 'Arquivo criado após fallback.', stopReason: 'end_turn', sessionId: 'agy-checkpoint-fallback' }
+          },
+          close: async () => undefined,
+        }
+      },
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      // O adapter quebrado roda exatamente uma vez: nada de resume na sessão
+      // com o checkpoint envenenado.
+      assert.equal(usedModels.length, 2)
+      assert.deepEqual(usedModels, ['gemini-3.7-flash-medium', 'gemini-3.7-flash-high'])
+      assert.equal(runsPerAdapter[0], 1)
+      assert.equal(readFileSync(target, 'utf8'), 'CHECKPOINT_FALLBACK_OK\n')
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+      assert.equal(
+        events.some(event => event.type === 'consensus' && /CHECKPOINT_LIFECYCLE_FAILURE/.test(String(event.message))),
+        true,
+        JSON.stringify(events),
+      )
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[x]'), true)
+      assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('abort do cliente encerra o adapter Antigravity e descarta a sessão', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-abort-cleanup-'))
+    const adapters: Array<{ closed: boolean; sawAbort: boolean }> = []
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => {
+        const adapter = {
+          closed: false,
+          sawAbort: false,
+          close: async () => {
+            adapter.closed = true
+          },
+          run: async (input: { signal?: AbortSignal }) => {
+            if (input.signal?.aborted) {
+              adapter.sawAbort = true
+              throw new Error('Turno cancelado.')
+            }
+            await new Promise<never>((_, reject) => {
+              input.signal?.addEventListener('abort', () => {
+                adapter.sawAbort = true
+                reject(new Error('Turno cancelado.'))
+              }, { once: true })
+            })
+            throw new Error('unreachable')
+          },
+        }
+        adapters.push(adapter)
+        return adapter
+      },
+    })
+    try {
+      const controller = new AbortController()
+      const turnPromise = fetch(`${running.origin}/api/turn`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt: 'Implemente algo no workspace.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.8-flash-medium',
+          permissionMode: 'auto',
+        }),
+        signal: controller.signal,
+      }).then(async response => {
+        const text = await response.text()
+        return text
+      }).catch(() => 'aborted')
+      await new Promise(resolve => setTimeout(resolve, 300))
+      controller.abort()
+      await turnPromise
+      await new Promise(resolve => setTimeout(resolve, 200))
+
+      assert.equal(adapters.length, 1, 'exatamente um adapter criado')
+      assert.equal(adapters[0]?.sawAbort, true, 'o signal do turno deve ser abortado na desconexão do cliente')
+      assert.equal(adapters[0]?.closed, true, 'o abort do cliente deve encerrar o adapter (e seu processo filho)')
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('closeGracefully encerra todos os adapters Antigravity vivos', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-server-close-'))
+    const adapters: Array<{ closed: boolean }> = []
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => {
+        const adapter = {
+          closed: false,
+          close: async () => {
+            adapter.closed = true
+          },
+          run: async () => ({ text: 'ok', stopReason: 'end_turn', sessionId: 'agy-close-all' }),
+        }
+        adapters.push(adapter)
+        return adapter
+      },
+    })
+    try {
+      await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Responda algo curto.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.8-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+      assert.equal(adapters.length, 1)
+      assert.equal(adapters[0]?.closed, false, 'o adapter deve seguir vivo enquanto o servidor existe')
+      await running.close()
+      assert.equal(adapters[0]?.closed, true, 'o fechamento do servidor deve encerrar todos os adapters')
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('turno ACP sem resposta com tool in_progress é descartado e recuperado em sessão nova', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-turn-incomplete-'))
+    const target = join(workspace, 'final.txt')
+    const mediumRuns: string[] = []
+    const highRuns: string[] = []
+    let discarded = false
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [
+          { id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' },
+          { id: 'gemini-3.8-flash-high', displayName: 'Gemini 3.8 Flash High' },
+        ],
+      }),
+      createAntigravityAdapter: options => ({
+        run: async input => {
+          const model = options.model ?? 'gemini-3.8-flash-medium'
+          if (/medium/.test(model)) {
+            mediumRuns.push(input.prompt)
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: tool_call',
+              details: JSON.stringify({ update: { kind: 'read', status: 'in_progress', title: 'Running view_file' } }),
+              lifecycle: 'started',
+            })
+            throw new Error(
+              'O prompt do Antigravity terminou sem resposta ACP de session/prompt com stopReason (último update: tool_call).',
+            )
+          }
+          highRuns.push(input.prompt)
+          writeFileSync(target, 'PRONTO\n')
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({ update: { kind: 'edit', status: 'completed', path: target } }),
+            lifecycle: 'completed',
+          })
+          return { text: 'Concluído.', stopReason: 'end_turn', sessionId: 'agy-turn-incomplete-2' }
+        },
+        close: async () => {
+          discarded = true
+        },
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo final.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.8-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(mediumRuns.length, 2, 'tentativa 1: mesmo modelo em sessão nova (sem resume)')
+      assert.equal(highRuns.length, 1, 'tentativa 2: fallback de modelo em sessão nova')
+      assert.equal(discarded, true, 'a sessão suspeita deve ser fechada/descartada')
+      assert.equal(mediumRuns[1]?.includes('A tentativa anterior foi interrompida'), true, 'o retry deve carregar o handoff da tentativa interrompida')
+      assert.equal(readFileSync(target, 'utf8'), 'PRONTO\n')
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[x]'), true, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'done'), true)
+      const statuses = events.filter(event => event.type === 'status').map(event => String(event.text))
+      assert.equal(statuses.some(text => text.includes('fallbackReason=ACP_TURN_INCOMPLETE') && text.includes('fromModel=gemini-3.8-flash-medium') && text.includes('toModel=gemini-3.8-flash-high')), true, statuses.join(' | '))
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('flag OFF: ACP_TURN_INCOMPLETE descarta a sessão imediatamente e não cria captura', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-nocapture-'))
+    const captureDir = join(workspace, 'captures')
+    const adapters: Array<{ closed: boolean }> = []
+    const previousDir = process.env.ANTIGRAVITY_CAPTURE_DIR
+    const previousFlag = process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION
+    delete process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION
+    process.env.ANTIGRAVITY_CAPTURE_DIR = captureDir
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => {
+        const adapter: AntigravityAdapterPort & { closed: boolean } = {
+          sessionId: 'agy-no-capture',
+          closed: false,
+          run: async () => {
+            throw new Error('ACP_TURN_INCOMPLETE (ACP_TOOL_STALLED): sem resposta ACP.')
+          },
+          close: async () => {
+            adapter.closed = true
+          },
+        }
+        adapters.push(adapter)
+        return adapter
+      },
+    })
+    try {
+      await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Implemente.', mode: 'chat', providerId: 'antigravity', modelId: 'gemini-3.8-flash-medium', permissionMode: 'auto' },
+        () => undefined,
+      ).catch(() => undefined)
+      assert.equal(adapters[0]?.closed, true, 'sem a flag, a sessão suspeita é fechada imediatamente')
+      let entries: string[] = []
+      try {
+        entries = readdirSync(captureDir)
+      } catch {
+        entries = []
+      }
+      assert.equal(entries.filter(entry => entry.endsWith('.json')).length, 0, 'nenhuma captura com a flag OFF')
+    } finally {
+      if (previousDir === undefined) delete process.env.ANTIGRAVITY_CAPTURE_DIR
+      else process.env.ANTIGRAVITY_CAPTURE_DIR = previousDir
+      if (previousFlag === undefined) delete process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION
+      else process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION = previousFlag
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('esgota as tentativas de ACP_TURN_INCOMPLETE e marca [!] BLOCKED_BY_ANTIGRAVITY_RUNTIME', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-blocked-'))
+    const modelRuns: string[] = []
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [
+          { id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' },
+          { id: 'gemini-3.8-flash-high', displayName: 'Gemini 3.8 Flash High' },
+        ],
+      }),
+      createAntigravityAdapter: options => ({
+        run: async input => {
+          const model = options.model ?? 'gemini-3.8-flash-medium'
+          modelRuns.push(`${model}:${input.prompt.includes('A tentativa anterior foi interrompida') ? 'handoff' : 'original'}`)
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call',
+            details: JSON.stringify({ update: { kind: 'read', status: 'in_progress', title: 'Running view_file' } }),
+            lifecycle: 'started',
+          })
+          throw new Error(
+            'ACP_TURN_INCOMPLETE (ACP_TOOL_STALLED): O prompt do Antigravity terminou sem resposta ACP de session/prompt com stopReason (último update: tool_call).',
+          )
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo final.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.8-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      // sequência: original + retry mesmo modelo + fallback = exatamente 3
+      assert.deepEqual(modelRuns, [
+        'gemini-3.8-flash-medium:original',
+        'gemini-3.8-flash-medium:handoff',
+        'gemini-3.8-flash-high:handoff',
+      ], JSON.stringify(modelRuns))
+      const progress = events.filter(event => event.type === 'consensus' && event.phase === 'implementation_progress')
+      assert.equal(progress.at(-1)?.state, '[!]', JSON.stringify(progress))
+      assert.equal(progress.some(event => String(event.message).includes('BLOCKED_BY_ANTIGRAVITY_RUNTIME')), true, JSON.stringify(progress))
+      assert.equal(progress.some(event => event.state === '[x]'), false, 'nunca [x] sem evidência')
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('negação de inspeção auxiliar não encerra a implementação: agente adapta na mesma sessão', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-optional-deny-'))
+    const target = join(workspace, 'result.txt')
+    const prompts: string[] = []
+    let runs = 0
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        run: async input => {
+          runs += 1
+          prompts.push(input.prompt)
+          if (runs === 1) {
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: permissão negada',
+              details: 'Permissão Antigravity negada: o comando está fora da allowlist do Antigravity (execute). ' +
+                JSON.stringify({ command: 'wc -l result.txt', paths: [] }),
+              lifecycle: 'completed',
+            })
+            return { text: '', stopReason: 'end_turn', sessionId: 'agy-optional-deny' }
+          }
+          writeFileSync(target, 'ADAPTADO\n')
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({ update: { kind: 'edit', status: 'completed', path: target } }),
+            lifecycle: 'completed',
+          })
+          return { text: 'Concluído sem wc.', stopReason: 'end_turn', sessionId: 'agy-optional-deny' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.8-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+
+      assert.equal(runs, 2, 'a negação auxiliar deve permitir uma tentativa de adaptação na mesma sessão')
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events))
+      assert.equal(events.some(event => event.type === 'status' && /Ferramenta auxiliar negada/.test(String(event.text))), true, JSON.stringify(events))
+      assert.equal(prompts[1]?.includes('não está disponível nesta política') === true, true, prompts[1] ?? '')
+      assert.equal(events.some(event => event.type === 'consensus' && event.phase === 'implementation_progress' && event.state === '[x]'), true)
+      assert.equal(readFileSync(target, 'utf8'), 'ADAPTADO\n')
+      assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('descarta a sessão Antigravity quando o turno termina sem nenhuma saída do modelo', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-empty-turn-'))
+    const target = join(workspace, 'result.txt')
+    let adapterCreations = 0
+    const sessionOptions: Array<string | undefined> = []
+    const running = await withServer({
+      cwd: workspace,
+      translationCache: new MemoryTranslationCache(),
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.7-flash-medium', displayName: 'Gemini 3.7 Flash Medium' }],
+      }),
+      createAntigravityAdapter: options => {
+        adapterCreations += 1
+        sessionOptions.push(options.sessionId)
+        const adapterNumber = adapterCreations
+        return {
+          run: async input => {
+            if (adapterNumber === 1) {
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: available_commands_update',
+                details: JSON.stringify({
+                  update: {
+                    availableCommands: [{ name: 'plan', description: 'Plan carefully.' }],
+                    sessionUpdate: 'available_commands_update',
+                  },
+                }),
+                lifecycle: 'completed',
+              })
+              return { text: '', stopReason: 'end_turn', sessionId: 'agy-empty-turn' }
+            }
+            writeFileSync(target, 'SESSAO_NOVA_OK\n')
+            input.onEvent?.({
+              type: 'activity',
+              toolName: 'Antigravity: tool_call_update',
+              details: JSON.stringify({ update: { kind: 'edit', status: 'completed', path: target } }),
+              lifecycle: 'completed',
+            })
+            return { text: 'Arquivo criado.', stopReason: 'end_turn', sessionId: 'agy-fresh-turn' }
+          },
+          close: async () => undefined,
+        }
+      },
+    })
+    try {
+      const failed = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+      assert.equal(adapterCreations, 1)
+      assert.equal(failed.some(event => event.type === 'done'), false, JSON.stringify(failed))
+      assert.equal(failed.some(event => event.type === 'provider_failure'), true, JSON.stringify(failed))
+      assert.equal(existsSync(target), false)
+      assert.equal(
+        failed.some(event => event.type === 'consensus' && /sessão foi descartada/.test(String(event.message))),
+        true,
+        JSON.stringify(failed),
+      )
+
+      const recovered = await turnAnsweringInteractions(
+        running.origin,
+        {
+          prompt: 'Implemente a alteração no arquivo result.txt.',
+          mode: 'chat',
+          providerId: 'antigravity',
+          modelId: 'gemini-3.7-flash-medium',
+          permissionMode: 'auto',
+        },
+        () => undefined,
+      )
+      assert.equal(adapterCreations, 2)
+      assert.equal(sessionOptions[1], undefined)
+      assert.equal(readFileSync(target, 'utf8'), 'SESSAO_NOVA_OK\n')
+      assert.equal(recovered.some(event => event.type === 'done'), true, JSON.stringify(recovered))
+      assert.equal(recovered.some(event => event.type === 'provider_failure'), false, JSON.stringify(recovered))
     } finally {
       await running.close()
       rmSync(workspace, { recursive: true, force: true })
@@ -9128,3 +10005,253 @@ describe('chat participants session and thread persistence', () => {
     }
   })
 })
+
+  test('flag ON: ACP_TURN_INCOMPLETE preserva a sessão para diagnóstico com TTL', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-capture-'))
+    const captureDir = join(workspace, 'captures')
+    const target = join(workspace, 'final.txt')
+    const adapters: Array<{ closed: boolean }> = []
+    const mediumRuns: string[] = []
+    const highRuns: string[] = []
+    const previousDir = process.env.ANTIGRAVITY_CAPTURE_DIR
+    const previousFlag = process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION
+    const previousTtl = process.env.ANTIGRAVITY_CAPTURE_TTL_MS
+    process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION = '1'
+    process.env.ANTIGRAVITY_CAPTURE_DIR = captureDir
+    process.env.ANTIGRAVITY_CAPTURE_TTL_MS = '400'
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [
+          { id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' },
+          { id: 'gemini-3.8-flash-high', displayName: 'Gemini 3.8 Flash High' },
+        ],
+      }),
+      createAntigravityAdapter: options => {
+        const model = options.model ?? 'gemini-3.8-flash-medium'
+        const adapter: AntigravityAdapterPort & { closed: boolean } = {
+          sessionId: 'agy-capture-1',
+          childPid: 4242,
+          childAlive: true,
+          stderrTail: 'agy runtime: checkpoint stalled',
+          closed: false,
+          run: async input => {
+            if (/medium/.test(model)) {
+              mediumRuns.push(input.prompt)
+              input.onEvent?.({
+                type: 'activity',
+                toolName: 'Antigravity: tool_call',
+                details: JSON.stringify({ update: { kind: 'read', status: 'in_progress', title: 'Running view_file', path: target } }),
+                lifecycle: 'started',
+              })
+              throw new Error('ACP_TURN_INCOMPLETE (ACP_TOOL_STALLED): sem resposta ACP (último update: tool_call).')
+            }
+            highRuns.push(input.prompt)
+            writeFileSync(target, 'PRONTO\n')
+            return { text: 'Concluído.', stopReason: 'end_turn', sessionId: 'agy-capture-2' }
+          },
+          close: async () => {
+            adapter.closed = true
+          },
+        }
+        adapters.push(adapter)
+        return adapter
+      },
+    })
+    try {
+      const events = await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Implemente a alteração no arquivo final.txt.', mode: 'chat', providerId: 'antigravity', modelId: 'gemini-3.8-flash-medium', permissionMode: 'auto' },
+        () => undefined,
+      )
+      // Opt-in capture: NENHUM recovery automático — a sessão preservada não
+      // recebe novo prompt (medium roda exatamente 1×, high nunca é acionado)
+      assert.equal(mediumRuns.length, 1, 'sem retry automático na sessão capturada')
+      assert.equal(highRuns.length, 0, 'sem fallback de modelo no modo captura')
+      // terminal diagnóstico explícito, sem provider_failure e sem [x]
+      assert.equal(events.some(event => event.type === 'provider_failure'), false)
+      assert.equal(events.some(event => event.type === 'done'), true)
+      const statuses = events.filter(event => event.type === 'status').map(event => String(event.text))
+      assert.equal(statuses.some(text => text.includes('ANTIGRAVITY_INCOMPLETE_CAPTURED') && text.includes('captureId=')), true, statuses.join(' | '))
+      const progress = events.filter(event => event.type === 'consensus' && event.phase === 'implementation_progress')
+      assert.equal(progress.some(event => event.state === '[x]'), false, 'nunca [x] no modo captura')
+      assert.equal(progress.some(event => event.state === '[!]'), false, 'captura não é bloqueio permanente')
+
+      const entries = readdirSync(captureDir).filter(entry => entry.endsWith('.json'))
+      assert.equal(entries.length, 1, JSON.stringify(entries))
+      const capture = JSON.parse(readFileSync(join(captureDir, entries[0] ?? ''), 'utf8'))
+      assert.equal(capture.sessionId, 'agy-capture-1')
+      assert.equal(capture.pid, 4242)
+      assert.equal(capture.modelId, 'gemini-3.8-flash-medium')
+      assert.equal(capture.failureClass, 'ACP_TURN_INCOMPLETE')
+      assert.equal(capture.failureSubclass, 'ACP_TOOL_STALLED')
+      assert.equal(capture.lastToolStatus, 'in_progress')
+      assert.equal(capture.lastToolTitle, 'Running view_file')
+      assert.equal(capture.childAlive, true)
+      assert.equal(capture.workspace, workspace)
+      assert.equal(capture.ttlMs, 400)
+      assert.ok(capture.captureId)
+      const serialized = JSON.stringify(capture)
+      assert.equal(serialized.includes('oauth'), false, 'nenhuma credencial na captura')
+      assert.equal('prompt' in capture, false, 'nenhum prompt completo na captura')
+
+      // a sessão quebrada não é fechada antes do TTL (janela do spike)…
+      assert.equal(adapters[0]?.closed, false, 'a sessão capturada deve permanecer viva durante o TTL')
+      await new Promise(resolve => setTimeout(resolve, 600))
+      // …e o TTL sempre a encerra (nada preservado indefinidamente)
+      assert.equal(adapters[0]?.closed, true, 'o TTL deve encerrar a sessão capturada')
+    } finally {
+      if (previousDir === undefined) delete process.env.ANTIGRAVITY_CAPTURE_DIR
+      else process.env.ANTIGRAVITY_CAPTURE_DIR = previousDir
+      if (previousFlag === undefined) delete process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION
+      else process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION = previousFlag
+      if (previousTtl === undefined) delete process.env.ANTIGRAVITY_CAPTURE_TTL_MS
+      else process.env.ANTIGRAVITY_CAPTURE_TTL_MS = previousTtl
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('shutdown encerra a sessão capturada que ainda está dentro do TTL', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-capture-close-'))
+    const captureDir = join(workspace, 'captures')
+    const adapters: Array<{ closed: boolean }> = []
+    const previousDir = process.env.ANTIGRAVITY_CAPTURE_DIR
+    const previousFlag = process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION
+    process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION = '1'
+    process.env.ANTIGRAVITY_CAPTURE_DIR = captureDir
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => {
+        const adapter: AntigravityAdapterPort & { closed: boolean } = {
+          sessionId: 'agy-capture-shutdown',
+          childPid: 1717,
+          childAlive: true,
+          closed: false,
+          run: async () => {
+            throw new Error('ACP_TURN_INCOMPLETE: sem resposta ACP.')
+          },
+          close: async () => {
+            adapter.closed = true
+          },
+        }
+        adapters.push(adapter)
+        return adapter
+      },
+    })
+    try {
+      await turnAnsweringInteractions(
+        running.origin,
+        { prompt: 'Implemente.', mode: 'chat', providerId: 'antigravity', modelId: 'gemini-3.8-flash-medium', permissionMode: 'auto' },
+        () => undefined,
+      ).catch(() => undefined)
+      assert.equal(adapters[0]?.closed, false)
+      await running.close()
+      assert.equal(adapters[0]?.closed, true, 'o shutdown deve encerrar a captura pendente')
+    } finally {
+      if (previousDir === undefined) delete process.env.ANTIGRAVITY_CAPTURE_DIR
+      else process.env.ANTIGRAVITY_CAPTURE_DIR = previousDir
+      if (previousFlag === undefined) delete process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION
+      else process.env.ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION = previousFlag
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test('autorizacao concedida antes do wait threshold com execucao completed tardia nunca produz AUTHORIZED_NOT_EXECUTED (F)', async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'claudebr-antigravity-late-execution-'))
+    const target = join(workspace, 'late.txt')
+    const running = await withServer({
+      cwd: workspace,
+      discoverAntigravity: async () => ({
+        status: 'available' as const,
+        available: true,
+        authenticated: true,
+        version: 'agy_acp_server_20260818_01_RC01',
+        models: [{ id: 'gemini-3.8-flash-medium', displayName: 'Gemini 3.8 Flash Medium' }],
+      }),
+      createAntigravityAdapter: () => ({
+        // Turno longo real: autoriza, continua executando (wait expired), e so
+        // conclui a execucao (e o turno) depois. O gate roda no fim do turno.
+        run: async input => {
+          input.onEvent?.({
+            type: 'permission',
+            decision: 'allow',
+            operation: 'write',
+            toolName: 'edit',
+            paths: [target],
+            canonicalPaths: [target],
+            command: null,
+            requestId: 'req-late-1',
+            executionStatus: 'pending',
+          })
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: wait_expired',
+            details: 'WAIT_EXPIRED_RUNTIME_ACTIVE: o runtime continua executando o mesmo request.',
+            lifecycle: 'started',
+          })
+          await new Promise(resolve => setTimeout(resolve, 150))
+          input.onEvent?.({
+            type: 'activity',
+            toolName: 'Antigravity: tool_call_update',
+            details: JSON.stringify({ update: { toolCallId: 'tool-late-1', kind: 'edit', status: 'completed', title: 'Editing late.txt', path: target } }),
+            lifecycle: 'completed',
+          })
+          writeFileSync(target, 'LATE_EXECUTION_OK\n')
+          return { text: 'Feito.', stopReason: 'end_turn', sessionId: 'agy-late-1' }
+        },
+        close: async () => undefined,
+      }),
+    })
+    try {
+      // Aguarda o discovery do Antigravity carregar o catálogo (evita corrida
+      // com o aquecimento assíncrono do servidor).
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const state = await (await fetch(`${running.origin}/api/antigravity`)).json() as { available?: boolean; authenticated?: boolean }
+        if (state.available && state.authenticated) break
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      // O catalogo do discovery carrega em background: repetir ate o turno ser
+      // aceito (HTTP 200 com stream NDJSON).
+      let events: Array<Record<string, unknown>> = []
+      for (let attempt = 0; attempt < 30 && events.length === 0; attempt += 1) {
+        const response = await fetch(`${running.origin}/api/turn`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt: 'Implemente o arquivo late.txt.', mode: 'chat', providerId: 'antigravity', modelId: 'gemini-3.8-flash-medium', permissionMode: 'auto' }),
+        })
+        const text = await response.text()
+        if (!response.ok || text.trim().length === 0) {
+          events.push({ type: 'turn_rejected', status: response.status, body: text.slice(0, 200) })
+          await new Promise(resolve => setTimeout(resolve, 100))
+          continue
+        }
+        for (const line of text.split('\n')) {
+          if (!line.trim()) continue
+          try { events.push(JSON.parse(line)) } catch { /* linhas parciais */ }
+        }
+      }
+      assert.equal(events.some(event => event.type === 'provider_failure'), false, JSON.stringify(events.map(event => event.type)))
+      const texts = events.filter(event => event.type === 'consensus').map(event => String(event.message ?? ''))
+      assert.equal(texts.some(text => text.includes('AUTHORIZED_NOT_EXECUTED')), false, texts.join(' | '))
+      const progress = events.filter(event => event.type === 'consensus' && event.phase === 'implementation_progress')
+      assert.equal(progress.at(-1)?.state, '[x]', 'EVENTS: ' + JSON.stringify(events.map(event => [event.type, event.phase ?? '', event.state ?? '', String(event.message ?? event.text ?? '').slice(0, 80)])))
+      assert.equal(readFileSync(target, 'utf8'), 'LATE_EXECUTION_OK\n')
+      assert.equal(events.some(event => event.type === 'done'), true)
+    } finally {
+      await running.close()
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+

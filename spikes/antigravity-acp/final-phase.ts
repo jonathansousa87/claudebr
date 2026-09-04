@@ -48,7 +48,7 @@ export type FinalPhaseError = {
   reason?: string
 }
 
-type WireCapture = {
+export type WireCapture = {
   lines: string[]
   totalBytes: number
   promptEnvelopeBytes: number
@@ -56,12 +56,12 @@ type WireCapture = {
   promptStarted: boolean
 }
 
-type SessionUpdates = {
+export type SessionUpdates = {
   methods: string[]
   updateTypes: string[]
 }
 
-type MethodAttempt = {
+export type MethodAttempt = {
   status: 'success' | 'failure'
   error?: FinalPhaseError
 }
@@ -187,7 +187,7 @@ type HarnessProfile = {
   mode: HarnessProfileResult['mode']
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -202,7 +202,7 @@ function roundMilliseconds(value: number): number {
   return Math.round(value * 100) / 100
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   return new Promise<T>((resolvePromise, rejectPromise) => {
     const timer = setTimeout(() => rejectPromise(new AcpTransportError('timeout', `${label} exceeded ${timeoutMs} ms`)), timeoutMs)
     timer.unref?.()
@@ -213,7 +213,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
   })
 }
 
-function errorSnapshot(error: unknown): FinalPhaseError {
+export function errorSnapshot(error: unknown): FinalPhaseError {
   if (error instanceof AcpRpcError) return { kind: 'rpc', code: error.code, message: error.rpcMessage }
   if (error instanceof AcpTransportError) return { kind: 'transport', reason: error.reason, message: error.message }
   if (error instanceof Error) {
@@ -222,7 +222,7 @@ function errorSnapshot(error: unknown): FinalPhaseError {
   return { kind: 'unknown', message: 'unknown final phase failure' }
 }
 
-function makeCapture(): WireCapture {
+export function makeCapture(): WireCapture {
   return { lines: [], totalBytes: 0, promptEnvelopeBytes: 0, setupWireBytes: 0, promptStarted: false }
 }
 
@@ -255,7 +255,7 @@ function updateSnapshot(message: RpcNotification, updates: SessionUpdates): void
   updates.updateTypes.push(updateType)
 }
 
-function announcedAuth(initialize: InitializeResult, methodId: string): boolean {
+export function announcedAuth(initialize: InitializeResult, methodId: string): boolean {
   return Array.isArray(initialize.authMethods)
     && initialize.authMethods.some(value => isRecord(value) && value.id === methodId)
 }
@@ -268,7 +268,7 @@ function clientCapabilitySnapshot(): ControlledCapabilitiesReport['advertised'] 
   }
 }
 
-function createClient(
+export function createClient(
   options: FinalPhaseOptions,
   capture: WireCapture,
   clientCapabilities?: JsonObject,
@@ -307,11 +307,11 @@ async function authenticateAndCreateSession(
   return { initialize, sessionId: session.sessionId }
 }
 
-async function closeClient(client: AcpClient): Promise<void> {
+export async function closeClient(client: AcpClient): Promise<void> {
   try { await client.close() } catch { /* diagnostics are part of the report, not a second failure */ }
 }
 
-async function writeCaptureLog(
+export async function writeCaptureLog(
   directory: string,
   name: string,
   capture: WireCapture,
@@ -322,7 +322,7 @@ async function writeCaptureLog(
   return path
 }
 
-function promptSummary(result: PromptResult): { stopReason: string; text: string } {
+export function promptSummary(result: PromptResult): { stopReason: string; text: string } {
   return { stopReason: result.stopReason, text: result.text.slice(0, 400) }
 }
 
@@ -436,7 +436,7 @@ async function runRestartValidation(options: FinalPhaseOptions): Promise<{ repor
   }
 }
 
-async function authenticateAndCreateSessionForExisting(client: AcpClient, options: FinalPhaseOptions): Promise<void> {
+export async function authenticateAndCreateSessionForExisting(client: AcpClient, options: FinalPhaseOptions): Promise<void> {
   const initialize = await withTimeout(client.initialize(), options.requestTimeoutMs, 'initialize')
   if (!announcedAuth(initialize, options.authMethodId)) {
     throw new AcpRpcError('authenticate', null, {

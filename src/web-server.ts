@@ -53,6 +53,17 @@ import {
   type AntigravityAdapterRunInput,
   type AntigravityAdapterRunResult,
 } from './antigravity-adapter.js'
+import {
+  antigravityCaptureDir,
+  antigravityCaptureEnabled,
+  antigravityCaptureTtlMs,
+  buildIncompleteCapture,
+  antigravityRelevantPaths,
+  hashExistingPaths,
+  writeIncompleteCapture,
+  type AntigravityIncompleteCapture,
+  AntigravityIncompleteCaptureDiagnostic,
+} from './antigravity-capture.js'
 import type { AntigravityPermissionContext } from './antigravity-permissions.js'
 import {
   checkingKiroDiscovery,
@@ -76,6 +87,7 @@ import {
   ANTIGRAVITY_AGENT_ID,
   type AcpAgentManagerPort,
 } from './acp/agent-manager.js'
+import { hasShellControl, isReadOnlyCommand } from './acp/permission-policy.js'
 import {
   detectImpeccable,
   installImpeccable,
@@ -444,6 +456,11 @@ export type AntigravityAdapterPort = {
   /** Uses ACP `session/set_config_option` when the adapter supports it. */
   setModel?(model: string): Promise<void> | void
   close(): Promise<void>
+  /** Diagnostics for the opt-in `ACP_TURN_INCOMPLETE` capture; absent in minimal fakes. */
+  readonly sessionId?: string
+  readonly childPid?: number | null
+  readonly childAlive?: boolean
+  readonly stderrTail?: string
 }
 
 export type ClaudeCodeAdapterPort = {
@@ -953,16 +970,32 @@ function antigravityActivityRecoveryReason(
   attemptActivityStart = 0,
 ): string | undefined {
   const attemptActivities = activities.slice(attemptActivityStart)
-  const denied = activities.some(activity =>
+  const deniedActivities = attemptActivities.filter(activity =>
     /permissão\s+negada/i.test(String(activity.toolName ?? ''))
-      || /permissão\s+antigravity\s+negada/i.test(String(activity.details ?? '')),
-  )
-  if (denied) return undefined
+      || /permissão\s+antigravity\s+negada/i.test(String(activity.details ?? '')))
+  // A denied auxiliary inspection (e.g. `wc -l <file>`) must not suppress the
+  // recovery classification: the agent gets another chance to adapt. Only
+  // dangerous denials are turn-fatal; a required operation denied earns one
+  // adaptation attempt before the implementation can fail.
+  const fatalDenial = deniedActivities.some(activity => antigravityIsFatalDenial(activity.details))
+  if (fatalDenial) return undefined
+  if (attemptActivities.some(activity => antigravityCheckpointFailure(activity.details))) {
+    return ANTIGRAVITY_CHECKPOINT_FAILURE_REASON
+  }
   const authorized = activities.flatMap(activity => {
     const operation = antigravityAuthorizationFromActivity(activity)
     return operation ? [operation] : []
   })
-  const missing = antigravityAuthorizedNotExecuted(authorized, activities)
+  // Once the attempt shows a real observed write, any still-unpaired
+  // authorization is moot: the agent switched strategy (e.g. after a denial)
+  // and the mutation the platform cares about did land. The [x] gate still
+  // requires that evidence independently.
+  const attemptWriteEvidence = attemptActivities.some(activity =>
+    antigravityActivityExecutionEvidence(String(activity.toolName ?? ''), activity.details, activity.lifecycle, activities)
+      && antigravityActivityIsWrite(String(activity.toolName ?? ''), activity.details, activities))
+  const missing = attemptWriteEvidence
+    ? []
+    : antigravityAuthorizedNotExecuted(authorized, activities)
   if (missing.length) {
     return `AUTHORIZED_NOT_EXECUTED: ${missing.map(item => item.toolName ?? item.operation).join(', ')}`
   }
@@ -991,10 +1024,31 @@ function antigravityActivityRecoveryReason(
   }
 
   const message = error instanceof Error ? error.message : String(error ?? '')
-  if (/(?:invalid\s+tool|malformed|unsupported\s+(?:tool|strategy)|artifact|sem resposta ACP.*stopReason|without.*stopReason)/i.test(message)) {
+  // The ACP stream ended without a session/prompt response (e.g. a tool_call
+  // left in_progress, or inactivity + failed cancel). The session lifecycle is
+  // incomplete: this is a runtime failure, not a lack of implementation evidence.
+  if (message.startsWith('ACP_TURN_INCOMPLETE')) return message
+  if (/(?:sem\s+resposta\s+ACP|without\s+(?:a\s+)?(?:final\s+)?(?:ACP\s+)?response|no\s+stopReason|nenhuma\s+PromptResponse)/i.test(message)) {
+    return `ACP_TURN_INCOMPLETE: ${message}`
+  }
+  if (/(?:invalid\s+tool|malformed|unsupported\s+(?:tool|strategy)|artifact)/i.test(message)) {
     return message
   }
-  if (attemptActivities.some(activity => /(?:invalid\s+tool|malformed|unsupported\s+(?:tool|strategy)|artifact)/i.test(String(activity.details ?? '')))) {
+  if (/(?:donech|could not find.*checkpoint|checkpoint.*(?:missing|failed|error))/i.test(message)) {
+    return ANTIGRAVITY_CHECKPOINT_FAILURE_REASON
+  }
+  // Echoes of the recovery prompt (agent_thought_chunk, message echoes, plan
+  // and command announcements) must not be read as runtime failures: the
+  // recovery prompt itself names "artifact", and treating that echo as a tool
+  // failure made the classifier reproduce its own diagnosis forever. Only
+  // tool-call evidence can report an unsupported tool/artifact strategy.
+  const toolStrategyFailure = attemptActivities.find(activity => {
+    const activityToolName = String(activity.toolName ?? '')
+    if (/(?:thought|message|plan|available_commands|usage|turn)/i.test(activityToolName)) return false
+    if (!/tool_call|tool_use/i.test(activityToolName) && !kiroActivityToolCallId(activity.details)) return false
+    return /(?:invalid\s+tool|malformed|unsupported\s+(?:tool|strategy)|artifact)/i.test(String(activity.details ?? ''))
+  })
+  if (toolStrategyFailure) {
     return 'a estratégia de ferramenta/artifact não foi suportada pelo runtime'
   }
   if (implementationRequested && !activities.some(activity =>
@@ -1012,6 +1066,13 @@ function antigravityActivityExecutionEvidence(
   lifecycle: unknown,
   activities: readonly StreamEvent[] = [],
 ): boolean {
+  // Platform announcements and model narration are never execution evidence:
+  // `available_commands_update` even normalizes to a write-like operation
+  // because of its name, which once marked a completely empty turn as a
+  // proven change.
+  if (/(?:available_commands|thought|message|usage|turn_end|turnend|plan|wait_expired)/i.test(toolName.trim())) {
+    return false
+  }
   if (lifecycle !== 'completed' || antigravityAuthorizationFromActivity({ type: 'activity', toolName, details: String(details ?? '') })) {
     return false
   }
@@ -1038,10 +1099,122 @@ function antigravityActivityFailed(details: unknown): boolean {
   return visit(root, 0)
 }
 
+function antigravityCheckpointFailure(details: unknown): boolean {
+  const serialized = typeof details === 'string'
+    ? details
+    : JSON.stringify(details) ?? ''
+  return /(?:donech|could not find[^\n]*checkpoint|checkpoint.*(?:missing|failed|error))/i.test(serialized)
+}
+
 function antigravityImplementationRequested(prompt: string): boolean {
   const action = /\b(?:implemente|implementar|implementação|crie|criar|edite|editar|altere|alterar|modifique|modificar|escreva|escrever|create|edit|modify|implement|write)\b/iu.test(prompt)
   const codeTarget = /\b(?:arquivo|arquivos|file|files|código|codigo|code|workspace|projeto|repositório|repositorio|repo|html|css|javascript|typescript|teste|tests?)\b/iu.test(prompt)
   return action && codeTarget
+}
+
+/**
+ * A repeated empty turn or checkpoint failure is a runtime/model state, not a
+ * prompt problem: retrying the same model on a fresh session reproduces it.
+ * Prefer a more capable model from the same discovery list when one exists.
+ */
+function antigravityFallbackModel(
+  current: string | undefined,
+  models: readonly { id: string }[],
+): string | undefined {
+  const ids = models
+    .map(model => model.id)
+    .filter(id => id && id !== current)
+  return ids.find(id => /(?:high|pro)/i.test(id)) ?? ids[0]
+}
+
+/**
+ * Compact handoff summary of work already proven by observed execution
+ * evidence: unique tool names and target paths. Bounded and content-free —
+ * only what a fresh session needs to avoid repeating completed work.
+ */
+function antigravityConfirmedEvidenceSummary(activities: readonly StreamEvent[]): string {
+  const items: string[] = []
+  for (const activity of activities) {
+    const toolName = String(activity.toolName ?? '')
+    if (!antigravityActivityExecutionEvidence(toolName, activity.details, activity.lifecycle, activities)) continue
+    const paths = kiroActivityPaths(activity.details)
+    const target = paths.length ? paths.slice(0, 3).join(', ') : kiroActivityCommand(activity.details) ?? ''
+    const label = target ? `${toolName} (${target})` : toolName
+    if (label && !items.includes(label)) items.push(label)
+    if (items.length >= 6) break
+  }
+  return items.join('; ').slice(0, 400)
+}
+
+/**
+ * The `doneCh` checkpoint lives entirely inside the Antigravity runtime; when
+ * it cannot be resolved the turn dies without stopReason and no amount of
+ * evidence can exist. Classified explicitly so a runtime-internal crash is
+ * never reported as a plain implementation without proof, and so the recovery
+ * never resumes the poisoned session.
+ */
+const ANTIGRAVITY_CHECKPOINT_FAILURE_REASON =
+  'CHECKPOINT_LIFECYCLE_FAILURE: o runtime não encontrou o canal de conclusão do checkpoint (doneCh)'
+
+function antigravityIsCheckpointReason(reason: string | undefined): boolean {
+  return Boolean(reason?.startsWith('CHECKPOINT_LIFECYCLE_FAILURE'))
+}
+
+/**
+ * How a denied permission affects the implementation turn. A safe read-only
+ * inspection (e.g. `wc -l <file>`) is auxiliary: the agent must be told the
+ * strategy is unavailable and adapt, never abort. Dangerous shapes and required
+ * operations stay turn-fatal.
+ */
+type AntigravityDenyClassification =
+  | 'OPTIONAL_INSPECTION_BLOCKED'
+  | 'REQUIRED_OPERATION_BLOCKED'
+  | 'DANGEROUS_OPERATION_DENIED'
+
+function antigravityDeniedCommand(details: unknown): string | undefined {
+  const record = kiroActivityRecord(details)
+  if (record && typeof record.command === 'string' && record.command.trim()) {
+    return record.command.trim()
+  }
+  const text = typeof details === 'string' ? details : JSON.stringify(details) ?? ''
+  const start = text.lastIndexOf('{"command"')
+  if (start >= 0) {
+    try {
+      const parsed = JSON.parse(text.slice(start)) as { command?: unknown }
+      if (typeof parsed.command === 'string' && parsed.command.trim()) return parsed.command.trim()
+      if (Array.isArray(parsed.command)) {
+        const joined = parsed.command.filter(item => typeof item === 'string').join(' ').trim()
+        if (joined) return joined
+      }
+    } catch {
+      // Fall through to the absent-command default.
+    }
+  }
+  return undefined
+}
+
+export function antigravityClassifyDenial(details: unknown): AntigravityDenyClassification {
+  const command = antigravityDeniedCommand(details)
+  if (command && isReadOnlyCommand(command)) return 'OPTIONAL_INSPECTION_BLOCKED'
+  // A compound carrying shell control (`&&`, `>`, `|`, ...) is rejected by
+  // shape, not because a real path escaped the workspace: the runtime splits
+  // it into bogus path tokens, so the "outside workspace" wording is noise.
+  if (command && hasShellControl(command)) return 'REQUIRED_OPERATION_BLOCKED'
+  const text = String(details ?? '')
+  if (/(?:traversal|fora do workspace|symlink|expansão de home|mutante|não seguro)/i.test(text)) {
+    return 'DANGEROUS_OPERATION_DENIED'
+  }
+  return 'REQUIRED_OPERATION_BLOCKED'
+}
+
+/**
+ * Only a dangerous denial or a command-less denial (permission timeout on a
+ * write, missing permission bridge) aborts the turn. Everything else gives the
+ * agent one adaptation attempt in the same session.
+ */
+export function antigravityIsFatalDenial(details: unknown): boolean {
+  if (!antigravityDeniedCommand(details)) return true
+  return antigravityClassifyDenial(details) === 'DANGEROUS_OPERATION_DENIED'
 }
 
 function compactFailedBeyondContextLimit(prompt: string, message: string): boolean {
@@ -1255,6 +1428,17 @@ async function writeAntigravitySession(
   await cache.set(antigravitySessionCacheKey(conversationId, participantKey), sessionId)
 }
 
+async function clearAntigravitySession(
+  cache: TranslationCache,
+  conversationId: string,
+  participantKey: string,
+): Promise<void> {
+  // TranslationCache intentionally has no delete operation. An empty value is
+  // treated as absent by readAntigravitySession and keeps invalid checkpoints
+  // from being handed to a newly-created adapter.
+  await cache.set(antigravitySessionCacheKey(conversationId, participantKey), '')
+}
+
 export function transferNoticeText(from: TurnSelection, to: TurnSelection): string {
   return (
     `Execução transferida: ${from.providerLabel} / ${from.label} → ` +
@@ -1296,6 +1480,16 @@ export function createWebServer(config: WebConfig): WebServer {
     : DEFAULT_CODEX_PERMISSION_TIMEOUT_MS
   const antigravityAdapters = new Map<string, AntigravityAdapterPort>()
   const antigravityAdapterModels = new Map<string, string | undefined>()
+  // Opt-in diagnostics (ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION=1): broken
+  // ACP_TURN_INCOMPLETE sessions preserved for the resume-recovery spike.
+  // Each entry is closed by its short TTL or by server shutdown — never leaked.
+  const capturedIncompleteSessions = new Map<string, {
+    capture: AntigravityIncompleteCapture
+    path: string
+    adapter: AntigravityAdapterPort
+    timer: NodeJS.Timeout
+  }>()
+  let captureCounter = 0
   const createClaudeCodeAdapter = config.createClaudeCodeAdapter ??
     ((options: ClaudeCodeAdapterOptions) => new ClaudeCodeAdapter(options))
   const useClaudeCliAdapter = config.createClaudeCodeCliAdapter !== undefined || config.createClaudeCodeAdapter === undefined
@@ -3021,8 +3215,15 @@ export function createWebServer(config: WebConfig): WebServer {
         response.writeHead(200, {
           'content-type': 'application/x-ndjson; charset=utf-8',
           'cache-control': 'no-cache, no-transform',
-          connection: 'keep-alive',
+          'connection': 'keep-alive',
         })
+        // A client disconnect (timeout, user reload, fetch abort) must abort
+        // the turn: otherwise a hung runtime keeps the ACP adapter and its
+        // child process alive with no one listening.
+        const disconnectTurn = () => {
+          if (!response.writableEnded) turnAbort.abort()
+        }
+        response.once('close', disconnectTurn)
         const emit = (event: StreamEvent) => {
           if (event.type === 'consensus') {
             if (event.phase === 'reached') taskOutcome = 'reached'
@@ -4640,7 +4841,7 @@ export function createWebServer(config: WebConfig): WebServer {
               }
             }
             const recordImplementationState = async (
-              state: '[ ]' | '[~]' | '[x]',
+              state: '[ ]' | '[~]' | '[x]' | '[!]',
               message: string,
             ): Promise<void> => {
               const status: StreamEvent = {
@@ -4725,6 +4926,7 @@ export function createWebServer(config: WebConfig): WebServer {
             }
             const runAttempt = async (prompt: string): Promise<AntigravityAdapterRunResult> => {
               attemptActivityStart = activities.length
+              if (!adapter) throw new Error('O adapter do Antigravity não está disponível.')
               const result = await adapter.run({
                 prompt,
                 ...(participantAttachments?.length ? { attachments: participantAttachments } : {}),
@@ -4746,26 +4948,43 @@ export function createWebServer(config: WebConfig): WebServer {
             )
             const incompleteReason = (error?: unknown): string | undefined =>
               antigravityActivityRecoveryReason(error, activities, implementationRequested, attemptActivityStart)
+            let deniedInspectionCommand: string | null = null
             const recoveryPrompt = (reason: string): string => {
               const detail = reason.startsWith('AUTHORIZED_NOT_EXECUTED')
                 ? 'A autorização anterior foi concedida, mas nenhuma execução foi observada.'
                 : 'A tentativa anterior não produziu uma execução comprovada.'
-              return `${detail} Não use artifact nem uma estratégia de ferramenta não suportada. ` +
-                'Use somente uma ferramenta disponível para concluir a ação no workspace e valide a existência ou o resultado antes de encerrar.'
+              // Do not name "artifact" or "unsupported strategy" here: the agent
+              // echoes the prompt back as thought/message updates, and the
+              // recovery classifier would then diagnose the echo, not the turn.
+              const denialNote = deniedInspectionCommand
+                ? hasShellControl(deniedInspectionCommand)
+                  ? 'O pipe e o redirecionamento não são permitidos nesta política. ' +
+                    'Execute o comando de inspeção diretamente, por exemplo `diff -u <arquivoA> <arquivoB>`; a plataforma limita a saída. ' +
+                    `O comando \`${deniedInspectionCommand}\` não será autorizado nessa forma. `
+                  : `O comando \`${deniedInspectionCommand}\` não está disponível nesta política. Não considere a tarefa concluída por ele. `
+                : ''
+              return `${denialNote}${detail} Não repita a abordagem anterior, que não produziu execução comprovada. ` +
+                'Use somente uma ferramenta nativa disponível do runtime para concluir a ação no workspace e valide a existência ou o resultado antes de encerrar.'
             }
             if (implementationRequested) {
               await recordImplementationState('[ ]', 'Implementação Antigravity pendente de evidência da plataforma.')
             }
             let turn: AntigravityAdapterRunResult | undefined
             let failure: unknown
+            let turnTextObserved = false
+            const toolActivityObserved = (from: number): boolean => activities.slice(from).some(activity =>
+              /tool_call|tool_use/i.test(String(activity.toolName ?? ''))
+                || Boolean(kiroActivityToolCallId(activity.details)),
+            )
             try {
               turn = await runAttempt(participantPrompt)
+              turnTextObserved = Boolean(turn.text.trim())
             } catch (error) {
               failure = error
             }
-            if (deniedActivity()) {
+            const denied = deniedActivity()
+            if (denied && antigravityIsFatalDenial(denied.details)) {
               await persistActivities()
-              const denied = deniedActivity()!
               const reason = String(denied.details ?? 'a permissão foi negada')
               if (implementationRequested) {
                 const message = `Implementação Antigravity aguardando correção: ${reason}.`
@@ -4774,8 +4993,30 @@ export function createWebServer(config: WebConfig): WebServer {
               }
               throw new Error(`A implementação do Antigravity não foi concluída: ${reason}.`)
             }
+            if (denied) {
+              // Auxiliary inspection denied (or a non-dangerous shape the
+              // policy does not allowlist): keep the task open, tell the agent
+              // the strategy is unavailable and let it adapt in the same,
+              // healthy session instead of aborting the implementation.
+              deniedInspectionCommand = (antigravityDeniedCommand(denied.details) ?? 'ferramenta de inspeção').slice(0, 160)
+              await persistActivities()
+              const message = `Ferramenta auxiliar negada (${deniedInspectionCommand}). ` +
+                'A tarefa permanece em progresso; uma estratégia alternativa será solicitada.'
+              const status: StreamEvent = { type: 'status', text: message }
+              emit(status)
+              await appendHistory(status, message)
+              if (implementationRequested) {
+                await recordImplementationState('[~]', message)
+              }
+            }
             let reason = incompleteReason(failure)
-            if (reason) {
+            // A checkpoint lifecycle failure is internal to the runtime: the
+            // session's own checkpoint is broken, so resuming the same session
+            // can only reproduce the crash or return an empty turn. Skip the
+            // in-session recovery and go straight to the discard/fallback path.
+            const checkpointLifecycleFailure = antigravityIsCheckpointReason(reason)
+            const turnIncomplete = Boolean(reason?.startsWith('ACP_TURN_INCOMPLETE'))
+            if (reason && !checkpointLifecycleFailure && !turnIncomplete) {
               recoveryAttempts += 1
               await persistActivities()
               if (implementationRequested) {
@@ -4784,38 +5025,250 @@ export function createWebServer(config: WebConfig): WebServer {
               try {
                 turn = await runAttempt(recoveryPrompt(reason))
                 failure = undefined
+                turnTextObserved = turnTextObserved || Boolean(turn.text.trim())
               } catch (error) {
                 failure = error
               }
-              if (deniedActivity()) {
+              const deniedAfterRecovery = deniedActivity()
+              if (deniedAfterRecovery) {
                 await persistActivities()
-                const denied = deniedActivity()!
-                reason = String(denied.details ?? 'a permissão foi negada')
+                if (antigravityIsFatalDenial(deniedAfterRecovery.details)) {
+                  reason = String(deniedAfterRecovery.details ?? 'a permissão foi negada')
+                } else {
+                  deniedInspectionCommand = (antigravityDeniedCommand(deniedAfterRecovery.details) ?? 'ferramenta de inspeção').slice(0, 160)
+                  reason = undefined
+                }
               } else {
                 reason = incompleteReason(failure)
               }
             }
             await persistActivities()
+            if (turnAbort.signal.aborted) {
+              // The HTTP client is gone (timeout, reload, explicit abort): no
+              // one will observe this session. Terminate the adapter child now
+              // instead of leaving it until the next server close.
+              if (antigravityAdapters.get(adapterKey) === adapter) {
+                antigravityAdapters.delete(adapterKey)
+                antigravityAdapterModels.delete(adapterKey)
+              }
+              await adapter.close().catch(() => undefined)
+              await clearAntigravitySession(
+                translationCache,
+                active.record.conversationId,
+                participantKey,
+              ).catch(() => undefined)
+            }
             if (failure && !reason) throw failure
             if (!turn || reason) {
-              const finalReason = reason ?? 'o turno não produziu um resultado ACP concluído'
-              if (implementationRequested) {
-                const message = `Implementação Antigravity não comprovada: ${finalReason}.`
-                await recordImplementationState('[~]', message)
-                await recordImplementationIncomplete(message)
+              let finalReason = checkpointLifecycleFailure
+                ? ANTIGRAVITY_CHECKPOINT_FAILURE_REASON
+                : reason ?? 'o turno não produziu um resultado ACP concluído'
+              if (deniedInspectionCommand && !checkpointLifecycleFailure && !turnIncomplete) {
+                finalReason = `OPTIONAL_INSPECTION_BLOCKED (${deniedInspectionCommand}): ${finalReason}`
               }
-              throw new Error(
-                implementationRequested
-                  ? `A implementação do Antigravity não foi concluída: ${finalReason}.`
-                  : `A operação do Antigravity não foi concluída: ${finalReason}.`,
-              )
+              const checkpointFailure = checkpointLifecycleFailure
+                || antigravityIsCheckpointReason(finalReason)
+              // A turn that produced no model output at all (only command
+              // announcements, no text, no tool call) leaves the ACP session in
+              // an unreliable state. Resuming the same session replayed the same
+              // empty turn forever; discard it so the next explicit Continue
+              // creates a clean session instead.
+              const emptyRuntimeTurn = implementationRequested && !checkpointFailure && !turnIncomplete
+                && !turnTextObserved && !toolActivityObserved(0)
+              // A client disconnect / turn abort leaves no one to observe the
+              // session: discard the adapter so its child process is always
+              // terminated instead of leaking until the next server close.
+              const turnAborted = turnAbort.signal.aborted
+              // An ACP turn that ended without a response left at least one
+              // tool_call in_progress and the session lifecycle unfinished:
+              // treat the session as suspect and discard it like a checkpoint
+              // failure instead of resuming it.
+              const confirmedEvidence = antigravityConfirmedEvidenceSummary(activities)
+              const runtimeUnusable = checkpointFailure || emptyRuntimeTurn || turnIncomplete || turnAborted
+              if (runtimeUnusable) {
+                // Opt-in diagnostics (ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION=1):
+                // preserve a broken ACP_TURN_INCOMPLETE session for the
+                // resume-recovery spike before the normal cleanup. The session
+                // is never reused or prompted here: it is unlinked from the
+                // conversation immediately and the child is closed by the short
+                // TTL (or shutdown), whichever comes first. With the flag OFF
+                // the behavior below is exactly the pre-capture discard.
+                const captureWanted = turnIncomplete
+                  && antigravityCaptureEnabled(process.env)
+                  && typeof adapter.sessionId === 'string'
+                  && adapter.sessionId !== ''
+                if (antigravityAdapters.get(adapterKey) === adapter) {
+                  antigravityAdapters.delete(adapterKey)
+                  antigravityAdapterModels.delete(adapterKey)
+                }
+                await clearAntigravitySession(
+                  translationCache,
+                  active.record.conversationId,
+                  participantKey,
+                ).catch(() => undefined)
+                if (captureWanted) {
+                  let captureDiagnostic: AntigravityIncompleteCaptureDiagnostic | undefined
+                  try {
+                    const brokenAdapter = adapter
+                    const capture = buildIncompleteCapture({
+                      conversationId: active.record.conversationId ?? null,
+                      attemptId: `attempt-${captureCounter + 1}`,
+                      sessionId: String(adapter.sessionId),
+                      pid: brokenAdapter.childPid ?? null,
+                      childAlive: brokenAdapter.childAlive ?? false,
+                      modelId: spokenModel ?? null,
+                      workspace: config.cwd,
+                      activities,
+                      confirmedEvidence,
+                      stderrTail: brokenAdapter.stderrTail,
+                      ttlMs: antigravityCaptureTtlMs(process.env),
+                      fileHashesAfter: await hashExistingPaths(config.cwd, antigravityRelevantPaths(activities)),
+                    })
+                    captureCounter += 1
+                    const capturePath = await writeIncompleteCapture(antigravityCaptureDir(process.env), capture)
+                    const ttlTimer = setTimeout(() => {
+                      capturedIncompleteSessions.delete(capture.captureId)
+                      void brokenAdapter.close().catch(() => undefined)
+                    }, antigravityCaptureTtlMs(process.env))
+                    ttlTimer.unref?.()
+                    capturedIncompleteSessions.set(capture.captureId, { capture, path: capturePath, adapter, timer: ttlTimer })
+                    const captureStatus: StreamEvent = {
+                      type: 'status',
+                      text: `Sessão incompleta preservada para diagnóstico (captureId=${capture.captureId}, ttlMs=${capture.ttlMs}).`,
+                    }
+                    emit(captureStatus)
+                    await appendHistory(captureStatus, String(captureStatus.text))
+                    if (implementationRequested) {
+                      await recordImplementationState('[~]', String(captureStatus.text))
+                    }
+                    captureDiagnostic = new AntigravityIncompleteCaptureDiagnostic(capture.captureId)
+                  } catch (captureError) {
+                    process.stderr.write(`[Antigravity] captura de sessão incompleta falhou: ${captureError instanceof Error ? captureError.message : 'erro desconhecido'}\n`)
+                    await adapter.close().catch(() => undefined)
+                  }
+                  if (captureDiagnostic) throw captureDiagnostic
+                } else {
+                  await adapter.close().catch(() => undefined)
+                }
+              }
+              const discardNotice = runtimeUnusable
+                ? ' A sessão foi descartada; o próximo Continue abrirá uma sessão nova.'
+                : ''
+              // Recovery chain for a discarded (unusable) runtime: attempt 1
+              // re-runs the SAME model in a brand-new session; attempt 2 falls
+              // back to an alternative model announced by the current
+              // discovery. Each attempt rebuilds context from persisted
+              // platform state plus a compact handoff of already-proven work —
+              // never the broken session. At most two automatic retries, then
+              // the task is explicitly blocked.
+              const retryModels: string[] = []
+              if (runtimeUnusable && !turnAbort.signal.aborted) {
+                if (turnIncomplete && requestedModel) retryModels.push(requestedModel)
+                const fallbackModel = antigravityFallbackModel(requestedModel, antigravityState.models)
+                if (fallbackModel) retryModels.push(fallbackModel)
+              }
+              const dedupedRetryModels = [...new Set(retryModels.filter(id => id && id !== ''))]
+              const handoffPrompt = (previousReason: string): string =>
+                `${participantPrompt}\n\n` +
+                `A tentativa anterior foi interrompida sem resposta do runtime (${previousReason}). ` +
+                'OBJECTIVE: complete a tarefa acima a partir do estado atual do workspace. ' +
+                `COMPLETED_WITH_EVIDENCE: ${confirmedEvidence || 'nenhuma execução comprovada até agora'}. ` +
+                'PENDING: verifique os arquivos atuais antes de agir e complete somente o que falta. ' +
+                'Não repita trabalho já concluído e não considere a tarefa concluída sem validar o resultado.'
+              let lastFallbackReason = finalReason
+              for (const [index, retryModel] of dedupedRetryModels.entries()) {
+                const attemptKind = index === 0 && turnIncomplete
+                  ? 'mesma configuração em sessão nova'
+                  : 'modelo alternativo em sessão nova'
+                const fromModel = index === 0
+                  ? requestedModel
+                  : dedupedRetryModels[index - 1] ?? requestedModel
+                if (implementationRequested) {
+                  const message = `Implementação Antigravity parcial: ${finalReason}. Tentando novamente (${attemptKind}).`
+                  await recordImplementationState('[~]', message)
+                }
+                const status: StreamEvent = {
+                  type: 'status',
+                  text: `O runtime Antigravity falhou em ${spokenModel} (fallbackReason=${turnIncomplete ? 'ACP_TURN_INCOMPLETE' : 'RUNTIME_UNUSABLE'}, fromModel=${fromModel}, toModel=${retryModel}). Tentando novamente em uma sessão nova…`,
+                }
+                emit(status)
+                await appendHistory(status, String(status.text))
+                adapter = createAntigravityAdapter({
+                  cwd: config.cwd,
+                  agentManager: acpAgentManager,
+                  model: retryModel,
+                  permissionMode: requestedPermissionMode === 'auto' ? 'auto' : 'manual',
+                  onPermissionRequest: resolveAntigravityPermission,
+                  onLog: message => process.stderr.write(`[Antigravity] ${message}\n`),
+                })
+                antigravityAdapters.set(adapterKey, adapter)
+                antigravityAdapterModels.set(adapterKey, retryModel)
+                try {
+                  turn = await runAttempt(handoffPrompt(lastFallbackReason))
+                  failure = undefined
+                  turnTextObserved = Boolean(turn.text.trim())
+                  reason = incompleteReason(undefined)
+                } catch (error) {
+                  failure = error
+                  reason = incompleteReason(error)
+                }
+                lastFallbackReason = reason ?? lastFallbackReason
+                if (!reason && turn) break
+                // This attempt left another unusable runtime behind: discard
+                // it before the next attempt (or before giving up).
+                if (antigravityAdapters.get(adapterKey) === adapter) {
+                  antigravityAdapters.delete(adapterKey)
+                  antigravityAdapterModels.delete(adapterKey)
+                }
+                await adapter.close().catch(() => undefined)
+                await clearAntigravitySession(
+                  translationCache,
+                  active.record.conversationId,
+                  participantKey,
+                ).catch(() => undefined)
+                finalReason = checkpointLifecycleFailure
+                  ? ANTIGRAVITY_CHECKPOINT_FAILURE_REASON
+                  : reason ?? finalReason
+              }
+              const retrySucceeded = dedupedRetryModels.length > 0 && turn && !reason
+              if (!retrySucceeded) {
+                if (dedupedRetryModels.length) {
+                  // Every automatic retry failed: stop and surface the real
+                  // cause plus the evidence already preserved. Never retry
+                  // indefinitely and never mark [x] without proof.
+                  const blockedMessage = implementationRequested
+                    ? `BLOCKED_BY_ANTIGRAVITY_RUNTIME: ${finalReason}. Evidências já preservadas: ${confirmedEvidence || 'nenhuma'}.`
+                    : `A operação do Antigravity não foi concluída: ${finalReason}.`
+                  if (implementationRequested) {
+                    await recordImplementationState('[!]', blockedMessage)
+                    await recordImplementationIncomplete(blockedMessage)
+                  }
+                  throw new Error(
+                    implementationRequested
+                      ? `A implementação do Antigravity não foi concluída: ${blockedMessage}`
+                      : `A operação do Antigravity não foi concluída: ${finalReason}.`,
+                  )
+                }
+                const noRetryMessage = `A implementação do Antigravity não foi concluída: ${finalReason}.${discardNotice}`
+                if (implementationRequested) {
+                  await recordImplementationState('[~]', `Implementação Antigravity não comprovada: ${finalReason}.${discardNotice}`)
+                  await recordImplementationIncomplete(`Implementação Antigravity não comprovada: ${finalReason}.${discardNotice}`)
+                }
+                throw new Error(
+                  implementationRequested
+                    ? noRetryMessage
+                    : `A operação do Antigravity não foi concluída: ${finalReason}.${discardNotice}`,
+                )
+              }
             }
             const mutationObserved = activities.some(activity =>
               antigravityActivityExecutionEvidence(String(activity.toolName ?? ''), activity.details, activity.lifecycle, activities)
               && antigravityActivityIsWrite(String(activity.toolName ?? ''), activity.details, activities)
             )
             if (implementationRequested && !mutationObserved) {
-              const finalReason = 'o turno terminou sem evidência de uma alteração observada pela plataforma'
+              const finalReason = deniedInspectionCommand
+                ? `OPTIONAL_INSPECTION_BLOCKED (${deniedInspectionCommand}): o turno terminou sem evidência de uma alteração observada pela plataforma`
+                : 'o turno terminou sem evidência de uma alteração observada pela plataforma'
               const message = `Implementação Antigravity não comprovada: ${finalReason}.`
               await recordImplementationState('[~]', message)
               await recordImplementationIncomplete(message)
@@ -4824,7 +5277,7 @@ export function createWebServer(config: WebConfig): WebServer {
             if (implementationRequested) {
               await recordImplementationState('[x]', 'Implementação Antigravity comprovada por atividade de execução concluída.')
             }
-            const shown = extractConsensus(turn.text).text
+            const shown = extractConsensus(turn!.text).text
             if (shown) {
               const message: StreamEvent = {
                 type: 'message',
@@ -4842,9 +5295,9 @@ export function createWebServer(config: WebConfig): WebServer {
               await appendHistory(message, shown)
             }
             if (runMode === 'chat' && messageOrigin === 'participant') {
-              participantStatus('done', { stopReason: turn.stopReason })
+              participantStatus('done', { stopReason: turn!.stopReason })
             }
-            return turn
+            return turn!
           }
 
           // Opt-in, and only ever true because the composer asked: it runs the
@@ -6221,7 +6674,14 @@ export function createWebServer(config: WebConfig): WebServer {
               abort: { signal: turnAbort.signal },
             }
             const turnResult = await runTurn(turnRequest, turnPorts)
-            if (turnResult.outcome === 'failure') throw new Error(turnResult.message)
+            if (turnResult.outcome === 'failure') {
+              // Opt-in capture diagnostic keeps its typed terminal: the catch
+              // below reports the capture status instead of provider_failure.
+              if (turnResult.diagnosticCapture) {
+                throw new AntigravityIncompleteCaptureDiagnostic(turnResult.diagnosticCapture.captureId)
+              }
+              throw new Error(turnResult.message)
+            }
             if (turnResult.outcome === 'cancelled') {
               throw new Error(turnResult.message ?? 'Turn cancelado.')
             }
@@ -6269,6 +6729,25 @@ export function createWebServer(config: WebConfig): WebServer {
         } catch (error) {
           // The conversation survives: the error becomes a persisted event so it
           // is still there after a reload, sanitised of hosts and credentials.
+          if (error instanceof AntigravityIncompleteCaptureDiagnostic) {
+            // Opt-in capture mode: report the diagnostic terminal instead of a
+            // provider failure. The capture JSON on disk is the real evidence;
+            // the preserved session is closed by its TTL or by shutdown.
+            taskOutcome = 'failure'
+            const diagnostic: StreamEvent = { type: 'status', text: error.message }
+            emit(diagnostic)
+            await appendHistory(diagnostic, error.message).catch(() => undefined)
+            await finalizeTaskTelemetry()
+            emit({
+              type: 'done',
+              sessionId,
+              conversationId: active.record.conversationId,
+              providerId: active.record.activeProviderId,
+              modelId: active.record.activeModelId,
+              permissionMode: activePermissionMode,
+            })
+            return
+          }
           taskOutcome = turnAbort.signal.aborted ? 'cancelled' : 'failure'
           const text = redactSecrets(error instanceof Error ? error.message : String(error))
           if (compactFailedBeyondContextLimit(rawPrompt, text)) {
@@ -6383,6 +6862,11 @@ export function createWebServer(config: WebConfig): WebServer {
       Promise.resolve().then(() => codex.close()).catch(() => undefined),
       ...[...kiroAdapters.values()].map(adapter => adapter.close().catch(() => undefined)),
       ...[...antigravityAdapters.values()].map(adapter => adapter.close().catch(() => undefined)),
+      ...[...capturedIncompleteSessions.values()].map(entry => {
+        clearTimeout(entry.timer)
+        capturedIncompleteSessions.delete(entry.capture.captureId)
+        return entry.adapter.close().catch(() => undefined)
+      }),
       ...[...claudeCodeAdapters.values()].map(adapter => adapter.close().catch(() => undefined)),
       Promise.resolve(translationCache.close?.()).catch(() => undefined),
     ]).then(() => undefined)

@@ -1,0 +1,128 @@
+{
+  "observedAt": "2026-09-04T01:22:40.050Z",
+  "scenario": "Turno real > initial wait: WAIT_EXPIRED_RUNTIME_ACTIVE → PromptResponse end_turn → done",
+  "config": {
+    "initialWaitMs": 20000
+  },
+  "runtime": {
+    "model": "gemini-3.8-flash-medium",
+    "version": "agy_acp_server_20260818_01_RC01"
+  },
+  "waitExpiredActivity": {
+    "type": "activity",
+    "toolName": "Antigravity: wait_expired",
+    "details": "WAIT_EXPIRED_RUNTIME_ACTIVE: o runtime continua executando o mesmo request (ativo ha 20s).",
+    "lifecycle": "started",
+    "speakerRuntime": "antigravity"
+  },
+  "fsTimeline": [
+    {
+      "at": "2026-09-04T01:25:19.442Z",
+      "changed": [
+        "alpha.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:25:24.444Z",
+      "changed": [
+        "beta.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:25:34.450Z",
+      "changed": [
+        "gamma.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:25:39.450Z",
+      "changed": [
+        "delta.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:25:49.460Z",
+      "changed": [
+        "epsilon.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:26:04.470Z",
+      "changed": [
+        "beta.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:26:09.471Z",
+      "changed": [
+        "diff_alpha_beta.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:26:29.477Z",
+      "changed": [
+        "gamma.txt"
+      ]
+    },
+    {
+      "at": "2026-09-04T01:26:34.479Z",
+      "changed": [
+        "final.txt"
+      ]
+    }
+  ],
+  "fallbackStatuses": [],
+  "turnIncompleteMessages": [],
+  "completion": {
+    "wallMs": 235092,
+    "finalState": "[x]"
+  },
+  "gate": "GO",
+  "assertions": [
+    {
+      "label": "modelo Antigravity real disponível",
+      "passed": true
+    },
+    {
+      "label": "entrou em WAIT_EXPIRED_RUNTIME_ACTIVE (atividade wait_expired observada)",
+      "passed": true
+    },
+    {
+      "label": "mutações de arquivos continuaram durante o turno longo",
+      "passed": true
+    },
+    {
+      "label": "turno excedeu o initial wait (wallMs=235092 > 20000)",
+      "passed": true
+    },
+    {
+      "label": "nenhum provider_failure",
+      "passed": true
+    },
+    {
+      "label": "nenhuma classificação ACP_TURN_INCOMPLETE",
+      "passed": true
+    },
+    {
+      "label": "nenhum retry/fallback de modelo",
+      "passed": true
+    },
+    {
+      "label": "[x] somente com evidência no fim do turno",
+      "passed": true
+    },
+    {
+      "label": "turno terminou com done (PromptResponse com stopReason)",
+      "passed": true
+    },
+    {
+      "label": "final.txt criado com o conteúdo esperado",
+      "passed": true
+    },
+    {
+      "label": "zero processos agy_acp_server restantes",
+      "passed": true
+    }
+  ],
+  "orphanProcessLines": []
+}

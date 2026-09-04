@@ -1,0 +1,456 @@
+{
+  "generatedAt": "2026-09-03T23:14:17.468Z",
+  "cwd": "/tmp/wait-expired-ws",
+  "clientTimeoutMs": 20000,
+  "observeWindowMs": 130000,
+  "pid": 359491,
+  "requestStartedAtMs": 2744,
+  "requestExpiredAtMs": 22759,
+  "t0DelayMs": 22759,
+  "lateEvents": [
+    {
+      "atMs": 24216,
+      "delayAfterT0Ms": 1458,
+      "updateType": "tool_call",
+      "toolCallId": "5e21ad64dc3c47a39f15c5352478bbba",
+      "status": "pending"
+    },
+    {
+      "atMs": 24218,
+      "delayAfterT0Ms": 1460,
+      "updateType": "tool_call",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:4",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 24222,
+      "delayAfterT0Ms": 1464,
+      "updateType": "tool_call_update",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:4",
+      "status": "completed"
+    },
+    {
+      "atMs": 34149,
+      "delayAfterT0Ms": 11391,
+      "updateType": "tool_call",
+      "toolCallId": "a51e54dc9ef24e7eab54e10e288147c5",
+      "status": "pending"
+    },
+    {
+      "atMs": 34151,
+      "delayAfterT0Ms": 11393,
+      "updateType": "tool_call",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:5",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 34156,
+      "delayAfterT0Ms": 11397,
+      "updateType": "tool_call_update",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:5",
+      "status": "completed"
+    },
+    {
+      "atMs": 42244,
+      "delayAfterT0Ms": 19486,
+      "updateType": "tool_call",
+      "toolCallId": "7591513822c34eb3961468aeec5d082c",
+      "status": "pending"
+    },
+    {
+      "atMs": 42247,
+      "delayAfterT0Ms": 19488,
+      "updateType": "tool_call",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:6",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 42251,
+      "delayAfterT0Ms": 19493,
+      "updateType": "tool_call_update",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:6",
+      "status": "completed"
+    },
+    {
+      "atMs": 43480,
+      "delayAfterT0Ms": 20722,
+      "updateType": "tool_call",
+      "toolCallId": "call_1237006",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 44812,
+      "delayAfterT0Ms": 22054,
+      "updateType": "tool_call",
+      "toolCallId": "call_902936",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 46335,
+      "delayAfterT0Ms": 23576,
+      "updateType": "tool_call",
+      "toolCallId": "call_859272",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 47764,
+      "delayAfterT0Ms": 25005,
+      "updateType": "tool_call",
+      "toolCallId": "call_661010",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 48878,
+      "delayAfterT0Ms": 26120,
+      "updateType": "tool_call",
+      "toolCallId": "call_668498",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 51232,
+      "delayAfterT0Ms": 28473,
+      "updateType": "tool_call",
+      "toolCallId": "df109b0d28364f71a4f21d5511c5dfb1",
+      "status": "pending"
+    },
+    {
+      "atMs": 51234,
+      "delayAfterT0Ms": 28475,
+      "updateType": "tool_call_update",
+      "toolCallId": "df109b0d28364f71a4f21d5511c5dfb1",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 51240,
+      "delayAfterT0Ms": 28482,
+      "updateType": "tool_call_update",
+      "toolCallId": "df109b0d28364f71a4f21d5511c5dfb1",
+      "status": "completed"
+    },
+    {
+      "atMs": 59158,
+      "delayAfterT0Ms": 36400,
+      "updateType": "tool_call",
+      "toolCallId": "bcea87703c8a4ac19e0cce9a325eea75",
+      "status": "pending"
+    },
+    {
+      "atMs": 59160,
+      "delayAfterT0Ms": 36401,
+      "updateType": "tool_call",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:8",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 59165,
+      "delayAfterT0Ms": 36407,
+      "updateType": "tool_call_update",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:8",
+      "status": "completed"
+    },
+    {
+      "atMs": 61148,
+      "delayAfterT0Ms": 38390,
+      "updateType": "tool_call",
+      "toolCallId": "call_574799",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 62654,
+      "delayAfterT0Ms": 39895,
+      "updateType": "tool_call",
+      "toolCallId": "call_710169",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 64151,
+      "delayAfterT0Ms": 41393,
+      "updateType": "tool_call",
+      "toolCallId": "call_797579",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 65964,
+      "delayAfterT0Ms": 43205,
+      "updateType": "tool_call",
+      "toolCallId": "call_792756",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 67458,
+      "delayAfterT0Ms": 44700,
+      "updateType": "tool_call",
+      "toolCallId": "call_623923",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 73198,
+      "delayAfterT0Ms": 50440,
+      "updateType": "tool_call",
+      "toolCallId": "ff0647f68d1f416ea442e9edb8d66da8",
+      "status": "pending"
+    },
+    {
+      "atMs": 73201,
+      "delayAfterT0Ms": 50442,
+      "updateType": "tool_call",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:9",
+      "status": "in_progress"
+    },
+    {
+      "atMs": 73206,
+      "delayAfterT0Ms": 50447,
+      "updateType": "tool_call_update",
+      "toolCallId": "d31d6dff-91a4-4acc-92e9-05e42cb8bcc1:9",
+      "status": "completed"
+    },
+    {
+      "atMs": 75285,
+      "delayAfterT0Ms": 52526,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75341,
+      "delayAfterT0Ms": 52582,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75435,
+      "delayAfterT0Ms": 52677,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75466,
+      "delayAfterT0Ms": 52707,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75513,
+      "delayAfterT0Ms": 52755,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75579,
+      "delayAfterT0Ms": 52821,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75685,
+      "delayAfterT0Ms": 52927,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75739,
+      "delayAfterT0Ms": 52980,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75859,
+      "delayAfterT0Ms": 53101,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75882,
+      "delayAfterT0Ms": 53123,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 75951,
+      "delayAfterT0Ms": 53193,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 76037,
+      "delayAfterT0Ms": 53279,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 76106,
+      "delayAfterT0Ms": 53347,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 76188,
+      "delayAfterT0Ms": 53430,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 76218,
+      "delayAfterT0Ms": 53459,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 76235,
+      "delayAfterT0Ms": 53476,
+      "updateType": "agent_message_chunk"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53558,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_1237006",
+      "status": "completed"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_574799",
+      "status": "completed"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_623923",
+      "status": "completed"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_661010",
+      "status": "completed"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_668498",
+      "status": "completed"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_710169",
+      "status": "completed"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_792756",
+      "status": "completed"
+    },
+    {
+      "atMs": 76317,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_797579",
+      "status": "completed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_859272",
+      "status": "completed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "call_902936",
+      "status": "completed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "1325f977f0b149678831e23d308b713b",
+      "status": "failed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "8ae9b28fdaf34318a089b0a958a80081",
+      "status": "failed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "5e21ad64dc3c47a39f15c5352478bbba",
+      "status": "failed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53559,
+      "updateType": "tool_call_update",
+      "toolCallId": "a51e54dc9ef24e7eab54e10e288147c5",
+      "status": "failed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53560,
+      "updateType": "tool_call_update",
+      "toolCallId": "7591513822c34eb3961468aeec5d082c",
+      "status": "failed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53560,
+      "updateType": "tool_call_update",
+      "toolCallId": "bcea87703c8a4ac19e0cce9a325eea75",
+      "status": "failed"
+    },
+    {
+      "atMs": 76318,
+      "delayAfterT0Ms": 53560,
+      "updateType": "tool_call_update",
+      "toolCallId": "ff0647f68d1f416ea442e9edb8d66da8",
+      "status": "failed"
+    }
+  ],
+  "lateResponses": [
+    {
+      "delayAfterT0Ms": 53560,
+      "id": 4,
+      "stopReason": "end_turn"
+    }
+  ],
+  "fsSamples": [
+    {
+      "atMs": 32768,
+      "delayAfterT0Ms": 10000,
+      "changed": [
+        "gamma.txt"
+      ]
+    },
+    {
+      "atMs": 52767,
+      "delayAfterT0Ms": 30000,
+      "changed": [
+        "delta.txt",
+        "epsilon.txt",
+        "gamma.txt"
+      ]
+    },
+    {
+      "atMs": 82792,
+      "delayAfterT0Ms": 60000,
+      "changed": [
+        "beta.txt",
+        "delta.txt",
+        "epsilon.txt",
+        "gamma.txt"
+      ]
+    },
+    {
+      "atMs": 142859,
+      "delayAfterT0Ms": 120000,
+      "changed": [
+        "beta.txt",
+        "delta.txt",
+        "epsilon.txt",
+        "gamma.txt"
+      ]
+    }
+  ],
+  "classification": "LATE_PROMPT_RESPONSE",
+  "mutationAfterT0": true,
+  "childAliveAtEnd": true,
+  "unmatchedDiagnostics": 1
+}

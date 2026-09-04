@@ -1,0 +1,60 @@
+{
+  "observedAt": "2026-09-03",
+  "scenario": "ACP_TURN_INCOMPLETE: resiliência real — recovery sem repetir trabalho e sem conclusão falsa",
+  "runtime": {
+    "agent": "Antigravity ACP",
+    "authentication": "oauth-personal",
+    "version": null,
+    "model": "gemini-3.8-flash-medium"
+  },
+  "discovery": [
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.8-flash-low",
+    "gemini-3.7-flash-high",
+    "gemini-3.7-flash-medium",
+    "gemini-3.7-flash-low",
+    "gemini-3.6-flash-high",
+    "gemini-3.6-flash-medium",
+    "gemini-3.6-flash-low",
+    "gemini-pro-agent",
+    "gemini-3.1-pro-low"
+  ],
+  "wcExecutions": [],
+  "denials": [],
+  "completion": null,
+  "gate": "GO — resiliência de turno incompleto provada no caminho real de produção",
+  "assertions": [
+    {
+      "label": "turno encerrou com done (sem resposta ACP órfã)",
+      "passed": true
+    },
+    {
+      "label": "pronto.txt criado pela execução real",
+      "passed": true
+    },
+    {
+      "label": "[x] somente com evidência real",
+      "passed": true
+    },
+    {
+      "label": "sem falhas além de ACP_TURN_INCOMPLETE recuperado",
+      "passed": true
+    }
+  ],
+  "outcome": {
+    "turnIncompleteObserved": false,
+    "handoffObserved": false,
+    "statuses": [
+      "Antigravity está processando…"
+    ],
+    "implementationStates": [
+      "[ ]",
+      "[x]"
+    ],
+    "finalImplementationState": "[x]",
+    "prontoContent": "RESILIENCE_E2E_OK",
+    "done": true,
+    "failures": []
+  }
+}

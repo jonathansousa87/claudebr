@@ -724,3 +724,81 @@ O runner chama apenas o `methodId` anunciado em `authMethods`, não lê tokens e
 não executa `dangerously-skip-permissions`. O relatório deve ser revisado para
 remover qualquer dado específico do ambiente antes de ser anexado a uma decisão
 de integração.
+
+## Resume recovery (2026-09-02)
+
+`resume-recovery.ts` testa, no runtime oficial real, se `session/list` +
+`session/resume` recuperam uma sessão após `ACP_TURN_INCOMPLETE` — antes de
+descartar processo/sessão. Uso:
+
+```bash
+npx tsc -p spikes/antigravity-acp/tsconfig.json
+node spikes/antigravity-acp/.dist/resume-recovery.js \
+  --command ~/.local/share/claudebr/agents/antigravity-acp/1.0.0/linux-x86_64/agy_acp_server.par \
+  --args '--uid=' --cwd /tmp/antigravity-resume-recovery \
+  --max-attempts 2 --report-path docs/antigravity-resume-recovery-real-e2e.json
+```
+
+Fases: capabilities → baseline (restart→list→resume→prompt) → load × resume →
+tentativas reais (`ANTIGRAVITY_RESUME_MAX_ATTEMPTS`) → recovery mesmo-processo e
+processo-novo → integridade por hash → gate. Gates: `GO_RESUME_FIRST`,
+`GO_RESUME_ONLY_FOR_HEALTHY_RESTART`, `NO_GO`, `INCONCLUSIVE` (exit 2). O harness
+determinístico usa `FAKE_ACP_SCENARIO=hang-prompt` do fake-agent (prompt emite
+`tool_call in_progress` e nunca responde). Relatório:
+`reports/resume-recovery.md`; evidência real:
+`docs/antigravity-resume-recovery-real-e2e-20260902.json`.
+
+## Captura de `ACP_TURN_INCOMPLETE` e teste de resume (fluxo operacional)
+
+A captura é **opt-in** e não muda o comportamento de produção quando desligada.
+Com a flag ativa, uma sessão que sofreu `ACP_TURN_INCOMPLETE` é preservada por
+um TTL curto (padrão 5 min) com um JSON de evidência em
+`docs/antigravity-incomplete-captures/`, sem novo prompt, sem recovery e sem
+`provider_failure` — o turno termina com o estado
+`ANTIGRAVITY_INCOMPLETE_CAPTURED captureId=...`.
+
+### 1. Ativar a captura e iniciar a plataforma
+
+Fish (sem `export`):
+
+```fish
+set -x ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION 1
+set -x ANTIGRAVITY_CAPTURE_TTL_MS 300000      # opcional; padrão 300000
+set -x ANTIGRAVITY_CAPTURE_DIR docs/antigravity-incomplete-captures  # opcional
+npm run dev
+```
+
+Para desativar: `set -e ANTIGRAVITY_CAPTURE_INCOMPLETE_SESSION`.
+
+### 2. Reproduzir o `ACP_TURN_INCOMPLETE`
+
+Use o Chat/Automático normalmente; quando a falha intermitente ocorrer, a
+plataforma preserva a sessão e grava a captura. Confira:
+
+```fish
+npm run antigravity:capture:list
+```
+
+### 3. Testar a sessão quebrada antes do TTL expirar
+
+```fish
+npm run antigravity:capture:test -- <captureId> --report-path docs/antigravity-capture-test.json
+```
+
+O comando chama o spike (`spikes/antigravity-acp/.dist/resume-recovery.js
+--capture <arquivo>`), que valida capabilities, roda `session/list` →
+`session/resume` → prompt de revalidação e classifica:
+
+- `RESUME_RECOVERED` → candidato a `GO_RESUME_FIRST`
+- `RESUME_SESSION_NOT_FOUND` / `RESUME_REPRODUCED_INCOMPLETE` / repetição de
+  operações → `NO_GO`
+- sem ocorrência real → permanece `INCONCLUSIVE`
+
+Compile o spike antes do primeiro uso: `npx tsc -p spikes/antigravity-acp/tsconfig.json`.
+
+### 4. Segurança
+
+- A captura é whitelist-only: nunca contém prompt completo, credenciais ou tokens.
+- TTL (padrão 5 min) e o shutdown do servidor sempre encerram o processo
+  preservado — cada adapter mata somente o PID que criou; zero `pkill -f`.
+- Com a flag OFF, o fluxo de produção é exatamente o de antes (descarte + recovery).

@@ -36,7 +36,7 @@ export type RpcResponse = {
 export type RpcMessage = RpcRequest | RpcNotification | RpcResponse
 
 export type AcpDiagnostic = {
-  kind: 'invalid-json' | 'invalid-message' | 'unmatched-response' | 'process-error' | 'permission-denied'
+  kind: 'invalid-json' | 'invalid-message' | 'unmatched-response' | 'process-error' | 'permission-denied' | 'late-prompt-response' | 'prompt-wait-expired'
   message: string
   code?: number
 }
@@ -101,10 +101,43 @@ export type PromptResult = {
   response: JsonObject
 }
 
+export type PromptLifecycleOptions = {
+  /** Initial wait before declaring WAIT_EXPIRED_RUNTIME_ACTIVE (old behavior: reject here). */
+  initialWaitMs: number
+  /** Inactivity budget: prompt fails only after this much time with NO update and NO response. */
+  inactivityTimeoutMs: number
+  /** After session/cancel, how long to keep waiting for the mandated cancelled response. */
+  cancelGraceMs: number
+  /** Hard ceiling for the whole turn, independent of activity. */
+  maxTotalMs: number
+  /** Invoked once when the initial wait expires and the runtime is still alive. */
+  onWaitExpired?: (info: { afterMs: number }) => void
+}
+
 export type PromptOptions = {
   field?: 'prompt' | 'content'
   timeoutMs?: number
   onUpdate?: (update: NormalizedSessionUpdate) => void
+  lifecycle?: PromptLifecycleOptions
+}
+
+/**
+ * Lifecycle of a long-running session/prompt, based on real production evidence
+ * (CLIENT_WAIT_EXPIRED_WITH_ACTIVE_RUNTIME): a runtime can legitimately keep
+ * working and answer AFTER the initial wait threshold, so a local wait timeout
+ * must not end the turn.
+ */
+export type PromptLifecycleState = 'ACTIVE' | 'WAIT_EXPIRED_RUNTIME_ACTIVE' | 'CANCELLING'
+
+type PromptHold = {
+  sessionId: string
+  state: PromptLifecycleState
+  startedAt: number
+  options: PromptLifecycleOptions
+  timer: ReturnType<typeof setTimeout>
+  ceilingTimer: ReturnType<typeof setTimeout>
+  lastActivityAt: number
+  key: string
 }
 
 export type AcpSessionUpdateEvent = {
@@ -241,6 +274,7 @@ type PendingRequest = {
   timer: ReturnType<typeof setTimeout>
   resolve: (result: unknown) => void
   reject: (reason: unknown) => void
+  hold?: PromptHold
 }
 
 type PendingServerRequest = {
@@ -427,6 +461,33 @@ class AsyncQueue<T> implements AsyncIterable<T>, AsyncIterator<T> {
 }
 
 /**
+ * Registry of live ACP child processes. The graceful paths (adapter close,
+ * server close, SIGINT/SIGTERM) already escalate stdin → SIGTERM → SIGKILL;
+ * this registry is the safety net for abrupt parent exits (`uncaughtException`
+ * handler calling process.exit, forced shutdown) where nothing awaits the
+ * close promises. Node `exit` handlers run synchronously, so a direct SIGKILL
+ * here is the only reliable escalation.
+ */
+const liveAcpChildren = new Set<ChildProcessWithoutNullStreams>()
+let exitHookInstalled = false
+
+function ensureAcpChildExitHook(): void {
+  if (exitHookInstalled) return
+  exitHookInstalled = true
+  process.on('exit', () => {
+    for (const child of liveAcpChildren) {
+      try { child.kill('SIGKILL') } catch { /* child already gone */ }
+    }
+    liveAcpChildren.clear()
+  })
+}
+
+/** Number of ACP child processes believed to be alive. Used by regressions. */
+export function activeAcpChildCount(): number {
+  return liveAcpChildren.size
+}
+
+/**
  * Shared ACP v1 transport. Runtime adapters supply the executable, initialize
  * identity and runtime-specific policy; this class owns only JSON-RPC,
  * sessions, streaming, cancellation and defensive EOF shutdown.
@@ -447,6 +508,7 @@ export class AcpClient {
   private closeResult: ShutdownResult | undefined
   private closingPromise: Promise<ShutdownResult> | undefined
   private activePrompt: PromptCapture | undefined
+  private activePromptHold: PromptHold | undefined
   private closed = false
   private initialized = false
   private shutdownStartedAt: number | undefined
@@ -481,6 +543,18 @@ export class AcpClient {
     return { ...this._metrics, turns: this._metrics.turns.map(turn => ({ ...turn })) }
   }
 
+  /** PID of the spawned ACP child, when one exists. Used for diagnostics. */
+  get childPid(): number | null {
+    return this.child?.pid ?? null
+  }
+
+  /** True while the child process has not exited and the client is open. */
+  get childAlive(): boolean {
+    const child = this.child
+    if (!child || this.closed) return false
+    return child.exitCode === null && child.signalCode === null
+  }
+
   get diagnostics(): readonly AcpDiagnostic[] {
     return [...this._diagnostics]
   }
@@ -511,6 +585,8 @@ export class AcpClient {
     }
 
     this.child = child
+    ensureAcpChildExitHook()
+    liveAcpChildren.add(child)
     this.closed = false
     this.initialized = false
     this.closeResult = undefined
@@ -530,7 +606,10 @@ export class AcpClient {
       this.recordDiagnostic('process-error', 'ACP child process emitted an error')
       this.rejectPending(this.transportError('closed', error instanceof Error ? error.message : 'ACP child process error'))
     })
-    child.on('close', (code, signal) => this.markClosed(code, signal))
+    child.on('close', (code, signal) => {
+      liveAcpChildren.delete(child)
+      this.markClosed(code, signal)
+    })
   }
 
   async initialize(): Promise<InitializeResult> {
@@ -677,12 +756,16 @@ export class AcpClient {
       })
       let field = requestedField
       let response: JsonObject
+      const lifecycle = options.lifecycle
+      const holdOptions = lifecycle
+        ? { ...lifecycle, sessionId, ...(options.timeoutMs ? { initialWaitMs: Math.max(options.timeoutMs, 1) } : {}) }
+        : undefined
       try {
-        response = asJsonObject(await this.request<JsonValue>('session/prompt', params(field), options.timeoutMs), 'session/prompt')
+        response = asJsonObject(await this.request<JsonValue>('session/prompt', params(field), options.timeoutMs, holdOptions), 'session/prompt')
       } catch (error) {
         if (requestedField !== 'prompt' || !(error instanceof AcpRpcError) || error.code !== -32602) throw error
         field = 'content'
-        response = asJsonObject(await this.request<JsonValue>('session/prompt', params(field), options.timeoutMs), 'session/prompt')
+        response = asJsonObject(await this.request<JsonValue>('session/prompt', params(field), options.timeoutMs, holdOptions), 'session/prompt')
       }
       const stopReason = response.stopReason
       if (typeof stopReason !== 'string') throw this.protocolError('session/prompt response did not contain stopReason')
@@ -751,28 +834,115 @@ export class AcpClient {
     }
   }
 
-  request<T extends JsonValue = JsonValue>(method: string, params?: JsonValue, timeoutMs = this.options.requestTimeoutMs): Promise<T> {
+  request<T extends JsonValue = JsonValue>(
+    method: string,
+    params?: JsonValue,
+    timeoutMs = this.options.requestTimeoutMs,
+    holdOptions?: PromptLifecycleOptions & { sessionId?: string },
+  ): Promise<T> {
     if (!this.child || this.closed) return Promise.reject(this.transportError('closed', 'ACP child process is not running'))
     const id: RpcId = this.nextRequestId++
     const request: RpcRequest = { jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) }
     const key = rpcIdKey(id)
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const settleAsExpired = (reason: string): void => {
+        const hold = entry.hold
+        if (hold) {
+          clearTimeout(hold.timer)
+          clearTimeout(hold.ceilingTimer)
+          if (this.activePromptHold === hold) this.activePromptHold = undefined
+        }
         this.pending.delete(key)
         this.retireRequestId(key)
-        reject(this.transportError('timeout', `ACP request timed out: ${method}`))
-      }, timeoutMs)
-      timer.unref?.()
-      this.pending.set(key, { method, timer, resolve: value => resolve(value as T), reject })
+        reject(this.transportError('timeout', reason))
+      }
+      const holdInitialWaitMs = holdOptions ? holdOptions.initialWaitMs : timeoutMs
+      const timer = setTimeout(() => {
+        const hold = entry.hold
+        if (!hold) {
+          settleAsExpired(`ACP request timed out: ${method}`)
+          return
+        }
+        // Real production evidence (docs/antigravity-wait-expired-probe.json):
+        // the runtime keeps working and answers with the SAME requestId after
+        // the initial wait, so the turn does NOT fail here.
+        if (!this.childAlive) {
+          settleAsExpired(`ACP request timed out while the runtime process is not alive: ${method}`)
+          return
+        }
+        hold.state = 'WAIT_EXPIRED_RUNTIME_ACTIVE'
+        hold.lastActivityAt = performance.now()
+        hold.options.onWaitExpired?.({ afterMs: Math.round(performance.now() - hold.startedAt) })
+        this.recordDiagnostic('prompt-wait-expired', `WAIT_EXPIRED_RUNTIME_ACTIVE afterMs=${Math.round(performance.now() - hold.startedAt)}`)
+        hold.timer = setTimeout(() => {
+          void this.expirePromptHoldByInactivity(hold)
+        }, hold.options.inactivityTimeoutMs)
+        hold.timer.unref?.()
+      }, holdInitialWaitMs)
+      const hold: PromptHold | undefined = holdOptions
+        ? {
+            sessionId: holdOptions.sessionId ?? '',
+            state: 'ACTIVE',
+            startedAt: performance.now(),
+            options: holdOptions,
+            timer,
+            ceilingTimer: setTimeout(() => {
+              void this.expirePromptHoldByInactivity(entry.hold!, 'max-total')
+            }, holdOptions.maxTotalMs),
+            lastActivityAt: performance.now(),
+            key,
+          }
+        : undefined
+      const entry: PendingRequest = { method, timer, resolve: value => resolve(value as T), reject, ...(hold ? { hold } : {}) }
+      if (hold) {
+        hold.ceilingTimer.unref?.()
+        this.activePromptHold = hold
+      }
+      this.pending.set(key, entry)
       try {
         this.sendWire(request)
       } catch (error) {
+        if (hold) {
+          clearTimeout(hold.timer)
+          clearTimeout(hold.ceilingTimer)
+          if (this.activePromptHold === hold) this.activePromptHold = undefined
+        }
         clearTimeout(timer)
         this.pending.delete(key)
         this.retireRequestId(key)
         reject(error)
       }
     })
+  }
+
+  private async expirePromptHoldByInactivity(hold: PromptHold, cause: 'inactivity' | 'max-total' = 'inactivity'): Promise<void> {
+    if (this.activePromptHold !== hold || hold.state === 'CANCELLING') return
+    hold.state = 'CANCELLING'
+    // ACP requires the original session/prompt to end with stopReason=cancelled
+    // after session/cancel: keep the pending request correlated during grace.
+    this.recordDiagnostic('prompt-wait-expired', 'CANCELLING cause=' + cause)
+    this.cancel(hold.sessionId)
+    hold.timer = setTimeout(() => {
+      const entry = this.pending.get(hold.key)
+      if (this.activePromptHold === hold) this.activePromptHold = undefined
+      clearTimeout(hold.ceilingTimer)
+      this.pending.delete(hold.key)
+      this.retireRequestId(hold.key)
+      entry?.reject(this.transportError('timeout', 'ACP_TURN_INCOMPLETE (ACP_INACTIVITY_' + (cause === 'max-total' ? 'MAX_TOTAL' : 'CANCEL_GRACE') + '_EXCEEDED): nenhuma PromptResponse apos inatividade e cancel'))
+    }, hold.options.cancelGraceMs)
+    hold.timer.unref?.()
+  }
+
+  /** Every real session/update for the active prompt renews the inactivity budget. */
+  private extendPromptLiveness(sessionId: string): void {
+    const hold = this.activePromptHold
+    if (!hold || hold.sessionId !== sessionId || hold.state !== 'WAIT_EXPIRED_RUNTIME_ACTIVE') return
+    hold.lastActivityAt = performance.now()
+    clearTimeout(hold.timer)
+    hold.timer = setTimeout(() => {
+      void this.expirePromptHoldByInactivity(hold)
+    }, hold.options.inactivityTimeoutMs)
+    hold.timer.unref?.()
   }
 
   sendNotification(method: string, params?: JsonValue): void {
@@ -922,6 +1092,16 @@ export class AcpClient {
     }
     this.pending.delete(key)
     clearTimeout(pending.timer)
+    const hold = pending.hold
+    if (hold) {
+      clearTimeout(hold.timer)
+      clearTimeout(hold.ceilingTimer)
+      if (this.activePromptHold === hold) this.activePromptHold = undefined
+      if (hold.state !== 'ACTIVE') {
+        const stopReason = isRecord(message.result) && typeof message.result.stopReason === 'string' ? message.result.stopReason : 'unknown'
+        this.recordDiagnostic('late-prompt-response', 'LATE_PROMPT_RESPONSE delayMs=' + Math.round(performance.now() - hold.startedAt) + ' stopReason=' + stopReason)
+      }
+    }
     // Some ACP runtimes can flush a duplicate/late response after the
     // request was already settled (notably around prompt fallback). Keep a
     // bounded tombstone so that this transport does not turn that race into
@@ -942,6 +1122,7 @@ export class AcpClient {
     this.safeInvoke(this.options.onNotification, message)
     const update = normalizeSessionUpdate(message)
     if (!update || !this.activePrompt || update.sessionId !== this.activePrompt.sessionId) return
+    this.extendPromptLiveness(update.sessionId)
     this.activePrompt.updates.push(update)
     this.activePrompt.onUpdate?.(update)
     if (update.usage) {

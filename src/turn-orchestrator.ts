@@ -1,4 +1,5 @@
 import type { PermissionMode, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { AntigravityIncompleteCaptureDiagnostic } from './antigravity-capture.js'
 import type {
   CodexAttachment,
   CodexImplementationPolicy,
@@ -337,6 +338,8 @@ export type TurnFailure = {
   message: string
   providerId?: ProviderId
   modelId?: string
+  /** Set only for the opt-in ACP_TURN_INCOMPLETE capture diagnostic. */
+  diagnosticCapture?: { captureId: string }
 }
 
 export type TurnCancellation = {
@@ -751,6 +754,18 @@ export async function runTurn(request: TurnRequest, ports: TurnPorts): Promise<T
   } catch (error) {
     if (ports.abort.signal.aborted) {
       return { outcome: 'cancelled', conversationId, mode: request.mode, message: errorMessage(error) }
+    }
+    if (error instanceof AntigravityIncompleteCaptureDiagnostic) {
+      // Opt-in capture mode: the broken session was preserved on purpose. The
+      // result is a failure outcome flagged as diagnostic so the transport
+      // never reports a provider failure for an intentional capture.
+      return {
+        outcome: 'failure',
+        conversationId,
+        mode: request.mode,
+        message: errorMessage(error),
+        diagnosticCapture: { captureId: error.captureId },
+      }
     }
     return { outcome: 'failure', conversationId, mode: request.mode, message: errorMessage(error) }
   }

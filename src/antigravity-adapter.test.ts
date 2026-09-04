@@ -46,6 +46,8 @@ type FakeScenario = 'normal' | 'permission' | 'permission-inside' | 'terminal' |
 class FakeAntigravityClient implements AntigravityAdapterClient {
   readonly calls: Trace['wire'] = []
   readonly permissionReplies: JsonValue[] = []
+  readonly childPid: number | null = null
+  readonly childAlive = false
   private readonly onServerRequest: AcpClientOptions['onServerRequest'] | undefined
   private readonly scenario: FakeScenario
   private readonly cwd: string
@@ -388,7 +390,6 @@ describe('AntigravityAdapter', { concurrency: 1 }, () => {
       'authenticate',
       'session/new',
       'session/prompt',
-      'session/resume',
       'session/prompt',
       'close',
     ])
@@ -425,7 +426,7 @@ describe('AntigravityAdapter', { concurrency: 1 }, () => {
     assert.deepEqual(trace.args, ['--uid='])
   })
 
-  test('retoma a mesma sessão antes do segundo prompt', { concurrency: false }, async () => {
+  test('reutiliza a mesma sessão sem recarregar o ciclo antes do segundo prompt', { concurrency: false }, async () => {
     const trace: Trace = { wire: [] }
     const adapter = makeAdapter(trace)
     try {
@@ -441,7 +442,6 @@ describe('AntigravityAdapter', { concurrency: 1 }, () => {
       'authenticate',
       'session/new',
       'session/prompt',
-      'session/resume',
       'session/prompt',
       'close',
     ])
@@ -453,6 +453,8 @@ describe('AntigravityAdapter', { concurrency: 1 }, () => {
     try {
       const result = await adapter.run({ prompt: 'retomada' })
       assert.equal(result.sessionId, 'persisted-session')
+      const followUp = await adapter.run({ prompt: 'continuação' })
+      assert.equal(followUp.sessionId, 'persisted-session')
     } finally {
       await adapter.close()
     }
@@ -461,6 +463,7 @@ describe('AntigravityAdapter', { concurrency: 1 }, () => {
       'initialize',
       'authenticate',
       'session/load',
+      'session/prompt',
       'session/prompt',
       'close',
     ])

@@ -7,6 +7,7 @@ import { PassThrough } from 'node:stream'
 
 import {
   AcpClient,
+  activeAcpChildCount,
   type AcpClientOptions,
   type RpcMessage,
   type RpcResponse,
@@ -258,4 +259,168 @@ describe('ACP client compartilhado', () => {
       await client.close()
     }
   })
+
+  test('rastreia o filho no registro e o remove quando o processo fecha', async () => {
+    const trace: Trace = { wire: [] }
+    const baseline = activeAcpChildCount()
+    const client = makeClient(trace)
+    await client.initialize()
+    assert.equal(activeAcpChildCount(), baseline + 1, 'o filho recém-spawnado deve estar registrado')
+    await client.close()
+    assert.equal(activeAcpChildCount(), baseline, 'o fechamento deve remover o filho do registro')
+  })
+
+  test('process.exit do pai encerra o filho ACP via hook de saída', async () => {
+    // Processo pai descartável: cria o client, inicializa e sai com
+    // process.exit sem fechar o client. O hook `process.on('exit')` do
+    // acp-client deve SIGKILLar o filho — zero sobreviventes.
+    const clientScript = `
+      import { AcpClient } from ${JSON.stringify(agentManagerAwareClientUrl())};
+      const client = new AcpClient({
+        command: process.execPath,
+        args: [${JSON.stringify(fakeAgentPath)}],
+        requestTimeoutMs: 2000,
+        shutdownTimeoutMs: 250,
+        killTimeoutMs: 250,
+      });
+      await client.initialize();
+      process.exit(0);
+    `
+    const { writeFileSync, mkdtempSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'acp-exit-hook-'))
+    const scriptPath = join(dir, 'parent.mjs')
+    writeFileSync(scriptPath, clientScript)
+    const result = await new Promise<{ code: number | null }>((resolve, reject) => {
+      const child = spawn(process.execPath, [scriptPath], { stdio: 'ignore' })
+      child.on('close', code => resolve({ code }))
+      child.on('error', reject)
+    })
+    assert.equal(result.code, 0)
+    // O filho do processo pai já morto deve ter sido encerrado: nenhum
+    // fake-agent sobrevive com o marcador do diretório temporário único.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const { execFileSync } = await import('node:child_process')
+    let survivors = ''
+    try {
+      survivors = execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' })
+    } catch {
+      survivors = ''
+    }
+    const fakeAgentSurvivors = survivors
+      .split('\n')
+      .filter(line => line.includes(fakeAgentPath) && !line.includes('ps -eo'))
+    assert.equal(fakeAgentSurvivors.length, 0, fakeAgentSurvivors.join('\n'))
+  })
+
+  test('turno longo: wait threshold nao falha o turno e a response tardia com o mesmo requestId resolve (A/E)', async () => {
+    const trace: Trace = { wire: [] }
+    const client = makeClient(trace, {
+      requestTimeoutMs: 400,
+      env: {
+        FAKE_ACP_SCENARIO: 'late-response',
+        FAKE_ACP_LATE_UPDATE_MS: '300',
+        FAKE_ACP_LATE_RESPONSE_MS: '1500',
+      },
+    })
+    await closeAfter(client, async () => {
+      await client.initialize()
+      const session = await client.newSession(projectCwd)
+      const waitExpired: number[] = []
+      const result = await client.prompt(session.sessionId, 'turno longo', {
+        timeoutMs: 400,
+        lifecycle: {
+          initialWaitMs: 400,
+          inactivityTimeoutMs: 800,
+          cancelGraceMs: 300,
+          maxTotalMs: 10_000,
+          onWaitExpired: ({ afterMs }) => waitExpired.push(afterMs),
+        },
+      })
+      assert.equal(result.stopReason, 'end_turn')
+      assert.equal(waitExpired.length, 1)
+      assert.ok(waitExpired[0]! >= 400, 'onWaitExpired disparou apos o threshold inicial')
+      assert.ok(result.updates.length >= 2, 'updates tardios foram entregues durante o estado WAIT_EXPIRED_RUNTIME_ACTIVE')
+      const kinds = client.diagnostics.map(diagnostic => diagnostic.kind)
+      assert.equal(kinds.includes('unmatched-response'), false, 'zero unmatched/orphan')
+      assert.equal(kinds.includes('late-prompt-response'), true, 'LATE_PROMPT_RESPONSE registrado como telemetria')
+      const late = client.diagnostics.find(diagnostic => diagnostic.kind === 'late-prompt-response')
+      assert.match(late!.message, /LATE_PROMPT_RESPONSE delayMs=\d+ stopReason=end_turn/)
+    })
+  })
+
+  test('tool_call in_progress com update completed posterior nunca rejeita por stall (B)', async () => {
+    const trace: Trace = { wire: [] }
+    const client = makeClient(trace, {
+      requestTimeoutMs: 400,
+      env: {
+        FAKE_ACP_SCENARIO: 'late-response',
+        FAKE_ACP_LATE_UPDATE_MS: '300',
+        FAKE_ACP_LATE_RESPONSE_MS: '1200',
+      },
+    })
+    await closeAfter(client, async () => {
+      await client.initialize()
+      const session = await client.newSession(projectCwd)
+      const updates: string[] = []
+      const result = await client.prompt(session.sessionId, 'tool longa', {
+        timeoutMs: 400,
+        lifecycle: { initialWaitMs: 400, inactivityTimeoutMs: 800, cancelGraceMs: 300, maxTotalMs: 10_000 },
+        onUpdate: update => updates.push(update.updateType),
+      })
+      assert.equal(result.stopReason, 'end_turn')
+      assert.equal(updates.includes('tool_call_update'), true, 'completed tardio recebido')
+      assert.equal(client.diagnostics.some(diagnostic => diagnostic.kind === 'unmatched-response'), false)
+    })
+  })
+
+  test('runtime trava: inatividade dispara session/cancel e a resposta cancelled encerra o turno (C)', async () => {
+    const trace: Trace = { wire: [] }
+    const client = makeClient(trace, {
+      requestTimeoutMs: 300,
+      env: { FAKE_ACP_SCENARIO: 'stall-cancel-ok' },
+    })
+    await closeAfter(client, async () => {
+      await client.initialize()
+      const session = await client.newSession(projectCwd)
+      const result = await client.prompt(session.sessionId, 'stall', {
+        timeoutMs: 300,
+        lifecycle: { initialWaitMs: 300, inactivityTimeoutMs: 400, cancelGraceMs: 800, maxTotalMs: 10_000 },
+      })
+      assert.equal(result.stopReason, 'cancelled')
+      const cancelSent = trace.wire.some(message => 'method' in message && message.method === 'session/cancel')
+      assert.equal(cancelSent, true)
+      assert.equal(client.diagnostics.some(diagnostic => diagnostic.kind === 'unmatched-response'), false)
+    })
+  })
+
+  test('runtime ignora cancel: somente apos o cancel grace expira ACP_TURN_INCOMPLETE (D)', async () => {
+    const trace: Trace = { wire: [] }
+    const client = makeClient(trace, {
+      requestTimeoutMs: 300,
+      env: { FAKE_ACP_SCENARIO: 'stall-ignore-cancel' },
+    })
+    await closeAfter(client, async () => {
+      await client.initialize()
+      const session = await client.newSession(projectCwd)
+      await assert.rejects(
+        client.prompt(session.sessionId, 'stall', {
+          timeoutMs: 300,
+          lifecycle: { initialWaitMs: 300, inactivityTimeoutMs: 400, cancelGraceMs: 400, maxTotalMs: 10_000 },
+        }),
+        (error: unknown) => {
+          assert.match((error as Error).message, /ACP_TURN_INCOMPLETE \(ACP_INACTIVITY_CANCEL_GRACE_EXCEEDED\)/)
+          const cancelSent = trace.wire.some(message => 'method' in message && message.method === 'session/cancel')
+          assert.equal(cancelSent, true, 'session/cancel foi enviado antes de declarar falha')
+          return true
+        },
+      )
+    })
+  })
 })
+
+function agentManagerAwareClientUrl(): string {
+  // O teste roda de .test-dist; resolve o acp-client.js compilado ao lado.
+  return new URL('./acp-client.js', import.meta.url).href
+}

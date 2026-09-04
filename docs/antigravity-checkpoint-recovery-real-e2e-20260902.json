@@ -1,0 +1,713 @@
+{
+  "observedAt": "2026-09-02",
+  "scenario": "Checkpoint recovery real: session-scoped vs process-scoped vs model-scoped",
+  "runtime": {
+    "agent": "Antigravity ACP",
+    "authentication": "oauth-personal",
+    "version": "agy_acp_server_20260818_01_RC01",
+    "workspace": "<workspace>"
+  },
+  "discovery": {
+    "version": "agy_acp_server_20260818_01_RC01",
+    "models": [
+      "gemini-3.8-flash-high",
+      "gemini-3.8-flash-medium",
+      "gemini-3.8-flash-low",
+      "gemini-3.7-flash-high",
+      "gemini-3.7-flash-medium",
+      "gemini-3.7-flash-low",
+      "gemini-3.6-flash-high",
+      "gemini-3.6-flash-medium",
+      "gemini-3.6-flash-low",
+      "gemini-pro-agent",
+      "gemini-3.1-pro-low"
+    ]
+  },
+  "attempts": [
+    {
+      "attemptId": 1,
+      "taskId": "checkpoint-recovery-1",
+      "model": null,
+      "pidBefore": [
+        67931
+      ],
+      "pidAfter": [
+        67931,
+        70511
+      ],
+      "pidsChanged": true,
+      "sessionIds": [
+        "46a9f009-e197-451d-a7a3-da71d5a338e8"
+      ],
+      "firstActivity": "Antigravity: tool_call",
+      "eventSequence": [
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: autorização concedida",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        }
+      ],
+      "progress": [
+        {
+          "state": "[ ]",
+          "message": "Implementação Antigravity pendente de evidência da plataforma.",
+          "evidence": {
+            "requested": 0,
+            "authorized": 0,
+            "executed": 0,
+            "failed": 0,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        },
+        {
+          "state": "[x]",
+          "message": "Implementação Antigravity comprovada por atividade de execução concluída.",
+          "evidence": {
+            "requested": 9,
+            "authorized": 1,
+            "executed": 3,
+            "failed": 1,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        }
+      ],
+      "statusMessages": [
+        "Antigravity está processando…"
+      ],
+      "failures": [],
+      "doneChDetected": false,
+      "checkpointClassified": false,
+      "resumedSameSession": false,
+      "done": true,
+      "providerFailure": false,
+      "adapterLogLines": 0,
+      "contextSource": "persisted platform state (chat prompt is self-contained; no session resume)",
+      "timestamp": "2026-09-02T21:11:38.251Z",
+      "fileVerified": true,
+      "newSessionId": "46a9f009-e197-451d-a7a3-da71d5a338e8",
+      "conversationId": "f686bf98-6cb8-443d-a061-6f738af103ae"
+    },
+    {
+      "attemptId": 2,
+      "taskId": "checkpoint-recovery-2",
+      "model": "gemini-3.8-flash-medium",
+      "pidBefore": [
+        67931,
+        70511
+      ],
+      "pidAfter": [
+        67931,
+        70511,
+        70587
+      ],
+      "pidsChanged": true,
+      "sessionIds": [
+        "69c997f2-881e-4249-8a03-1d956132aa03"
+      ],
+      "firstActivity": "Antigravity: agent_thought_chunk",
+      "eventSequence": [
+        {
+          "toolName": "Antigravity: agent_thought_chunk",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: agent_thought_chunk",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: permissão negada",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: agent_thought_chunk",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: autorização concedida",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        }
+      ],
+      "progress": [
+        {
+          "state": "[ ]",
+          "message": "Implementação Antigravity pendente de evidência da plataforma.",
+          "evidence": {
+            "requested": 0,
+            "authorized": 0,
+            "executed": 0,
+            "failed": 0,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        },
+        {
+          "state": "[~]",
+          "message": "Implementação Antigravity aguardando correção: Permissão Antigravity negada: o comando está fora da allowlist do Antigravity (execute). {\"command\":\"git log -n 5 --stat\",\"paths\":[]}.",
+          "evidence": {
+            "requested": 19,
+            "authorized": 1,
+            "executed": 3,
+            "failed": 4,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        }
+      ],
+      "statusMessages": [
+        "Antigravity está processando…"
+      ],
+      "failures": [
+        "A implementação do Antigravity não foi concluída: Permissão Antigravity negada: o comando está fora da allowlist do Antigravity (execute). {\"command\":\"git log -n 5 --stat\",\"paths\":[]}.",
+        "A implementação do Antigravity não foi concluída: Permissão Antigravity negada: o comando está fora da allowlist do Antigravity (execute). {\"command\":\"git log -n 5 --stat\",\"paths\":[]}."
+      ],
+      "doneChDetected": false,
+      "checkpointClassified": false,
+      "resumedSameSession": false,
+      "done": false,
+      "providerFailure": true,
+      "adapterLogLines": 1,
+      "contextSource": "persisted platform state (chat prompt is self-contained; no session resume)",
+      "timestamp": "2026-09-02T21:11:58.561Z",
+      "fileVerified": true,
+      "newSessionId": "69c997f2-881e-4249-8a03-1d956132aa03",
+      "sessionChangedSincePreviousAttempt": true,
+      "conversationId": null
+    },
+    {
+      "attemptId": 3,
+      "taskId": "checkpoint-recovery-3",
+      "model": null,
+      "pidBefore": [
+        67931,
+        70511,
+        70587
+      ],
+      "pidAfter": [
+        67931,
+        70511,
+        70587,
+        70671
+      ],
+      "pidsChanged": true,
+      "sessionIds": [
+        "ec1efd54-1622-415a-928b-c79240ede382"
+      ],
+      "firstActivity": "Antigravity: tool_call",
+      "eventSequence": [
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: agent_thought_chunk",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: autorização concedida",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        }
+      ],
+      "progress": [
+        {
+          "state": "[ ]",
+          "message": "Implementação Antigravity pendente de evidência da plataforma.",
+          "evidence": {
+            "requested": 0,
+            "authorized": 0,
+            "executed": 0,
+            "failed": 0,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        },
+        {
+          "state": "[x]",
+          "message": "Implementação Antigravity comprovada por atividade de execução concluída.",
+          "evidence": {
+            "requested": 14,
+            "authorized": 1,
+            "executed": 5,
+            "failed": 1,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        }
+      ],
+      "statusMessages": [
+        "Antigravity está processando…"
+      ],
+      "failures": [],
+      "doneChDetected": false,
+      "checkpointClassified": false,
+      "resumedSameSession": false,
+      "done": true,
+      "providerFailure": false,
+      "adapterLogLines": 0,
+      "contextSource": "persisted platform state (chat prompt is self-contained; no session resume)",
+      "timestamp": "2026-09-02T21:12:11.624Z",
+      "fileVerified": true,
+      "newSessionId": "ec1efd54-1622-415a-928b-c79240ede382",
+      "sessionChangedSincePreviousAttempt": true,
+      "conversationId": "0d548389-a365-4472-9f5c-2659f638581f"
+    },
+    {
+      "attemptId": 4,
+      "taskId": "checkpoint-recovery-4",
+      "model": null,
+      "pidBefore": [
+        67931,
+        70511,
+        70587,
+        70671
+      ],
+      "pidAfter": [
+        67931,
+        70511,
+        70587,
+        70671,
+        70751
+      ],
+      "pidsChanged": true,
+      "sessionIds": [
+        "239e0db2-7292-4117-a9eb-47c932de8957"
+      ],
+      "firstActivity": "Antigravity: tool_call",
+      "eventSequence": [
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: autorização concedida",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        }
+      ],
+      "progress": [
+        {
+          "state": "[ ]",
+          "message": "Implementação Antigravity pendente de evidência da plataforma.",
+          "evidence": {
+            "requested": 0,
+            "authorized": 0,
+            "executed": 0,
+            "failed": 0,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        },
+        {
+          "state": "[x]",
+          "message": "Implementação Antigravity comprovada por atividade de execução concluída.",
+          "evidence": {
+            "requested": 13,
+            "authorized": 1,
+            "executed": 5,
+            "failed": 1,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        }
+      ],
+      "statusMessages": [
+        "Antigravity está processando…"
+      ],
+      "failures": [],
+      "doneChDetected": false,
+      "checkpointClassified": false,
+      "resumedSameSession": false,
+      "done": true,
+      "providerFailure": false,
+      "adapterLogLines": 0,
+      "contextSource": "persisted platform state (chat prompt is self-contained; no session resume)",
+      "timestamp": "2026-09-02T21:12:25.546Z",
+      "fileVerified": true,
+      "newSessionId": "239e0db2-7292-4117-a9eb-47c932de8957",
+      "sessionChangedSincePreviousAttempt": true,
+      "conversationId": "6b679313-8334-4508-82fe-d9516f61d21e"
+    },
+    {
+      "attemptId": 5,
+      "taskId": "checkpoint-recovery-5",
+      "model": null,
+      "pidBefore": [
+        67931,
+        70511,
+        70587,
+        70671,
+        70751
+      ],
+      "pidAfter": [
+        67931,
+        70511,
+        70587,
+        70671,
+        70751,
+        70829
+      ],
+      "pidsChanged": true,
+      "sessionIds": [
+        "c4b4145a-592a-40eb-969b-9a22caddcb27"
+      ],
+      "firstActivity": "Antigravity: tool_call",
+      "eventSequence": [
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: autorização concedida",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call",
+          "lifecycle": "started",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        },
+        {
+          "toolName": "Antigravity: tool_call_update",
+          "lifecycle": "completed",
+          "doneCh": false
+        }
+      ],
+      "progress": [
+        {
+          "state": "[ ]",
+          "message": "Implementação Antigravity pendente de evidência da plataforma.",
+          "evidence": {
+            "requested": 0,
+            "authorized": 0,
+            "executed": 0,
+            "failed": 0,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        },
+        {
+          "state": "[x]",
+          "message": "Implementação Antigravity comprovada por atividade de execução concluída.",
+          "evidence": {
+            "requested": 13,
+            "authorized": 1,
+            "executed": 5,
+            "failed": 1,
+            "authorizedNotExecuted": 0,
+            "recoveryAttempts": 0
+          }
+        }
+      ],
+      "statusMessages": [
+        "Antigravity está processando…"
+      ],
+      "failures": [],
+      "doneChDetected": false,
+      "checkpointClassified": false,
+      "resumedSameSession": false,
+      "done": true,
+      "providerFailure": false,
+      "adapterLogLines": 0,
+      "contextSource": "persisted platform state (chat prompt is self-contained; no session resume)",
+      "timestamp": "2026-09-02T21:12:41.038Z",
+      "fileVerified": true,
+      "newSessionId": "c4b4145a-592a-40eb-969b-9a22caddcb27",
+      "sessionChangedSincePreviousAttempt": true,
+      "conversationId": "12cbc144-b440-4049-8bf9-e5d97b7996ae"
+    }
+  ],
+  "recoveryLevelAResult": null,
+  "recoveryLevelBResult": null,
+  "checkpointFailureCount": 0,
+  "conclusion": {
+    "bugReproduced": false,
+    "scope": "inconclusivo — o erro intermitente não ocorreu nas tentativas reais executadas",
+    "healthyAttempts": 4,
+    "totalAttempts": 5,
+    "note": "O bug é intermitente no runtime. Rode novamente com ANTIGRAVITY_E2E_MAX_ATTEMPTS maior para tentar reproduzir."
+  },
+  "recommendedFix": null,
+  "gate": "INCONCLUSIVE",
+  "evidence": {
+    "adapterLogs": [
+      "[Antigravity] Permissão Antigravity negada: o comando está fora da allowlist do Antigravity (execute). {\"command\":\"git log -n 5 --stat\",\"paths\":[]}"
+    ],
+    "assertions": []
+  }
+}

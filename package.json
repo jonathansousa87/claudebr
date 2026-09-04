@@ -33,7 +33,9 @@
     "benchmark:codex-phase1-5:merge": "node scripts/merge-codex-phase1-5-report.mjs",
     "test:codex-benchmark": "node --test scripts/codex-phase1-5-benchmark.test.mjs",
     "test": "node -e \"require('node:fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.test.json && node scripts/run-node-tests.mjs && vitest run",
-    "check": "npm run build && npm test"
+    "check": "npm run build && npm test",
+    "antigravity:capture:list": "node scripts/antigravity-capture.mjs list",
+    "antigravity:capture:test": "node scripts/antigravity-capture.mjs test"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.222",

@@ -1,4 +1,5 @@
 const scenario = process.env.FAKE_ACP_SCENARIO ?? 'normal'
+let lateTimer = null
 const expectedPromptField = process.env.FAKE_ACP_PROMPT_FIELD ?? 'prompt'
 const streamMethod = process.env.FAKE_ACP_STREAM_METHOD ?? 'session/update'
 const requiresInitialized = process.env.FAKE_ACP_REQUIRE_INITIALIZED === '1'
@@ -11,6 +12,7 @@ let initialized = false
 let pendingPrompt = null
 let pendingPermission = null
 let cancelRequested = false
+let hangCounter = 0
 // A pipe with no first write can otherwise let this fixture exit before the
 // client finishes its asynchronous spawn/initialize boundary. Keep it alive
 // until the protocol's EOF, which is the lifecycle the transport is testing.
@@ -136,7 +138,7 @@ async function handleRequest(message) {
 
   if (message.method === 'session/cancel') {
     cancelRequested = true
-    if (scenario === 'cancel') await finishPendingPrompt('cancelled')
+    if (scenario === 'cancel' || scenario === 'late-response' || scenario === 'stall-cancel-ok') await finishPendingPrompt('cancelled')
     return
   }
 
@@ -149,6 +151,7 @@ async function handleRequest(message) {
           protocolVersion: 1,
           agentCapabilities: {
             loadSession: true,
+            sessionCapabilities: { list: {}, resume: {} },
             promptCapabilities: { image: true, audio: true, embeddedContext: true },
           },
           authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }],
@@ -235,6 +238,69 @@ async function handleRequest(message) {
       return
     }
     if (scenario === 'timeout') return
+    if (scenario === 'hang-prompt') {
+      const blocks = message.params?.[expectedPromptField]
+      const text = Array.isArray(blocks)
+        ? blocks.map(block => (block && typeof block === 'object' && typeof block.text === 'string' ? block.text : '')).join('')
+        : typeof blocks === 'string' ? blocks : ''
+      if (text.includes('RESUME_PROBE')) {
+        // Simula ACP_TURN_INCOMPLETE: tool_call in_progress e nenhuma PromptResponse.
+        hangCounter += 1
+        const sessionId = message.params?.sessionId ?? 'fake-session-1'
+        await streamUpdate(sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: `tool-hang-${hangCounter}`,
+          kind: 'read',
+          status: 'in_progress',
+          title: 'Running view_file',
+        })
+        pendingPrompt = message
+        return
+      }
+    }
+    if (scenario === 'late-response' || scenario === 'stall-cancel-ok' || scenario === 'stall-ignore-cancel') {
+      const sessionId = message.params?.sessionId ?? 'fake-session-1'
+      pendingPrompt = message
+      if (scenario === 'late-response') {
+        const updateEveryMs = Number(process.env.FAKE_ACP_LATE_UPDATE_MS ?? 5000)
+        const respondAfterMs = Number(process.env.FAKE_ACP_LATE_RESPONSE_MS ?? 30000)
+        let toolSeq = 0
+        const tick = async () => {
+          if (pendingPrompt?.id !== message.id) return
+          toolSeq += 1
+          await streamUpdate(sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: `tool-late-${toolSeq}`,
+            kind: 'read',
+            status: 'completed',
+          })
+          if (pendingPrompt?.id === message.id) {
+            lateTimer = setTimeout(tick, updateEveryMs)
+          }
+        }
+        await streamUpdate(sessionId, {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'tool-late-0',
+          kind: 'read',
+          status: 'in_progress',
+          title: 'Running long work',
+        })
+        lateTimer = setTimeout(tick, updateEveryMs)
+        setTimeout(() => {
+          if (pendingPrompt?.id === message.id) void finishPendingPrompt('end_turn')
+        }, respondAfterMs)
+        return
+      }
+      // stall-*: tool_call in_progress e silêncio
+      await streamUpdate(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tool-stall',
+        kind: 'read',
+        status: 'in_progress',
+        title: 'Running stalled work',
+      })
+      return
+    }
     if (scenario === 'missing-stop') {
       const missingStopResponse = { jsonrpc: '2.0', id: message.id, result: {} }
       await send(missingStopResponse)

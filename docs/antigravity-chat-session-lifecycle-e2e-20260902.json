@@ -1,0 +1,36 @@
+{
+  "observedAt": "2026-09-02",
+  "scenario": "AntigravityAdapter: continuidade normal e retomada após novo processo",
+  "runtime": {
+    "agent": "Antigravity ACP",
+    "authentication": "oauth-personal",
+    "version": "agy_acp_server_20260818_01_RC01",
+    "model": "gemini-3.7-flash-medium",
+    "permissionMode": "auto"
+  },
+  "sameProcess": {
+    "sessionId": "394cf776…",
+    "turns": [
+      { "prompt": "Responda somente OK.", "text": "OK", "stopReason": "end_turn" },
+      { "prompt": "Agora responda somente CONTINUE.", "text": "CONTINUE", "stopReason": "end_turn" }
+    ],
+    "sameSession": true,
+    "doneChErrors": []
+  },
+  "afterProcessRestart": {
+    "sessionId": "872f35c3…",
+    "turns": [
+      { "prompt": "Responda somente LOAD_SEED.", "text": "LOAD_SEED", "stopReason": "end_turn" },
+      { "prompt": "Responda somente LOAD_CONTINUE.", "text": "LOAD_CONTINUE", "stopReason": "end_turn" }
+    ],
+    "sameSession": true,
+    "doneChErrors": []
+  },
+  "safety": {
+    "toolsRequested": false,
+    "filesystemOrTerminalRequested": false,
+    "sessionResumeBetweenPrompts": false,
+    "note": "A segunda variante iniciou um novo adapter com o sessionId persistido; o adapter usou session/load. A ausência de session/resume entre prompts é protegida pelo teste de contrato do adapter."
+  },
+  "result": "PASS"
+}

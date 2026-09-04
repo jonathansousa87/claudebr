@@ -124,6 +124,24 @@ export function commandPathArguments(command: string | string[] | null): string[
     positional = args.slice(1).filter(argument => argument !== '--' && !/^-[-A-Za-z]+$/.test(argument))
   } else if (executable === 'head' || executable === 'tail') {
     positional = args.slice(1).filter(argument => argument !== '--' && !argument.startsWith('-') && !/^\d+$/.test(argument))
+  } else if (executable === 'wc' || executable === 'diff') {
+    positional = args.slice(1).filter(argument => !isFlag(argument))
+  } else if (executable === 'find') {
+    const rest = args.slice(1)
+    const initial = rest[0]
+    if (initial) positional.push(initial)
+    let pendingValue: string | undefined
+    for (const argument of rest.slice(1)) {
+      if (pendingValue) {
+        pendingValue = undefined
+        continue
+      }
+      if (FIND_VALUE_FLAGS.has(argument)) {
+        pendingValue = argument
+        continue
+      }
+      if (!isFlag(argument) && argument !== '--') positional.push(argument)
+    }
   } else if (['rm', 'rmdir', 'touch', 'cp', 'mv', 'install', 'mkdir', 'chmod', 'chown', 'truncate', 'tee'].includes(executable)) {
     positional = args.slice(1).filter(argument => argument !== '--' && !argument.startsWith('-'))
   }
@@ -154,10 +172,14 @@ export function isAllowlistedCommand(command: string | string[] | null): boolean
   }
   if (executable === 'pwd') return rest.length === 0
   if (executable === 'ls') {
-    const allowedFlags = new Set(['-a', '-al', '-la', '-l', '--all', '--almost-all', '--long'])
+    const allowedFlags = new Set(['-a', '-al', '-la', '-l', '-lh', '--all', '--almost-all', '--long'])
     return rest.length === 0 || rest.every(argument =>
       allowedFlags.has(argument) || argument === '.' || !argument.startsWith('-'))
   }
+  if (executable === 'wc') return isSafeWordCount(rest)
+  if (executable === 'head' || executable === 'tail') return isSafeLineInspection(rest)
+  if (executable === 'find') return isSafeFind(rest)
+  if (executable === 'diff') return isSafeDiff(rest)
 
   if (executable === 'npm') {
     return sameArguments(rest, ['test'])
@@ -165,18 +187,116 @@ export function isAllowlistedCommand(command: string | string[] | null): boolean
       || sameArguments(rest, ['run', 'check'])
   }
 
-  if (executable === 'git') {
-    return sameArguments(rest, ['status'])
-      || sameArguments(rest, ['status', '--short'])
-      || sameArguments(rest, ['status', '--porcelain'])
-      || sameArguments(rest, ['diff'])
-      || sameArguments(rest, ['diff', '--stat'])
-      || sameArguments(rest, ['diff', '--name-only'])
-      || sameArguments(rest, ['diff', '--staged'])
-      || sameArguments(rest, ['log'])
-      || sameArguments(rest, ['log', '--oneline'])
-  }
+  if (executable === 'git') return isSafeReadOnlyGit(rest)
 
+  return false
+}
+
+function isFlag(argument: string): boolean {
+  return argument.startsWith('-') && argument !== '-' && argument !== '--'
+}
+
+const WORD_COUNT_FLAGS = new Set(['-l', '-w', '-c', '-m'])
+
+/** `wc arquivo`, `wc -l arquivo`, ... — apenas contagens, apenas arquivos. */
+export function isSafeWordCount(rest: string[]): boolean {
+  const files = rest.filter(argument => !isFlag(argument))
+  if (!files.length) return false
+  return rest.every(argument => WORD_COUNT_FLAGS.has(argument) || !isFlag(argument))
+}
+
+/** `head`/`tail` restritos a `-n <número>` e arquivos posicionais. */
+export function isSafeLineInspection(rest: string[]): boolean {
+  let expectingCount = false
+  for (const argument of rest) {
+    if (expectingCount) {
+      if (!/^\d+$/.test(argument)) return false
+      expectingCount = false
+      continue
+    }
+    if (argument === '-n') {
+      expectingCount = true
+      continue
+    }
+    if (isFlag(argument)) return false
+  }
+  if (expectingCount) return false
+  return rest.some(argument => !isFlag(argument))
+}
+
+const DIFF_FLAGS = new Set(['-u', '--unified', '-q', '--brief'])
+
+/**
+ * `diff [arquivoA] [arquivoB]` com no máximo dois arquivos posicionais e
+ * opções read-only explícitas. Pipes, redirects e substituição já são
+ * rejeitados antes; formas com três arquivos ou flags mutantes (-e, -n,
+ * --ed, --rcs) continuam fora.
+ */
+export function isSafeDiff(rest: string[]): boolean {
+  const files = rest.filter(argument => !isFlag(argument))
+  if (files.length !== 2) return false
+  return rest.every(argument => DIFF_FLAGS.has(argument) || !isFlag(argument))
+}
+
+const FIND_VALUE_FLAGS = new Set(['-name', '-iname', '-type', '-maxdepth'])
+
+/**
+ * `find` somente leitura: caminho inicial obrigatório, predicados de valor
+ * limitados (-name/-iname/-type/-maxdepth) e `-print`. -exec, -delete,
+ * -fprintf e qualquer predicado desconhecido são rejeitados.
+ */
+export function isSafeFind(rest: string[]): boolean {
+  const initial = rest[0]
+  if (!initial || isFlag(initial)) return false
+  let pendingValue: string | undefined
+  for (const argument of rest.slice(1)) {
+    if (pendingValue) {
+      if (isFlag(argument)) return false
+      if (pendingValue === '-maxdepth' && !/^\d+$/.test(argument)) return false
+      if (pendingValue === '-type' && !/^[fd]$/.test(argument)) return false
+      pendingValue = undefined
+      continue
+    }
+    if (FIND_VALUE_FLAGS.has(argument)) {
+      pendingValue = argument
+      continue
+    }
+    if (argument === '-print') continue
+    if (isFlag(argument)) return false
+  }
+  return !pendingValue
+}
+
+const GIT_LOG_TOKENS = new Set(['--oneline', '--stat', '--shortstat', '--name-only', '--name-status'])
+
+/** `git` estritamente read-only: status, diff (sem paths) e log com -n <n>. */
+export function isSafeReadOnlyGit(rest: string[]): boolean {
+  const subcommand = rest[0]
+  if (subcommand === 'status') {
+    return rest.length === 1
+      || sameArguments(rest.slice(1), ['--short'])
+      || sameArguments(rest.slice(1), ['--porcelain'])
+  }
+  if (subcommand === 'diff') {
+    return rest.slice(1).every(argument =>
+      ['--stat', '--staged', '--cached', '--name-only', '--shortstat'].includes(argument))
+  }
+  if (subcommand === 'log') {
+    let expectingCount = false
+    for (const argument of rest.slice(1)) {
+      if (expectingCount) {
+        if (!/^\d+$/.test(argument)) return false
+        expectingCount = false
+        continue
+      }
+      if (argument === '-n') {
+        expectingCount = true
+        continue
+      }
+      if (!GIT_LOG_TOKENS.has(argument)) return false
+    }
+    return !expectingCount
+  }
   return false
 }
 
@@ -219,7 +339,11 @@ export function isReadOnlyCommand(command: string | string[] | null): boolean {
   if (executable === 'pwd' || executable === 'ls') return isAllowlistedCommand(command)
   if (executable === 'cat') return args.length > 1 && args.slice(1).every(argument =>
     argument === '--' || !argument.startsWith('-') || /^-[AbEnstuv]+$/.test(argument))
-  if (executable === 'head' || executable === 'tail') return args.length > 1
+  if (executable === 'head' || executable === 'tail') return isSafeLineInspection(args.slice(1))
+  if (executable === 'wc') return isSafeWordCount(args.slice(1))
+  if (executable === 'diff') return isSafeDiff(args.slice(1))
+  if (executable === 'find') return isSafeFind(args.slice(1))
+  if (executable === 'git') return isSafeReadOnlyGit(args.slice(1))
   if (executable === 'sed') {
     const rest = args.slice(1)
     return rest.length >= 3

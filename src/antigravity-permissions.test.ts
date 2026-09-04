@@ -166,6 +166,27 @@ test('permite somente comandos de terminal explicitamente allowlisted', async ()
   }
 })
 
+test('permite no modo automático a inspeção `ls -lh` dentro do workspace', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'claudebr-antigravity-permission-'))
+  try {
+    const target = join(workspace, 'wireframes-v8.html')
+    await writeFile(target, '<main>ok</main>')
+    const result = await assessAntigravityPermission(permissionRequest({
+      sessionId: 'session-1',
+      toolCall: {
+        kind: 'execute',
+        rawInput: JSON.stringify({ CommandLine: `ls -lh ${target}`, Cwd: workspace }),
+      },
+    }), workspace)
+
+    assert.equal(result.allowed, true)
+    assert.equal(result.automaticAllowed, true)
+    assert.deepEqual(result.normalized.paths, [target])
+  } finally {
+    await rm(workspace, { recursive: true, force: true })
+  }
+})
+
 test('não permite que um comando mutante se apresente como leitura', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'claudebr-antigravity-permission-'))
   try {
